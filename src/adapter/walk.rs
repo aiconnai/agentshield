@@ -377,7 +377,7 @@ pub(crate) fn read_source_file(
     coverage: &CoverageRecorder,
 ) -> Option<SourceFile> {
     let (bytes, size) = read_capped_bytes(path, coverage)?;
-    let content_hash = format!("{:x}", sha2::Sha256::new().chain_update(&bytes).finalize());
+    let content_hash = hex::encode(sha2::Sha256::digest(&bytes));
     Some(SourceFile {
         path: path.to_path_buf(),
         language,

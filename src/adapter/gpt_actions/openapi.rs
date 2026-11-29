@@ -88,10 +88,7 @@ pub(crate) fn collect_spec_source_files(root: &Path, filter: &ScanPathFilter) ->
             .unwrap_or_default();
         let lang = Language::from_extension(&ext);
 
-        let hash = format!(
-            "{:x}",
-            sha2::Digest::finalize(sha2::Sha256::new().chain_update(content.as_bytes()))
-        );
+        let hash = hex::encode(sha2::Sha256::digest(content.as_bytes()));
 
         files.push(SourceFile {
             path,

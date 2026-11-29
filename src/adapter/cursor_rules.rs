@@ -194,10 +194,7 @@ fn read_as_source_file(path: &Path) -> Option<SourceFile> {
     } else {
         Language::from_extension(&ext)
     };
-    let hash = format!(
-        "{:x}",
-        sha2::Digest::finalize(sha2::Sha256::new().chain_update(content.as_bytes()))
-    );
+    let hash = hex::encode(sha2::Sha256::digest(content.as_bytes()));
     Some(SourceFile {
         path: path.to_path_buf(),
         language: lang,
