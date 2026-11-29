@@ -21,18 +21,18 @@ Runtime guard provides live policy evaluation and interception alongside AgentSh
 - **Shared policy event model:** done.
 - **Secret redaction helpers:** done.
 - **`agentshield guard --stdin` (fail-closed config loading):** done (`v1.1.0`).
-- **MCP proxy guard mode:** line-protocol, bidirectional stdio, and HTTP/SSE (`--listen`, `--upstream-url`) with RFC 9112 HTTP/1.1 framing validation and JSON-RPC batch inspection done (`v1.1.0`).
-- **Production hardening:** add **MCP Streamable HTTP** (`/mcp` single-endpoint session handling) alongside HTTP+SSE and broaden real-client/server compatibility tests across ecosystem transports.
+- **MCP proxy guard mode:** line-protocol, bidirectional stdio, HTTP/SSE, and **MCP Streamable HTTP** (`--listen`, `--target`, `--allowed-origin`) with RFC 9112 HTTP/1.1 framing validation, `Origin` DNS-rebinding checks, `Mcp-Session-Id` lifecycle tracking, chunked/close-delimited POST/GET SSE secret redaction, and JSON-RPC batch inspection (`v1.1.0` + `v1.2.0` on `main`).
+- **Production hardening:** broaden real-client/server compatibility tests across Claude Code, Cursor, and VS Code ecosystem transports.
 
 ---
 
 ## Post-v1.1.1 development
 
-Release `v1.1.1` builds on `v1.1.0` with zero-waiver RustSec dependency hygiene and corpus-driven parser precision fixes (`FsBindings` + numeric `fd`, ordered async SSRF guards, GitPython non-exec exclusion). Next work:
+Release `v1.1.1` builds on `v1.1.0` with zero-waiver RustSec dependency hygiene and corpus-driven parser precision fixes (`FsBindings` + numeric `fd`, ordered async SSRF guards, GitPython non-exec exclusion). Real-world MCP corpus re-validation on `v1.1.1` (`docs/VALIDATION_REPORT.md`) confirmed `1022 -> 1000` default findings and `111 -> 98` (`-21.3%` code findings) with `--ignore-tests`, and GitHub Actions workflows on `main` are upgraded to Node 24 SHA-pinned releases. Next work:
 
 - unlock remaining external registries (`VSCE_PAT` for Visual Studio Marketplace; PyPI Trusted Publisher for `agent-shield` with `environment: pypi` + `PYPI_PUBLISH=true`, then restore `pip install agent-shield` docs);
-- `v1.2.0` runtime transport expansion (MCP Streamable HTTP + real-client compatibility matrix across Claude Code, Cursor, and VS Code);
-- real-world MCP/agent corpus re-validation (`docs/VALIDATION_REPORT.md`) using `v1.1.0` rules and precision fixes to support public launch outreach.
+- `v1.2.0` real-client compatibility matrix across Claude Code, Cursor, and VS Code (building on the landed MCP Streamable HTTP proxy);
+- cut `v1.2.0` once external registries and real-client matrix checks are complete.
 
 ---
 
