@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-11-29
+
+### Fixed
+
+- **Supply Chain & RustSec Advisories (`Cargo.toml`, `Cargo.lock`)**:
+  - Updated `url` (`2.5.8` -> `2.5.9`, `RUSTSEC-2026-0592`).
+  - Migrated all timestamp formatting and strict `YYYY-MM-DD` parsing from `chrono` (`RUSTSEC-2026-0543` unmaintained) to `jiff` (`0.2.46`).
+  - Upgraded `ed25519-dalek` (`2` -> `3.0.0`, resolving `curve25519-dalek 5.1.0`, `RUSTSEC-2026-0620`) and `sha2` (`0.10` -> `0.11.2`), keeping `cargo deny check` green with zero `deny.toml` exceptions.
+- **Corpus-Driven Parser Precision (`src/parser/python/`, `src/parser/typescript/`, `src/analysis/cross_file/`)**:
+  - Excluded non-executing GitPython `git.cmd.Git` metadata/env helpers (`clear_cache`, `environment`, `update_environment`, `custom_environment`, `transform_kwarg`, `transform_kwargs`, `polish_url`) from `SHIELD-001`.
+  - Replaced suffix-based `FILE_PATTERNS` matching with import- and receiver-aware `FsBindings` (`src/parser/typescript/fs_bindings.rs`) and function-scoped `: number` parameter tracking (`src/parser/typescript/scoped.rs`), eliminating `FileHandle.writeFile` and numeric `fd` `SHIELD-004` false positives while preserving aliased `fs` / `node:fs/promises` detection and `string` paths.
+  - Added ordered, block-scoped, reassignment-aware statement assertion guards (`assertPermittedTarget`, `ensurePermittedUrl`, etc.) via `guard_sanitizer_label` and `ScopedSanitizers::view_at` so dominating SSRF checks clear `SHIELD-003`/`SHIELD-013` while out-of-order, conditional, reassigned, or wrong-sink calls remain flagged.
+
+### Changed
+
+- **Corpus Re-Validation & Issue Tracking (`docs/VALIDATION_REPORT.md`, `AGENTS.md`)**: Recorded `v1.1.0` 37-rule scan telemetry across `modelcontextprotocol/servers`, updated `docs/NEXT_STEPS.md` / `docs/launch-kit.md`, and retired the defunct `huly.app` skill in favor of GitHub Issues.
+
 ## [1.1.0] - 2026-11-13
 
 ### Added
@@ -456,7 +473,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
-[Unreleased]: https://github.com/aiconnai/agentshield/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/aiconnai/agentshield/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.1
+[1.1.0]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.0
 [1.0.3]: https://github.com/aiconnai/agentshield/releases/tag/v1.0.3
 [1.0.2]: https://github.com/aiconnai/agentshield/releases/tag/v1.0.2
 [1.0.1]: https://github.com/aiconnai/agentshield/releases/tag/v1.0.1

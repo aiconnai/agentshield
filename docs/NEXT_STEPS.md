@@ -1,6 +1,6 @@
-# Next Steps — Post v1.1.0 GA
+# Next Steps — Post v1.1.1 GA
 
-Status: `v1.1.0` GA state.
+Status: `v1.1.1` GA state.
 
 - **11 framework/client adapters** (`MCP`, `OpenClaw`, `Hermes Agent`, `CrewAI`, `LangChain`, `AutoGen`, `LlamaIndex`, `Semantic Kernel`, `Vercel AI SDK`, `GPT Actions`, `Cursor Rules`) consolidated via shared pipeline helpers (`src/adapter/pipeline.rs`) and framework entry-point tracking (`src/adapter/entry_points/`).
 - **37 security detectors** (`SHIELD-001` through `SHIELD-037`) with complete TP/FP invariant matrix coverage (`docs/harness/INVARIANTS.md`) and per-function confined path sanitizers.
@@ -8,8 +8,8 @@ Status: `v1.1.0` GA state.
 - **Hardened shared file walker & scan coverage** (`src/adapter/walk.rs`, `src/coverage.rs`): ignores `.gitignore`/`.ignore`, prunes tooling dirs and linked worktrees only when marker/admin records are authentic, raises depth to `512` and read cap to `8 MiB`, and records pruned/truncated/unreadable counts in additive JSON `coverage`.
 - **Trust boundaries, fingerprints & DSSE v2**: `--trust-target-config` policy trust boundary (`src/config/trust.rs`), scheme-v2 path-stable fingerprints & baseline schema v2 (`src/rules/fingerprint.rs`), content-bound DSSE v2 attestations with standard PAE (`src/certify/`), and IDNA UTS #46 + IPv6-embedded IPv4 egress hardening (`ALL_PROXY`, `NO_PROXY` stripped).
 - **Custom declarative YAML/JSON rule engine** (`.agentshield/rules/`), **automated remediation** (`agentshield fix`), and **fail-closed Runtime Guard + RFC 9112 / JSON-RPC batch MCP stdio & HTTP/SSE proxy** (`agentshield guard`).
-- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1032` passing all-feature Rust tests (`0` Clippy warnings, `0` `cargo deny` advisories).
-- **VS Code extension (`v1.1.0`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
+- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1038` passing all-feature Rust tests (`0` Clippy warnings, `0` `cargo deny` advisories).
+- **VS Code extension (`v1.1.1`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
 - Suppressions, baseline diffing, egress policy generation & operator overrides, local client discovery, explainable/versioned experimental risk assessment, scan include/exclude filters, MCP subdirectory scans, OpenClaw `.agents/skills/<skill>/SKILL.md` discovery, CWE/control-char output escaping, and explain hotspot summaries are implemented.
 
 ---
@@ -26,9 +26,9 @@ Runtime guard provides live policy evaluation and interception alongside AgentSh
 
 ---
 
-## Post-v1.1.0 development
+## Post-v1.1.1 development
 
-Release `v1.1.0` establishes hardened trust boundaries, full-coverage walking, and strict proxy/egress enforcement across AgentShield. Next work:
+Release `v1.1.1` builds on `v1.1.0` with zero-waiver RustSec dependency hygiene and corpus-driven parser precision fixes (`FsBindings` + numeric `fd`, ordered async SSRF guards, GitPython non-exec exclusion). Next work:
 
 - unlock remaining external registries (`VSCE_PAT` for Visual Studio Marketplace; PyPI Trusted Publisher for `agent-shield` with `environment: pypi` + `PYPI_PUBLISH=true`, then restore `pip install agent-shield` docs);
 - `v1.2.0` runtime transport expansion (MCP Streamable HTTP + real-client compatibility matrix across Claude Code, Cursor, and VS Code);

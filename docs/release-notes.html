@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.1.0 GA</span>
+        <span class="badge-version">v1.1.1 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,21 @@
 
     <div class="rel-card">
       <h2>
-        v1.1.0: Framework Entry Points, Scheme-v2 Fingerprints, DSSE v2 & Trust Boundaries
+        v1.1.1: Clean Supply Chain (RustSec Zero-Waiver) & Corpus Parser Precision
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released November 29, 2026</p>
+      <ul>
+        <li><strong>Supply Chain Advisories Resolved</strong>: Updated <code>url</code> (<code>2.5.9</code>), migrated <code>chrono</code> to <code>jiff</code> (<code>0.2.46</code>), and upgraded <code>ed25519-dalek</code> (<code>3.0.0</code>, <code>curve25519-dalek 5.1.0</code>) + <code>sha2</code> (<code>0.11.2</code>), clearing <code>RUSTSEC-2026-0592</code>, <code>RUSTSEC-2026-0543</code>, and <code>RUSTSEC-2026-0620</code> with zero exceptions.</li>
+        <li><strong>TypeScript <code>FsBindings</code> &amp; Numeric <code>fd</code> Tracking</strong>: Import-aware filesystem sink resolution plus scoped <code>: number</code> parameter tracking eliminate <code>FileHandle.writeFile</code> and descriptor <code>SHIELD-004</code> false positives while preserving aliased <code>fs</code> imports and string path checks.</li>
+        <li><strong>Ordered SSRF Guards &amp; GitPython Precision</strong>: Statement-level assertion guards (<code>assertPermittedTarget</code>, <code>ensurePermittedUrl</code>) are tracked within dominating block byte ranges without post-guard reassignment, and non-exec GitPython helpers (<code>clear_cache</code>, <code>environment</code>) are excluded from <code>SHIELD-001</code>.</li>
+        <li><strong>Verification Suite</strong>: <code>1038</code> all-feature Rust tests (<code>872</code> no-default-features) passing with zero compiler or Clippy warnings.</li>
+      </ul>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.1.0: Framework Entry Points, Scheme-v2 Fingerprints, DSSE v2 & Trust Boundaries
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released November 2026</p>
       <ul>
