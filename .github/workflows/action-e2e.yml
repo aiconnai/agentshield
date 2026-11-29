@@ -25,22 +25,22 @@ jobs:
       security-events: write  # Required for SARIF upload
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Build from source (action normally downloads release binary)
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build AgentShield
         run: cargo build --release
 
       # Put binary on PATH so the action's scan step finds it
       - name: Install binary
         run: |
-          mkdir -p ${{ runner.temp }}/agentshield
-          cp target/release/agentshield ${{ runner.temp }}/agentshield/
-          echo "${{ runner.temp }}/agentshield" >> $GITHUB_PATH
+          mkdir -p "${{ runner.temp }}/agentshield"
+          cp target/release/agentshield "${{ runner.temp }}/agentshield/"
+          echo "${{ runner.temp }}/agentshield" >> "$GITHUB_PATH"
 
       # --- Test 1: Clean server should PASS ---
       - name: "Test 1: Scan safe_calculator (expect pass)"
@@ -48,10 +48,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          agentshield scan tests/fixtures/mcp_servers/safe_calculator --format sarif --output ${{ runner.temp }}/safe.sarif --fail-on high
+          agentshield scan tests/fixtures/mcp_servers/safe_calculator --format sarif --output "${{ runner.temp }}/safe.sarif" --fail-on high
           EXIT_CODE=$?
           set -e
-          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "::error::safe_calculator should produce exit code 0, got $EXIT_CODE"
             exit 1
@@ -84,10 +84,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          agentshield scan tests/fixtures/mcp_servers/vuln_cmd_inject --format sarif --output ${{ runner.temp }}/vuln.sarif --fail-on high
+          agentshield scan tests/fixtures/mcp_servers/vuln_cmd_inject --format sarif --output "${{ runner.temp }}/vuln.sarif" --fail-on high
           EXIT_CODE=$?
           set -e
-          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           if [ "$EXIT_CODE" -ne 1 ]; then
             echo "::error::vuln_cmd_inject should produce exit code 1 (findings), got $EXIT_CODE"
             exit 1
@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          agentshield scan tests/fixtures/mcp_servers/vuln_ssrf --format json --output ${{ runner.temp }}/ssrf.json --fail-on high
+          agentshield scan tests/fixtures/mcp_servers/vuln_ssrf --format json --output "${{ runner.temp }}/ssrf.json" --fail-on high
           EXIT_CODE=$?
           set -e
           if [ "$EXIT_CODE" -ne 1 ]; then
@@ -135,7 +135,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          agentshield scan tests/fixtures/mcp_servers/vuln_cred_exfil --format json --output ${{ runner.temp }}/cred.json --fail-on high
+          agentshield scan tests/fixtures/mcp_servers/vuln_cred_exfil --format json --output "${{ runner.temp }}/cred.json" --fail-on high
           EXIT_CODE=$?
           set -e
           if [ "$EXIT_CODE" -ne 1 ]; then
@@ -167,7 +167,7 @@ jobs:
       - name: "Test 6: HTML output format"
         shell: bash
         run: |
-          agentshield scan tests/fixtures/mcp_servers/vuln_cmd_inject --format html --output ${{ runner.temp }}/report.html || true
+          agentshield scan tests/fixtures/mcp_servers/vuln_cmd_inject --format html --output "${{ runner.temp }}/report.html" || true
           if [ -f "${{ runner.temp }}/report.html" ]; then
             SIZE=$(wc -c < "${{ runner.temp }}/report.html" | tr -d ' ')
             if [ "$SIZE" -gt 100 ]; then
@@ -197,7 +197,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          agentshield scan tests/fixtures/action_subdir_filters/src/mcp --format json --output ${{ runner.temp }}/subdir-unfiltered.json --fail-on low
+          agentshield scan tests/fixtures/action_subdir_filters/src/mcp --format json --output "${{ runner.temp }}/subdir-unfiltered.json" --fail-on low
           UNFILTERED_EXIT=$?
           set -e
 
@@ -397,17 +397,19 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          echo "## AgentShield Action E2E Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Test | Description | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|------|-------------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| 1 | Safe server → exit 0 | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 2 | Vuln server → exit 1 + SHIELD-001 | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 3 | SSRF detection → SHIELD-003 | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 4 | Cred exfil → SHIELD-002 | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 5 | Console output format | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 6 | HTML output format | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 7 | list-rules (18 detectors) | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 8 | Subdirectory path filters | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 9 | Action strict-mode behavior | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| 10 | SARIF upload to Code Scanning | Attempted |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## AgentShield Action E2E Results"
+            echo ""
+            echo "| Test | Description | Status |"
+            echo "|------|-------------|--------|"
+            echo "| 1 | Safe server → exit 0 | Passed |"
+            echo "| 2 | Vuln server → exit 1 + SHIELD-001 | Passed |"
+            echo "| 3 | SSRF detection → SHIELD-003 | Passed |"
+            echo "| 4 | Cred exfil → SHIELD-002 | Passed |"
+            echo "| 5 | Console output format | Passed |"
+            echo "| 6 | HTML output format | Passed |"
+            echo "| 7 | list-rules (18 detectors) | Passed |"
+            echo "| 8 | Subdirectory path filters | Passed |"
+            echo "| 9 | Action strict-mode behavior | Passed |"
+            echo "| 10 | SARIF upload to Code Scanning | Attempted |"
+          } >> "$GITHUB_STEP_SUMMARY"
