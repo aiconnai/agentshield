@@ -2,7 +2,7 @@
 //! share one pipeline, so a call formatted across several lines is classified
 //! exactly like the same call on one line.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -11,7 +11,9 @@ use crate::ir::execution_surface::*;
 use crate::ir::{ArgumentSource, SourceLocation};
 use crate::parser::{CallSite, ParsedFile};
 
-use super::classify::{classify_argument, command_argument_text, split_top_level_args};
+use super::classify::{
+    classify_argument, command_argument_text, is_write_open_mode, split_top_level_args,
+};
 use super::imports::PythonImports;
 use super::patterns::*;
 
@@ -34,7 +36,18 @@ pub(crate) struct CallContext<'a> {
     pub(crate) imports: &'a PythonImports,
     /// Sanitized variable names visible at the call.
     pub(crate) sanitized: &'a HashSet<String>,
+    /// Variables currently bound to `pathlib.Path(...)` expressions.
+    pub(crate) path_vars: &'a HashMap<String, ArgumentSource>,
     pub(crate) caller: Option<&'a str>,
+}
+
+/// Match `func_name` against `pattern` strictly on dot boundaries so
+/// `"open"` never matches `"subprocess.Popen"` or `"os.popen"`.
+fn matches_qualified_pattern(func_name: &str, pattern: &str) -> bool {
+    func_name == pattern
+        || func_name
+            .strip_suffix(pattern)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// A definition header has the same `name(args)` shape as a call but is not
@@ -191,7 +204,7 @@ pub(crate) fn record_call(
     // Subprocess/command execution
     if SUBPROCESS_PATTERNS
         .iter()
-        .any(|p| func_name.ends_with(p) || func_name == *p)
+        .any(|p| matches_qualified_pattern(func_name, p))
     {
         parsed.commands.push(CommandInvocation {
             function: func_name.to_string(),
@@ -203,7 +216,7 @@ pub(crate) fn record_call(
     // Network operations
     if NETWORK_PATTERNS
         .iter()
-        .any(|p| func_name.ends_with(p) || func_name == *p)
+        .any(|p| matches_qualified_pattern(func_name, p))
     {
         let sends_data = func_name.contains("post")
             || func_name.contains("put")
@@ -237,23 +250,50 @@ pub(crate) fn record_call(
         });
     }
 
-    // File operations (open with write mode)
-    if FILE_READ_PATTERNS
-        .iter()
-        .any(|p| func_name.ends_with(p) || func_name == *p)
-    {
-        let op_type = if args_str.contains("'w")
-            || args_str.contains("\"w")
-            || args_str.contains("'a")
-            || args_str.contains("\"a")
-        {
+    // Tracked `pathlib.Path` variable I/O (`p.read_text()`, `p.write_text()`, `p.open(...)`)
+    if let Some((obj, method)) = raw_name.rsplit_once('.') {
+        if let Some(bound_path) = ctx.path_vars.get(obj) {
+            if method == "open" {
+                let op_type = if is_write_open_mode(args_str, 0) {
+                    FileOpType::Write
+                } else {
+                    FileOpType::Read
+                };
+                parsed.file_operations.push(FileOperation {
+                    operation: op_type,
+                    path_arg: bound_path.clone(),
+                    location: call_location.clone(),
+                });
+            } else if let Some(op_type) = pathlib_io_method_op(method) {
+                parsed.file_operations.push(FileOperation {
+                    operation: op_type,
+                    path_arg: bound_path.clone(),
+                    location: call_location.clone(),
+                });
+            }
+        }
+    }
+
+    // File operations (`open`, `io.open`, `codecs.open`, `builtins.open`).
+    // Exact qualified match prevents `repo.open()` or `tar.open()` from false-matching.
+    if FILE_READ_PATTERNS.contains(&func_name) {
+        let op_type = if is_write_open_mode(args_str, 1) {
             FileOpType::Write
         } else {
             FileOpType::Read
         };
+        let primary = command_argument_text(args_str).trim();
+        let path_arg = if matches!(arg_source, ArgumentSource::Unknown) {
+            ctx.path_vars
+                .get(primary)
+                .cloned()
+                .unwrap_or_else(|| arg_source.clone())
+        } else {
+            arg_source.clone()
+        };
         parsed.file_operations.push(FileOperation {
             operation: op_type,
-            path_arg: arg_source.clone(),
+            path_arg,
             location: call_location.clone(),
         });
     }

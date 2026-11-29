@@ -394,3 +394,37 @@ fn typescript_async_ssrf_guard_respects_order_blocks_reassignment_and_sink_class
     );
     assert!(flagged(wrong_sink_class.path(), "SHIELD-004"));
 }
+
+#[test]
+fn python_docstring_and_popen_suppress_fps_while_fstring_and_pathlib_io_still_trigger() {
+    let docstring_only = py_case(
+        "def run_cmd(repo, cmd: str) -> None:\n    \"\"\"\n    Example:\n    repo.git.status(cmd)\n    os.system(cmd)\n    \"\"\"\n    # subprocess.run(cmd)\n    return None\n",
+    );
+    assert!(!flagged(docstring_only.path(), "SHIELD-001"));
+
+    let fstring_bypass = py_case(
+        "import os\n\ndef run_fstring(cmd: str) -> str:\n    return f\"\"\"{os.system(cmd)}\"\"\"\n",
+    );
+    assert!(flagged(fstring_bypass.path(), "SHIELD-001"));
+
+    let popen_only = py_case(
+        "import subprocess\n\ndef spawn(argv: list[str]) -> int:\n    proc = subprocess.Popen(argv)\n    return proc.wait()\n",
+    );
+    assert!(flagged(popen_only.path(), "SHIELD-001"));
+    assert!(!flagged(popen_only.path(), "SHIELD-004"));
+
+    let bare_path = py_case(
+        "from pathlib import Path\n\ndef inspect_dir(repo_dir: str) -> str:\n    root = Path(repo_dir).resolve()\n    return str(root / \".git\")\n",
+    );
+    assert!(!flagged(bare_path.path(), "SHIELD-004"));
+
+    let chained_path_io = py_case(
+        "from pathlib import Path\n\ndef read_user_file(user_path: str) -> str:\n    return Path(user_path).read_text()\n",
+    );
+    assert!(flagged(chained_path_io.path(), "SHIELD-004"));
+
+    let bound_path_io = py_case(
+        "from pathlib import Path\n\ndef delete_user_file(user_path: str) -> None:\n    p = Path(user_path) / \"child\"\n    p.unlink()\n",
+    );
+    assert!(flagged(bound_path_io.path(), "SHIELD-004"));
+}

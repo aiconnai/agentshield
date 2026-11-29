@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::analysis::sensitivity::looks_sensitive_name;
@@ -11,10 +11,363 @@ use super::calls::{
     CALL_NAME_BEFORE_PAREN_RE, CallContext, first_unclosed_paren, is_definition_header,
     is_non_call_keyword, join_call_arguments, record_call,
 };
-use super::classify::{classify_argument, loc, loc_from_range};
+use super::classify::{classify_argument, is_write_open_mode, loc, loc_from_range};
 use super::imports::PythonImports;
 use super::patterns::*;
 use super::scope::FunctionScopes;
+
+fn has_f_prefix(before: &[char]) -> bool {
+    let mut prefix_count = 0usize;
+    let mut saw_f = false;
+    let mut idx = before.len();
+    while idx > 0 && prefix_count < 2 {
+        let ch = before[idx - 1];
+        if matches!(ch, 'r' | 'R' | 'u' | 'U' | 'b' | 'B' | 'f' | 'F') {
+            if matches!(ch, 'f' | 'F') {
+                saw_f = true;
+            }
+            prefix_count += 1;
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    if prefix_count == 0 {
+        return false;
+    }
+    let valid_boundary = idx == 0 || (!before[idx - 1].is_alphanumeric() && before[idx - 1] != '_');
+    valid_boundary && saw_f
+}
+
+/// Strip Python non-executable text (non-f-string docstrings/multiline literals
+/// and inline `#` comments outside string literals) while preserving line and
+/// column positions of real code and keeping triple-quoted `f"""..."""` content
+/// inspectable against f-string execution bypasses.
+pub(crate) fn strip_python_non_code_line(line: &str, state: &mut Option<(char, bool)>) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let mut escaped = false;
+    let mut inline_quote: Option<char> = None;
+
+    while i < chars.len() {
+        if let Some((tq, is_f)) = *state {
+            let ch = chars[i];
+            if escaped {
+                escaped = false;
+                out.push(if is_f { ch } else { ' ' });
+                i += 1;
+            } else if ch == '\\' {
+                escaped = true;
+                out.push(if is_f { ch } else { ' ' });
+                i += 1;
+            } else if ch == tq && chars.get(i + 1) == Some(&tq) && chars.get(i + 2) == Some(&tq) {
+                out.push(tq);
+                out.push(tq);
+                out.push(tq);
+                *state = None;
+                i += 3;
+            } else {
+                out.push(if is_f { ch } else { ' ' });
+                i += 1;
+            }
+            continue;
+        }
+
+        let ch = chars[i];
+        if let Some(q) = inline_quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                inline_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        match ch {
+            '#' => break,
+            '"' | '\'' => {
+                let is_triple = chars.get(i + 1) == Some(&ch) && chars.get(i + 2) == Some(&ch);
+                if is_triple {
+                    let is_f = has_f_prefix(&chars[..i]);
+                    out.push(ch);
+                    out.push(ch);
+                    out.push(ch);
+                    *state = Some((ch, is_f));
+                    i += 3;
+                } else {
+                    out.push(ch);
+                    inline_quote = Some(ch);
+                    i += 1;
+                }
+            }
+            _ => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+
+    out
+}
+
+fn is_pathlib_ctor_name(callee: &str, imports: &PythonImports) -> bool {
+    matches!(
+        callee,
+        "Path" | "pathlib.Path" | "PurePath" | "pathlib.PurePath" | "PosixPath" | "WindowsPath"
+    ) || imports.canonical_call_name(callee) == "pathlib.Path"
+}
+
+fn find_balanced_paren_end(s: &str, open_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (rel_idx, ch) in s[open_idx..].char_indices() {
+        let abs_idx = open_idx + rel_idx;
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(abs_idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn extract_pathlib_ctor_call<'a>(
+    expr: &'a str,
+    imports: &PythonImports,
+) -> Option<(&'a str, &'a str)> {
+    let trimmed = expr.trim_start();
+    let trimmed = trimmed.strip_prefix('(').unwrap_or(trimmed).trim_start();
+    let open_idx = trimmed.find('(')?;
+    let callee = trimmed[..open_idx].trim();
+    if callee.is_empty()
+        || !callee
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+        || !is_pathlib_ctor_name(callee, imports)
+    {
+        return None;
+    }
+    let close_idx = find_balanced_paren_end(trimmed, open_idx)?;
+    Some((&trimmed[open_idx + 1..close_idx], &trimmed[close_idx + 1..]))
+}
+
+fn find_io_method_in_tail(tail: &str) -> Option<(&str, &str)> {
+    let mut depth = 0isize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let bytes = tail.as_bytes();
+    let mut idx = 0usize;
+
+    while idx < bytes.len() {
+        let ch = tail[idx..].chars().next()?;
+        let ch_len = ch.len_utf8();
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            idx += ch_len;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                idx += ch_len;
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                idx += ch_len;
+            }
+            ')' => {
+                if depth > 0 {
+                    depth -= 1;
+                }
+                idx += ch_len;
+            }
+            ']' | '}' => {
+                depth -= 1;
+                idx += ch_len;
+            }
+            ',' | ';' if depth <= 0 => break,
+            '.' if depth <= 0 => {
+                let after_dot = &tail[idx + 1..];
+                let method_len = after_dot
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    .count();
+                if method_len > 0 {
+                    let method = &after_dot[..method_len];
+                    let after_method = after_dot[method_len..].trim_start();
+                    if after_method.starts_with('(')
+                        && (method == "open" || pathlib_io_method_op(method).is_some())
+                    {
+                        let rel_open = after_dot.len() - after_method.len();
+                        let abs_open = idx + 1 + rel_open;
+                        if let Some(close_idx) = find_balanced_paren_end(tail, abs_open) {
+                            return Some((method, &tail[abs_open + 1..close_idx]));
+                        }
+                        return Some((method, ""));
+                    }
+                }
+                idx += ch_len;
+            }
+            _ => idx += ch_len,
+        }
+    }
+    None
+}
+
+fn split_top_level_assignment(trimmed: &str) -> Option<(&str, &str)> {
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for (idx, ch) in trimmed.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '=' if depth == 0 => {
+                let prev = idx.checked_sub(1).and_then(|p| bytes.get(p).copied());
+                let next = bytes.get(idx + 1).copied();
+                if matches!(prev, Some(b'=' | b'!' | b'<' | b'>')) || next == Some(b'=') {
+                    continue;
+                }
+                return Some((trimmed[..idx].trim(), trimmed[idx + 1..].trim()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn update_path_vars(
+    trimmed: &str,
+    imports: &PythonImports,
+    param_names: &HashSet<String>,
+    sanitized: &HashSet<String>,
+    path_vars: &mut HashMap<String, ArgumentSource>,
+) {
+    let Some((lhs, rhs)) = split_top_level_assignment(trimmed) else {
+        return;
+    };
+    let var_name = lhs.split(':').next().unwrap_or(lhs).trim();
+    if var_name.is_empty()
+        || !var_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return;
+    }
+
+    if let Some((inner_args, tail)) = extract_pathlib_ctor_call(rhs, imports) {
+        if find_io_method_in_tail(tail).is_some() {
+            path_vars.remove(var_name);
+        } else {
+            let src = classify_argument(inner_args, param_names, sanitized);
+            path_vars.insert(var_name.to_string(), src);
+        }
+    } else if path_vars.contains_key(var_name) {
+        let keeps_same_path = rhs.strip_prefix(var_name).is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.starts_with('.') || rest.starts_with('/')
+        });
+        if !keeps_same_path {
+            path_vars.remove(var_name);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_chained_pathlib_io(
+    line: &str,
+    file_path: &Path,
+    line_num: usize,
+    imports: &PythonImports,
+    param_names: &HashSet<String>,
+    sanitized: &HashSet<String>,
+    parsed: &mut ParsedFile,
+) {
+    let mut search_from = 0usize;
+    while let Some(rel_open) = line[search_from..].find('(') {
+        let open_idx = search_from + rel_open;
+        let before = &line[..open_idx];
+        let Some(name_match) = CALL_NAME_BEFORE_PAREN_RE.find(before) else {
+            search_from = open_idx + 1;
+            continue;
+        };
+        let callee = name_match.as_str().trim_end();
+        if !is_pathlib_ctor_name(callee, imports) {
+            search_from = open_idx + 1;
+            continue;
+        }
+        let Some(close_idx) = find_balanced_paren_end(line, open_idx) else {
+            search_from = open_idx + 1;
+            continue;
+        };
+        let inner_args = &line[open_idx + 1..close_idx];
+        let tail = &line[close_idx + 1..];
+        if let Some((method, op_args)) = find_io_method_in_tail(tail) {
+            let op_type = if method == "open" {
+                if is_write_open_mode(op_args, 0) {
+                    FileOpType::Write
+                } else {
+                    FileOpType::Read
+                }
+            } else {
+                pathlib_io_method_op(method).expect("matched method has FileOpType")
+            };
+            parsed.file_operations.push(FileOperation {
+                operation: op_type,
+                path_arg: classify_argument(inner_args, param_names, sanitized),
+                location: loc_from_range(
+                    file_path,
+                    line_num,
+                    line,
+                    name_match.start(),
+                    close_idx + 1,
+                ),
+            });
+        }
+        search_from = close_idx + 1;
+    }
+}
 
 pub(crate) fn scan_python_source(
     content: &str,
@@ -24,36 +377,60 @@ pub(crate) fn scan_python_source(
     scoped_sanitizers: &ScopedSanitizers,
     parsed: &mut ParsedFile,
 ) {
-    let lines: Vec<&str> = content.lines().collect();
+    let raw_lines: Vec<&str> = content.lines().collect();
+    let mut triple_state: Option<(char, bool)> = None;
+    let mut masked_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
+    let mut starts_inside_non_f_docstring: Vec<bool> = Vec::with_capacity(raw_lines.len());
+    for raw_line in &raw_lines {
+        starts_inside_non_f_docstring.push(matches!(triple_state, Some((_, false))));
+        masked_lines.push(strip_python_non_code_line(raw_line, &mut triple_state));
+    }
+    let masked_refs: Vec<&str> = masked_lines.iter().map(String::as_str).collect();
+
     let imports = PythonImports::from_source(content);
     let mut scopes = FunctionScopes::default();
-    // Sanitized names visible from the current function, recomputed only when
-    // the scope changes.
+    // Sanitized names and `Path(...)` bindings visible in the active function.
     let mut visible_scope = String::new();
     let mut sanitized = scoped_sanitizers.view("");
+    let mut path_vars: HashMap<String, ArgumentSource> = HashMap::new();
 
-    for (line_idx, line) in lines.iter().enumerate() {
+    for (line_idx, raw_line) in raw_lines.iter().enumerate() {
         let line_num = line_idx + 1;
+        let line = masked_refs[line_idx];
         let trimmed = line.trim();
 
-        scopes.advance(line, line_idx);
+        if !starts_inside_non_f_docstring[line_idx] {
+            scopes.advance(raw_line, line_idx);
+        }
         let scope_path = scopes.path();
         if scope_path != visible_scope {
             sanitized = scoped_sanitizers.view(&scope_path);
+            path_vars.clear();
             visible_scope = scope_path;
         }
 
-        // Skip comments
-        if trimmed.starts_with('#') {
+        // Skip full-line comments and blanked docstring lines
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
 
         // A definition header has the same `name(args)` shape as a call
         // for the regex below. It establishes scope, but is not a call
         // site and must not participate in cross-file analysis.
-        if FUNC_DEF_RE.is_match(line) {
+        if FUNC_DEF_RE.is_match(raw_line) {
             continue;
         }
+
+        update_path_vars(trimmed, &imports, param_names, &sanitized, &mut path_vars);
+        scan_chained_pathlib_io(
+            line,
+            file_path,
+            line_num,
+            &imports,
+            param_names,
+            &sanitized,
+            parsed,
+        );
 
         // Check env var access
         for cap in ENV_ACCESS_RE.captures_iter(line) {
@@ -92,6 +469,7 @@ pub(crate) fn scan_python_source(
                     http_client_vars,
                     imports: &imports,
                     sanitized: &sanitized,
+                    path_vars: &path_vars,
                     caller: scopes.current_name(),
                 },
                 name_match.as_str(),
@@ -138,7 +516,7 @@ pub(crate) fn scan_python_source(
                     if !single_line_call_starts.contains(&name_start)
                         && !is_non_call_keyword(name_match.as_str().trim_end())
                     {
-                        let (args, _end_line) = join_call_arguments(&lines, line_idx, open);
+                        let (args, _end_line) = join_call_arguments(&masked_refs, line_idx, open);
                         let call_location =
                             loc_from_range(file_path, line_num, line, name_start, line.len());
                         record_call(
@@ -147,6 +525,7 @@ pub(crate) fn scan_python_source(
                                 http_client_vars,
                                 imports: &imports,
                                 sanitized: &sanitized,
+                                path_vars: &path_vars,
                                 caller: scopes.current_name(),
                             },
                             name_match.as_str().trim_end(),

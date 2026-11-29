@@ -546,4 +546,136 @@ def handler(path: str):
         let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
         assert!(parsed.file_operations[0].path_arg.is_tainted());
     }
+
+    #[test]
+    fn docstrings_and_inline_comments_ignore_calls_while_fstrings_and_hash_strings_do_not() {
+        let safe_code = r#"
+def helper(repo, cmd):
+    """
+    Example usage:
+    repo.git.status(cmd)
+    os.system(cmd)
+    """
+    x = 1  # os.system(cmd)
+    return """os.system(cmd)"""
+"#;
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), safe_code)
+            .unwrap();
+        assert!(
+            parsed.commands.is_empty(),
+            "docstring/comment text must not emit commands: {:?}",
+            parsed.commands
+        );
+
+        let fstring_bypass = "def bad(cmd):\n    return f\"\"\"{os.system(cmd)}\"\"\"\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), fstring_bypass)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 1);
+        assert!(parsed.commands[0].command_arg.is_tainted());
+
+        let hash_in_string = "def run_echo(cmd):\n    return os.system(\"echo # ok \" + cmd)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), hash_in_string)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 1);
+        assert!(parsed.commands[0].command_arg.is_tainted());
+
+        let single_line_triple =
+            "def run_triple(cmd):\n    return os.system(\"\"\"ls \"\"\" + cmd)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), single_line_triple)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 1);
+        assert!(parsed.commands[0].command_arg.is_tainted());
+    }
+
+    #[test]
+    fn popen_does_not_match_open_and_open_mode_uses_second_arg_or_keyword() {
+        let popen_code = "import subprocess\nimport os\ndef f(argv, cmd):\n    subprocess.Popen(argv)\n    os.popen(cmd)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), popen_code)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 2);
+        assert!(
+            parsed.file_operations.is_empty(),
+            "Popen/popen must not trigger FileOperation: {:?}",
+            parsed.file_operations
+        );
+
+        let open_modes = r#"
+def rw(write_path, target):
+    open("article.json")
+    open(target, "r")
+    open(target, "w")
+    open(target, mode="a+")
+"#;
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), open_modes)
+            .unwrap();
+        assert_eq!(parsed.file_operations.len(), 4);
+        assert_eq!(
+            parsed.file_operations[0].operation,
+            crate::ir::execution_surface::FileOpType::Read
+        );
+        assert_eq!(
+            parsed.file_operations[1].operation,
+            crate::ir::execution_surface::FileOpType::Read
+        );
+        assert_eq!(
+            parsed.file_operations[2].operation,
+            crate::ir::execution_surface::FileOpType::Write
+        );
+        assert_eq!(
+            parsed.file_operations[3].operation,
+            crate::ir::execution_surface::FileOpType::Write
+        );
+    }
+
+    #[test]
+    fn pathlib_path_construction_is_silent_while_io_methods_and_open_are_detected() {
+        let construct_only = r#"
+from pathlib import Path
+def inspect_repo(repo):
+    p = Path(repo.git_dir).resolve()
+    sub = Path(p) / "objects"
+    return str(sub)
+"#;
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), construct_only)
+            .unwrap();
+        assert!(
+            parsed.file_operations.is_empty(),
+            "bare Path construction must not trigger file ops: {:?}",
+            parsed.file_operations
+        );
+
+        let chained_and_bound = r#"
+from pathlib import Path
+def touch_files(user_path, data):
+    Path(user_path).read_text()
+    Path(user_path).resolve().write_text(data)
+    (Path(user_path) / "child").unlink()
+    p = Path(user_path) / "sub"
+    p.iterdir()
+    p.open("w")
+    open(p)
+"#;
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), chained_and_bound)
+            .unwrap();
+        assert_eq!(
+            parsed.file_operations.len(),
+            6,
+            "expected all 6 Path I/O operations: {:?}",
+            parsed.file_operations
+        );
+        for op in &parsed.file_operations {
+            assert!(
+                matches!(op.path_arg, ArgumentSource::Parameter { ref name } if name == "user_path"),
+                "expected Parameter(user_path), got {op:?}"
+            );
+        }
+    }
 }

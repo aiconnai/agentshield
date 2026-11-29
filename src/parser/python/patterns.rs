@@ -1,3 +1,4 @@
+use crate::ir::execution_surface::FileOpType;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
@@ -78,7 +79,21 @@ pub(crate) static HTTP_CLIENT_CTX_RE: Lazy<Regex> = Lazy::new(|| {
 pub(crate) static DYNAMIC_EXEC_PATTERNS: Lazy<Vec<&str>> =
     Lazy::new(|| vec!["eval", "exec", "compile", "__import__"]);
 
-pub(crate) static FILE_READ_PATTERNS: Lazy<Vec<&str>> = Lazy::new(|| vec!["open", "pathlib.Path"]);
+pub(crate) static FILE_READ_PATTERNS: Lazy<Vec<&str>> =
+    Lazy::new(|| vec!["open", "io.open", "codecs.open", "builtins.open"]);
+
+/// `pathlib.Path` instance methods that actually perform filesystem I/O (not
+/// pure path construction like `Path(x).resolve()`).
+pub(crate) fn pathlib_io_method_op(method: &str) -> Option<FileOpType> {
+    match method {
+        "read_text" | "read_bytes" => Some(FileOpType::Read),
+        "write_text" | "write_bytes" | "touch" | "mkdir" | "rename" | "replace" | "symlink_to"
+        | "hardlink_to" => Some(FileOpType::Write),
+        "unlink" | "rmdir" => Some(FileOpType::Delete),
+        "iterdir" | "glob" | "rglob" => Some(FileOpType::List),
+        _ => None,
+    }
+}
 
 // Regex to find function calls with arguments: func_name(args)
 pub(crate) static CALL_RE: Lazy<Regex> = Lazy::new(|| {

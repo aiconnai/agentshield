@@ -133,6 +133,32 @@ fn keyword_argument(piece: &str) -> Option<(&str, &str)> {
     (is_name && !value.starts_with('=')).then_some((name, value.trim()))
 }
 
+/// Inspect whether `open(...)` / `Path.open(...)` specifies a write/append/exclusive
+/// mode (`w`, `a`, `x`, `+`) via its `mode=...` keyword or positional mode parameter
+/// (`1` for builtin `open(path, mode)`, `0` for `Path.open(mode)`).
+pub(crate) fn is_write_open_mode(args_str: &str, positional_mode_index: usize) -> bool {
+    let mut positional_idx = 0usize;
+    for piece in split_top_level_args(args_str) {
+        let trimmed = piece.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((name, value)) = keyword_argument(trimmed) {
+            if name == "mode" {
+                return python_string_literal(value)
+                    .is_some_and(|mode| mode.contains(['w', 'a', 'x', '+']));
+            }
+            continue;
+        }
+        if positional_idx == positional_mode_index {
+            return python_string_literal(trimmed)
+                .is_some_and(|mode| mode.contains(['w', 'a', 'x', '+']));
+        }
+        positional_idx += 1;
+    }
+    false
+}
+
 /// Value of `arg` when it is entirely string literals: one literal, or
 /// several adjacent ones that Python joins implicitly (`"ls " "-la"`).
 pub(crate) fn python_string_literal(arg: &str) -> Option<String> {
