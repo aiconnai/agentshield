@@ -24,6 +24,18 @@ pub(crate) static GITPYTHON_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?m)(\w+)\.git\.(\w+)\s*\(([^)]*)\)").expect("static regex pattern is valid")
 });
 
+// Methods on GitPython's `git.cmd.Git` that inspect or mutate in-memory
+// state/environment rather than executing `git <subcommand>`.
+pub(crate) const GITPYTHON_NON_EXEC_METHODS: &[&str] = &[
+    "clear_cache",
+    "environment",
+    "update_environment",
+    "custom_environment",
+    "transform_kwarg",
+    "transform_kwargs",
+    "polish_url",
+];
+
 pub(crate) static NETWORK_PATTERNS: Lazy<Vec<&str>> = Lazy::new(|| {
     vec![
         "requests.get",

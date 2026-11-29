@@ -9,17 +9,65 @@ use crate::analysis::cross_file::SanitizerCategory;
 /// A scope is a path of `/`-separated function keys, outermost first (the
 /// empty path is module level). A scope sees its own entries, those of every
 /// enclosing function, and module-level ones (closures read outer variables).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScopedSanitizerEntry {
+    var: String,
+    marker: String,
+    min_byte: usize,
+    max_byte: usize,
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ScopedSanitizers {
-    by_scope: HashMap<String, HashSet<String>>,
+    by_scope: HashMap<String, Vec<ScopedSanitizerEntry>>,
+}
+
+pub(crate) fn scope_matches(key: &str, scope: &str) -> bool {
+    key.is_empty()
+        || scope == key
+        || scope
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 impl ScopedSanitizers {
     /// Record `var` as sanitized by `label` in `scope`.
     pub(crate) fn insert(&mut self, scope: &str, var: &str, label: &str) {
+        self.push_entry(scope, var, label, 0, usize::MAX);
+    }
+
+    /// Record a statement-level guard that dominates `var` only within
+    /// `min_byte..=max_byte` of `scope`.
+    #[cfg(feature = "typescript")]
+    pub(crate) fn insert_guarded(
+        &mut self,
+        scope: &str,
+        var: &str,
+        label: &str,
+        min_byte: usize,
+        max_byte: usize,
+    ) {
+        self.push_entry(scope, var, label, min_byte, max_byte);
+    }
+
+    fn push_entry(
+        &mut self,
+        scope: &str,
+        var: &str,
+        label: &str,
+        min_byte: usize,
+        max_byte: usize,
+    ) {
+        let entry = ScopedSanitizerEntry {
+            var: var.to_string(),
+            marker: sanitized_var_marker(var, label),
+            min_byte,
+            max_byte,
+        };
         let entries = self.by_scope.entry(scope.to_string()).or_default();
-        entries.insert(var.to_string());
-        entries.insert(sanitized_var_marker(var, label));
+        if !entries.contains(&entry) {
+            entries.push(entry);
+        }
     }
 
     #[cfg(feature = "typescript")]
@@ -29,22 +77,44 @@ impl ScopedSanitizers {
 
     /// Every entry, regardless of scope.
     pub(crate) fn all(&self) -> HashSet<String> {
-        self.by_scope.values().flatten().cloned().collect()
+        let mut out = HashSet::new();
+        for entry in self.by_scope.values().flatten() {
+            out.insert(entry.var.clone());
+            out.insert(entry.marker.clone());
+        }
+        out
     }
 
     /// Entries visible from `scope`.
+    #[allow(dead_code)]
     pub(crate) fn view(&self, scope: &str) -> HashSet<String> {
-        self.by_scope
-            .iter()
-            .filter(|(key, _)| {
-                key.is_empty()
-                    || scope == key.as_str()
-                    || scope
-                        .strip_prefix(key.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .flat_map(|(_, entries)| entries.iter().cloned())
-            .collect()
+        let mut out = HashSet::new();
+        for (key, entries) in &self.by_scope {
+            if scope_matches(key.as_str(), scope) {
+                for entry in entries {
+                    out.insert(entry.var.clone());
+                    out.insert(entry.marker.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Entries visible from `scope` at byte offset `byte_offset`.
+    #[cfg(feature = "typescript")]
+    pub(crate) fn view_at(&self, scope: &str, byte_offset: usize) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for (key, entries) in &self.by_scope {
+            if scope_matches(key.as_str(), scope) {
+                for entry in entries {
+                    if entry.min_byte <= byte_offset && byte_offset <= entry.max_byte {
+                        out.insert(entry.var.clone());
+                        out.insert(entry.marker.clone());
+                    }
+                }
+            }
+        }
+        out
     }
 }
 

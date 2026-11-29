@@ -19,9 +19,11 @@ use super::child_process::{ChildProcessBindings, INLINE_EXEC_CALL_RE};
 #[cfg(not(feature = "typescript"))]
 use super::classify::{classify_argument_with_sanitizers, detect_sanitizer_assignments};
 #[cfg(not(feature = "typescript"))]
+use super::fs_bindings::FsBindings;
+#[cfg(not(feature = "typescript"))]
 use super::patterns::{
-    CALL_RE, DYNAMIC_EXEC_PATTERNS, ENV_ACCESS_RE, FILE_PATTERNS, FUNC_DEF_RE, NETWORK_PATTERNS,
-    is_command_sink, matches_pattern,
+    CALL_RE, DYNAMIC_EXEC_PATTERNS, ENV_ACCESS_RE, FUNC_DEF_RE, NETWORK_PATTERNS, is_command_sink,
+    matches_pattern,
 };
 
 #[cfg(not(feature = "typescript"))]
@@ -33,6 +35,7 @@ pub(super) fn parse_file_fallback(path: &Path, content: &str) -> Result<ParsedFi
     // Phase 0: Detect sanitizer assignments
     detect_sanitizer_assignments(content, &mut parsed.sanitized_vars);
     let child_process = ChildProcessBindings::from_source(content);
+    let fs_bindings = FsBindings::from_source(content);
 
     // Collect function parameter names + FunctionDef entries
     for cap in FUNC_DEF_RE.captures_iter(content) {
@@ -180,18 +183,9 @@ pub(super) fn parse_file_fallback(path: &Path, content: &str) -> Result<ParsedFi
                 });
             }
 
-            if matches_pattern(func_name, &FILE_PATTERNS) {
-                let op_type = if func_name.contains("write") || func_name.contains("append") {
-                    FileOpType::Write
-                } else if func_name.contains("unlink") {
-                    FileOpType::Delete
-                } else if func_name.contains("readdir") {
-                    FileOpType::List
-                } else {
-                    FileOpType::Read
-                };
+            if fs_bindings.is_file_sink(func_name) {
                 parsed.file_operations.push(FileOperation {
-                    operation: op_type,
+                    operation: fs_bindings.file_op_type(func_name),
                     path_arg: arg_source.clone(),
                     location: regex_loc(&file_path, line_num),
                 });

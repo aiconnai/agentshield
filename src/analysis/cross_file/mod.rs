@@ -12,8 +12,8 @@ mod sink_policy;
 pub use engine::{CrossFileResult, apply_cross_file_sanitization};
 #[allow(unused_imports)]
 pub(crate) use sanitizer::{
-    SanitizerCategory, assignment_sanitizer_label, is_redaction_sanitizer, is_sanitizer,
-    sanitizer_category, sanitizer_label,
+    SanitizerCategory, assignment_sanitizer_label, guard_sanitizer_label, is_redaction_sanitizer,
+    is_sanitizer, sanitizer_category, sanitizer_label,
 };
 pub use sink_policy::sanitizer_allows_sink;
 
@@ -101,6 +101,31 @@ mod tests {
         assert!(is_sanitizer("validate_path"));
         assert!(is_sanitizer("validateUrl"));
         assert!(is_sanitizer("sanitizeCustomPath"));
+    }
+
+    #[test]
+    fn assertion_guards_recognized_for_network_and_path_only() {
+        assert_eq!(
+            sanitizer_category("assertPermittedTarget"),
+            Some(SanitizerCategory::Network)
+        );
+        assert_eq!(
+            guard_sanitizer_label("assertPermittedTarget").as_deref(),
+            Some("network:assertPermittedTarget")
+        );
+        assert_eq!(
+            guard_sanitizer_label("assertPermittedOrigin").as_deref(),
+            None
+        );
+        assert_eq!(
+            guard_sanitizer_label("ensurePermittedUrl").as_deref(),
+            Some("network:ensurePermittedUrl")
+        );
+        assert_eq!(sanitizer_category("validateTarget"), None);
+        assert_eq!(guard_sanitizer_label("validateTarget"), None);
+        assert_eq!(guard_sanitizer_label("parseInt"), None);
+        assert_eq!(guard_sanitizer_label("redactSecret"), None);
+        assert_eq!(guard_sanitizer_label("path.resolve"), None);
     }
 
     #[test]

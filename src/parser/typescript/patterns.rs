@@ -54,40 +54,6 @@ pub(super) static NETWORK_PATTERNS: Lazy<Vec<&str>> = Lazy::new(|| {
     ]
 });
 
-pub(super) static FILE_PATTERNS: Lazy<Vec<&str>> = Lazy::new(|| {
-    vec![
-        "readFile",
-        "readFileSync",
-        "writeFile",
-        "writeFileSync",
-        "appendFile",
-        "appendFileSync",
-        "unlink",
-        "unlinkSync",
-        "readdir",
-        "readdirSync",
-        "fs.readFile",
-        "fs.readFileSync",
-        "fs.writeFile",
-        "fs.writeFileSync",
-        "fs.appendFile",
-        "fs.appendFileSync",
-        "fs.unlink",
-        "fs.unlinkSync",
-        "fs.readdir",
-        "fs.readdirSync",
-        "fs.promises.readFile",
-        "fs.promises.writeFile",
-        "fs.promises.unlink",
-        "fs.promises.readdir",
-        "Deno.readTextFile",
-        "Deno.writeTextFile",
-        "Deno.readFile",
-        "Deno.writeFile",
-        "Bun.file",
-    ]
-});
-
 pub(super) static DYNAMIC_EXEC_PATTERNS: Lazy<Vec<&str>> = Lazy::new(|| {
     vec![
         "eval",
@@ -106,6 +72,13 @@ pub(super) static TEMPLATE_LITERAL_RE: Lazy<Regex> =
 #[cfg(not(feature = "typescript"))]
 pub(super) static SANITIZER_ASSIGN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?(\w+(?:\.\w+)*)\s*\(")
+        .expect("static regex pattern is valid")
+});
+
+// Statement-level sanitizer guard: await assertPermittedTarget(target, signal)
+#[cfg(not(feature = "typescript"))]
+pub(super) static SANITIZER_GUARD_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?m)(?:^|[;\n])\s*(?:await\s+)?(\w+(?:\.\w+)*)\s*\(\s*(\w+)")
         .expect("static regex pattern is valid")
 });
 

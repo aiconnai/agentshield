@@ -1,8 +1,8 @@
-#[cfg(not(feature = "typescript"))]
-use super::patterns::SANITIZER_ASSIGN_RE;
 use super::patterns::TEMPLATE_LITERAL_RE;
 #[cfg(not(feature = "typescript"))]
-use crate::analysis::cross_file::assignment_sanitizer_label;
+use super::patterns::{SANITIZER_ASSIGN_RE, SANITIZER_GUARD_RE};
+#[cfg(not(feature = "typescript"))]
+use crate::analysis::cross_file::{assignment_sanitizer_label, guard_sanitizer_label};
 use crate::ir::ArgumentSource;
 use std::collections::HashSet;
 
@@ -38,6 +38,13 @@ pub(super) fn detect_sanitizer_assignments(content: &str, sanitized_vars: &mut H
     for cap in SANITIZER_ASSIGN_RE.captures_iter(content) {
         let var_name = &cap[1];
         if let Some(label) = assignment_sanitizer_label(&cap[2], var_name, content) {
+            sanitized_vars.insert(var_name.to_string());
+            sanitized_vars.insert(sanitized_var_marker(var_name, &label));
+        }
+    }
+    for cap in SANITIZER_GUARD_RE.captures_iter(content) {
+        let var_name = &cap[2];
+        if let Some(label) = guard_sanitizer_label(&cap[1]) {
             sanitized_vars.insert(var_name.to_string());
             sanitized_vars.insert(sanitized_var_marker(var_name, &label));
         }

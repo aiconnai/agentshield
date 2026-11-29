@@ -67,6 +67,18 @@ static NETWORK_SANITIZER_NAMES: &[&str] = &[
     "assertAllowedURL",
     "assertAllowedUri",
     "assertAllowedURI",
+    "assertAllowedTarget",
+    "assertPermittedUrl",
+    "assertPermittedURL",
+    "assertPermittedUri",
+    "assertPermittedURI",
+    "assertPermittedTarget",
+    "ensurePermittedUrl",
+    "ensurePermittedURL",
+    "ensurePermittedUri",
+    "ensurePermittedURI",
+    "ensurePermittedTarget",
+    "ensureAllowedTarget",
 ];
 
 /// Type coercion helpers. These are not path or network validators.
@@ -142,11 +154,22 @@ pub fn sanitizer_category(name: &str) -> Option<SanitizerCategory> {
     if (lower.starts_with("validate")
         || lower.starts_with("allowlist")
         || lower.starts_with("ensureallowed")
-        || lower.starts_with("assertallowed"))
+        || lower.starts_with("ensurepermitted")
+        || lower.starts_with("assertallowed")
+        || lower.starts_with("assertpermitted"))
         && (lower.contains("url")
             || lower.contains("uri")
             || lower.contains("host")
             || lower.contains("domain"))
+    {
+        return Some(SanitizerCategory::Network);
+    }
+
+    if (lower.starts_with("assertallowed")
+        || lower.starts_with("assertpermitted")
+        || lower.starts_with("ensureallowed")
+        || lower.starts_with("ensurepermitted"))
+        && lower.contains("target")
     {
         return Some(SanitizerCategory::Network);
     }
@@ -210,4 +233,16 @@ fn has_containment_check(var: &str, scope_text: &str) -> bool {
 
 pub fn sanitizer_label(name: &str) -> Option<String> {
     sanitizer_category(name).map(|category| format!("{}:{name}", category.as_str()))
+}
+
+/// Sanitizer label for a statement-level assertion/guard call such as
+/// `await assertPermittedTarget(url, signal)` that throws on invalid input
+/// rather than returning a sanitized copy. Only `Path` and `Network`
+/// sanitizers qualify; redaction helpers, type coercions, and unconfined
+/// path canonicalizers do not.
+pub fn guard_sanitizer_label(name: &str) -> Option<String> {
+    match sanitizer_category(name) {
+        Some(SanitizerCategory::Path | SanitizerCategory::Network) => sanitizer_label(name),
+        _ => None,
+    }
 }

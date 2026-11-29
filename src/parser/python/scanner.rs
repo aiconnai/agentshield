@@ -104,6 +104,9 @@ pub(crate) fn scan_python_source(
         // GitPython command execution (FN-2 fix):
         // Detect `repo.git.log(...)`, `repo.git.add(...)`, etc.
         for cap in GITPYTHON_RE.captures_iter(line) {
+            if GITPYTHON_NON_EXEC_METHODS.contains(&&cap[2]) {
+                continue;
+            }
             let full_call = format!("{}.git.{}", &cap[1], &cap[2]);
             let args_str = &cap[3];
             let arg_source = classify_argument(args_str, param_names, &sanitized);

@@ -2,6 +2,7 @@ pub(crate) mod ast;
 pub(crate) mod child_process;
 pub(crate) mod classify;
 pub(crate) mod fallback;
+pub(crate) mod fs_bindings;
 pub(crate) mod patterns;
 #[cfg(feature = "typescript")]
 pub(crate) mod scoped;
@@ -22,7 +23,9 @@ use child_process::ChildProcessBindings;
 #[cfg(not(feature = "typescript"))]
 use fallback::parse_file_fallback;
 #[cfg(feature = "typescript")]
-use scoped::collect_scoped_sanitizers;
+use fs_bindings::FsBindings;
+#[cfg(feature = "typescript")]
+use scoped::{collect_numeric_params, collect_scoped_sanitizers};
 
 use crate::error::Result;
 use crate::ir::Language;
@@ -84,12 +87,16 @@ impl LanguageParser for TypeScriptParser {
 
         // Phase 2: Walk AST for call expressions, call sites, and env accesses
         let child_process = ChildProcessBindings::from_source(content);
+        let fs_bindings = FsBindings::from_source(content);
+        let numeric_params = collect_numeric_params(tree.root_node(), source);
         walk_node(
             tree.root_node(),
             source,
             &file_path,
             &param_names,
             &child_process,
+            &fs_bindings,
+            &numeric_params,
             &scoped_sanitizers,
             &mut parsed,
         );

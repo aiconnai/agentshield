@@ -314,3 +314,83 @@ fn sanitized_variable_stays_sanitized_in_its_own_function() {
     );
     assert!(!flagged(dir.path(), "SHIELD-004"));
 }
+
+// --- 5. Corpus-driven precision & anti-bypass checks -----------------------
+
+#[test]
+fn gitpython_non_exec_helpers_do_not_trigger_shield_001_while_subcommands_do() {
+    let clean = py_case(
+        "import git\n\n\ndef refresh(repo: git.Repo) -> dict:\n    repo.git.clear_cache()\n    env = repo.git.environment()\n    repo.git.update_environment(**env)\n    repo.git.custom_environment(GIT_DIR=\".git\")\n    return env\n",
+    );
+    assert!(!flagged(clean.path(), "SHIELD-001"));
+
+    let vulnerable = py_case(
+        "import git\n\n\n@server.tool(\"git_log\")\ndef git_log(repo: git.Repo, user_ref: str) -> str:\n    return repo.git.log(user_ref)\n",
+    );
+    assert!(flagged(vulnerable.path(), "SHIELD-001"));
+
+    let vulnerable_branch = py_case(
+        "import git\n\n\n@server.tool(\"git_branch\")\ndef git_branch(repo: git.Repo, branch_name: str) -> str:\n    return repo.git.branch(branch_name)\n",
+    );
+    assert!(flagged(vulnerable_branch.path(), "SHIELD-001"));
+}
+
+#[test]
+fn typescript_file_handle_does_not_trigger_shield_004_while_fs_imports_do() {
+    let handle_write = ts_case(
+        "import type { FileHandle } from \"fs/promises\";\n\nexport async function writeLock(handle: FileHandle, token: string): Promise<void> {\n  await handle.writeFile(token);\n}\n",
+    );
+    assert!(!flagged(handle_write.path(), "SHIELD-004"));
+
+    let aliased_fs = ts_case(
+        "import * as disk from \"node:fs/promises\";\n\nexport async function save(p: string, d: string): Promise<void> {\n  await disk.writeFile(p, d);\n}\n",
+    );
+    assert!(flagged(aliased_fs.path(), "SHIELD-004"));
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn typescript_numeric_fd_does_not_trigger_shield_004_while_string_path_does() {
+    let numeric_fd = ts_case(
+        "import * as fs from \"fs\";\n\nfunction writeAll(fd: number, content: string): Promise<void> {\n  return new Promise((resolve, reject) =>\n    fs.writeFile(fd, content, \"utf-8\", (err) => (err ? reject(err) : resolve())),\n  );\n}\n",
+    );
+    assert!(!flagged(numeric_fd.path(), "SHIELD-004"));
+
+    let string_path = ts_case(
+        "import * as fs from \"fs\";\n\nfunction writePath(fd: string, content: string): Promise<void> {\n  return new Promise((resolve, reject) =>\n    fs.writeFile(fd, content, \"utf-8\", (err) => (err ? reject(err) : resolve())),\n  );\n}\n",
+    );
+    assert!(flagged(string_path.path(), "SHIELD-004"));
+}
+
+#[test]
+fn typescript_async_ssrf_guard_clears_shield_003_and_013() {
+    let guarded = ts_case(
+        "declare function assertPermittedTarget(url: URL, signal: AbortSignal): Promise<void>;\n\nasync function fetchPermitted(url: URL, signal: AbortSignal): Promise<Response> {\n  let target = url;\n  for (;;) {\n    await assertPermittedTarget(target, signal);\n    return await fetch(target, { signal });\n  }\n}\n",
+    );
+    assert!(!flagged(guarded.path(), "SHIELD-003"));
+    assert!(!flagged(guarded.path(), "SHIELD-013"));
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn typescript_async_ssrf_guard_respects_order_blocks_reassignment_and_sink_class() {
+    let after_fetch = ts_case(
+        "declare function assertPermittedTarget(target: URL, signal: AbortSignal): Promise<void>;\n\nasync function fetchFirst(target: URL, signal: AbortSignal): Promise<Response> {\n  const res = await fetch(target, { signal });\n  await assertPermittedTarget(target, signal);\n  return res;\n}\n",
+    );
+    assert!(flagged(after_fetch.path(), "SHIELD-003"));
+
+    let conditional_guard = ts_case(
+        "declare function assertPermittedTarget(target: URL, signal: AbortSignal): Promise<void>;\n\nasync function maybeGuard(target: URL, check: boolean, signal: AbortSignal): Promise<Response> {\n  if (check) {\n    await assertPermittedTarget(target, signal);\n  }\n  return await fetch(target, { signal });\n}\n",
+    );
+    assert!(flagged(conditional_guard.path(), "SHIELD-003"));
+
+    let reassigned = ts_case(
+        "declare function assertPermittedTarget(target: URL, signal: AbortSignal): Promise<void>;\n\nasync function fetchReassigned(url: URL, evil: URL, signal: AbortSignal): Promise<Response> {\n  let target = url;\n  await assertPermittedTarget(target, signal);\n  target = evil;\n  return await fetch(target, { signal });\n}\n",
+    );
+    assert!(flagged(reassigned.path(), "SHIELD-003"));
+
+    let wrong_sink_class = ts_case(
+        "import * as fs from \"fs\";\ndeclare function assertPermittedTarget(target: string, signal: AbortSignal): Promise<void>;\n\nasync function readGuardedUrl(target: string, signal: AbortSignal): Promise<string> {\n  await assertPermittedTarget(target, signal);\n  return fs.readFileSync(target, \"utf-8\");\n}\n",
+    );
+    assert!(flagged(wrong_sink_class.path(), "SHIELD-004"));
+}

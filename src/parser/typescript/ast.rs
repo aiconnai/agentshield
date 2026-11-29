@@ -17,11 +17,11 @@ use super::child_process::ChildProcessBindings;
 #[cfg(feature = "typescript")]
 use super::classify::classify_all_arguments;
 #[cfg(feature = "typescript")]
-use super::patterns::{
-    DYNAMIC_EXEC_PATTERNS, FILE_PATTERNS, NETWORK_PATTERNS, is_command_sink, matches_pattern,
-};
+use super::fs_bindings::FsBindings;
 #[cfg(feature = "typescript")]
-use super::scoped::scope_path;
+use super::patterns::{DYNAMIC_EXEC_PATTERNS, NETWORK_PATTERNS, is_command_sink, matches_pattern};
+#[cfg(feature = "typescript")]
+use super::scoped::{ScopedNumericParams, scope_path};
 #[cfg(feature = "typescript")]
 use crate::parser::common::ScopedSanitizers;
 
@@ -210,12 +210,15 @@ pub(super) fn extract_array_pattern_names(node: tree_sitter::Node, source: &[u8]
 
 /// Walk the AST looking for call_expression and member_expression (for env access).
 #[cfg(feature = "typescript")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn walk_node(
     node: tree_sitter::Node,
     source: &[u8],
     file_path: &Path,
     param_names: &HashSet<String>,
     child_process: &ChildProcessBindings,
+    fs_bindings: &FsBindings,
+    numeric_params: &ScopedNumericParams,
     scoped_sanitizers: &ScopedSanitizers,
     parsed: &mut ParsedFile,
 ) {
@@ -310,22 +313,19 @@ pub(super) fn walk_node(
                 });
             }
 
-            // File operations
-            if matches_pattern(&func_name, &FILE_PATTERNS) {
-                let op_type = if func_name.contains("write") || func_name.contains("append") {
-                    FileOpType::Write
-                } else if func_name.contains("unlink") {
-                    FileOpType::Delete
-                } else if func_name.contains("readdir") {
-                    FileOpType::List
-                } else {
-                    FileOpType::Read
-                };
-                parsed.file_operations.push(FileOperation {
-                    operation: op_type,
-                    path_arg: arg_source.clone(),
-                    location: loc(file_path, node),
-                });
+            // File operations (import-aware fs resolution + descriptor suppression)
+            if fs_bindings.is_file_sink(&func_name) {
+                let first_arg_is_numeric_fd = fs_bindings.accepts_file_descriptor(&func_name)
+                    && first_arg_identifier(args_node, source).is_some_and(|ident| {
+                        numeric_params.is_numeric_param(&scope_path(node), ident)
+                    });
+                if !first_arg_is_numeric_fd {
+                    parsed.file_operations.push(FileOperation {
+                        operation: fs_bindings.file_op_type(&func_name),
+                        path_arg: arg_source.clone(),
+                        location: loc(file_path, node),
+                    });
+                }
             }
         }
     }
@@ -373,20 +373,31 @@ pub(super) fn walk_node(
             file_path,
             param_names,
             child_process,
+            fs_bindings,
+            numeric_params,
             scoped_sanitizers,
             parsed,
         );
     }
 }
 
+#[cfg(feature = "typescript")]
+fn first_arg_identifier<'a>(
+    args_node: Option<tree_sitter::Node<'a>>,
+    source: &'a [u8],
+) -> Option<&'a str> {
+    let arg0 = args_node?.named_child(0)?;
+    (arg0.kind() == "identifier").then(|| node_text(arg0, source))
+}
+
 /// Sanitized variable names visible at `node`: those of its own function, of
-/// the functions around it, and of module level.
+/// the functions around it, and of module level, within guard byte bounds.
 #[cfg(feature = "typescript")]
 fn visible_sanitizers(node: tree_sitter::Node, scoped: &ScopedSanitizers) -> HashSet<String> {
     if scoped.is_empty() {
         return HashSet::new();
     }
-    scoped.view(&scope_path(node))
+    scoped.view_at(&scope_path(node), node.start_byte())
 }
 
 /// Find the enclosing function name for a node (for caller tracking).
