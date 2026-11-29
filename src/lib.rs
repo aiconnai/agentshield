@@ -491,7 +491,7 @@ mod integration_tests {
 
         // Step 2: write baseline from findings
         let baseline_file = NamedTempFile::new().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = jiff::Timestamp::now().to_string();
         let entries: Vec<BaselineEntry> = report
             .findings
             .iter()

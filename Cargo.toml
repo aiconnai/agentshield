@@ -88,7 +88,7 @@ toml = "0.8"
 toml_edit = { version = "0.22", features = ["serde"] }
 
 # Timestamps
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 
 # Logging
 tracing = "0.1"
@@ -97,7 +97,7 @@ tracing = "0.1"
 levenshtein = "1.0"
 
 # URL parsing
-url = "2.5"
+url = "2.5.9"
 # Internationalized domain names (UTS #46), already pulled in by `url`
 idna = "1"
 

@@ -387,7 +387,7 @@ impl EgressProxy {
         }
 
         let entry = AuditEntry {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             host: host.to_string(),
             port,
             decision: decision.label().to_string(),

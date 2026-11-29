@@ -52,7 +52,7 @@ impl BaselineFile {
     pub fn new(entries: Vec<BaselineEntry>) -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: jiff::Timestamp::now().to_string(),
             tool_version: env!("CARGO_PKG_VERSION").to_string(),
             entries,
         }
@@ -244,8 +244,10 @@ mod tests {
     #[test]
     fn test_created_at_is_rfc3339() {
         let baseline = BaselineFile::new(vec![]);
-        // chrono should produce a valid RFC3339 string; verify it parses back
-        chrono::DateTime::parse_from_rfc3339(&baseline.created_at)
+        // jiff::Timestamp Display emits an RFC 3339 string; verify it parses back
+        baseline
+            .created_at
+            .parse::<jiff::Timestamp>()
             .expect("created_at must be valid RFC3339");
     }
 }

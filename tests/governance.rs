@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -23,7 +23,7 @@ struct ExceptionEntry {
     expires: String,
 }
 
-fn validate_exceptions_toml(content: &str, today: NaiveDate) -> Result<Vec<String>, String> {
+fn validate_exceptions_toml(content: &str, today: Date) -> Result<Vec<String>, String> {
     let manifest: ExceptionsManifest =
         toml::from_str(content).map_err(|e| format!("Failed to parse TOML: {e}"))?;
 
@@ -71,7 +71,7 @@ fn validate_exceptions_toml(content: &str, today: NaiveDate) -> Result<Vec<Strin
             return Err(format!("Exception '{}' record must not be empty", entry.id));
         }
 
-        let expiry = NaiveDate::parse_from_str(entry.expires.trim(), "%Y-%m-%d").map_err(|e| {
+        let expiry = Date::strptime("%Y-%m-%d", entry.expires.trim()).map_err(|e| {
             format!(
                 "Exception '{}' has invalid expires date '{}': {e}",
                 entry.id, entry.expires
@@ -100,7 +100,9 @@ fn repository_exceptions_manifest_is_valid_and_unexpired() {
     );
 
     let content = fs::read_to_string(manifest_path).expect("read governance/exceptions.toml");
-    let today = chrono::Utc::now().date_naive();
+    let today = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
     let verified = validate_exceptions_toml(&content, today).expect("valid manifest");
 
     println!("Verified {} active governance exceptions", verified.len());
@@ -119,7 +121,7 @@ compensating_control = "testing"
 record = "ISSUE-1"
 expires = "2020-01-01"
 "#;
-    let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let today = Date::constant(2026, 1, 1);
     let err = validate_exceptions_toml(toml, today).unwrap_err();
     assert!(err.contains("expired"));
 }
@@ -147,7 +149,7 @@ compensating_control = "testing"
 record = "ISSUE-2"
 expires = "2028-01-01"
 "#;
-    let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let today = Date::constant(2026, 1, 1);
     let err = validate_exceptions_toml(toml, today).unwrap_err();
     assert!(err.contains("Duplicate exception id"));
 }
@@ -165,7 +167,7 @@ compensating_control = "testing"
 record = "ISSUE-1"
 expires = "2028-01-01"
 "#;
-    let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    let today = Date::constant(2026, 1, 1);
     let err = validate_exceptions_toml(toml, today).unwrap_err();
     assert!(err.contains("owner must not be empty"));
 }

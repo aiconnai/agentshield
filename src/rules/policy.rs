@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::fingerprint::compute_fingerprints;
@@ -37,8 +36,11 @@ impl Suppression {
     /// Returns `true` if this suppression has passed its expiration date.
     pub fn is_expired(&self) -> bool {
         if let Some(ref date_str) = self.expires {
-            if let Ok(expires_date) = chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d") {
-                return expires_date < Utc::now().date_naive();
+            if let Ok(expires_date) = jiff::civil::Date::strptime("%Y-%m-%d", date_str) {
+                let today = jiff::Timestamp::now()
+                    .to_zoned(jiff::tz::TimeZone::UTC)
+                    .date();
+                return expires_date < today;
             }
         }
         false

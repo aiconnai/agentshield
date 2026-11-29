@@ -140,7 +140,7 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
     }
 
     if let Some(ref wb_path) = write_baseline_path {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = jiff::Timestamp::now().to_string();
         let entries: Vec<BaselineEntry> = report
             .findings
             .iter()

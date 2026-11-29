@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use chrono::Utc;
 use serde::Serialize;
 
 use crate::coverage::{CoverageEntry, MAX_REPORTED_COVERAGE_ENTRIES, ScanCoverage};
@@ -130,7 +129,7 @@ pub(crate) fn render_fingerprinted(
         tool_version: env!("CARGO_PKG_VERSION"),
         target: target_name,
         scan_root: scan_root.to_string_lossy().into_owned(),
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: jiff::Timestamp::now().to_string(),
         summary,
         verdict,
         findings: findings_with_fp,

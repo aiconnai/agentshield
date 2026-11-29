@@ -120,7 +120,7 @@ pub(crate) fn log_audit(
 ) {
     if let Some(path_buf) = audit_path {
         let event = HttpAuditEvent {
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             client_addr: client_addr.to_string(),
             method: method.to_string(),
             path: path.to_string(),

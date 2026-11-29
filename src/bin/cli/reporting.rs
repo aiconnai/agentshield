@@ -16,7 +16,7 @@ pub(super) fn cmd_suppress(
     }
 
     if let Some(ref date_str) = expires {
-        if chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d").is_err() {
+        if jiff::civil::Date::strptime("%Y-%m-%d", date_str).is_err() {
             eprintln!(
                 "Error: --expires '{}' is not a valid date (expected YYYY-MM-DD)",
                 date_str
@@ -98,7 +98,10 @@ pub(super) fn cmd_suppress(
     if let Some(ref exp) = expires {
         new_entry.insert("expires", toml_edit::value(exp.clone()));
     }
-    let created_at = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let created_at = jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date()
+        .to_string();
     new_entry.insert("created_at", toml_edit::value(created_at));
 
     suppressions.push(new_entry);

@@ -444,7 +444,7 @@ pub fn build_attestation_with_fingerprints(
             capabilities: CapabilitySummary { declared, observed },
             provenance,
             egress_policy_hash,
-            scanned_at: chrono::Utc::now().to_rfc3339(),
+            scanned_at: jiff::Timestamp::now().to_string(),
         },
     }
 }

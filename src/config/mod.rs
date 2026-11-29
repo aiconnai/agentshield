@@ -306,7 +306,7 @@ impl Config {
                 )));
             }
             if let Some(expires) = &s.expires {
-                chrono::NaiveDate::parse_from_str(expires, "%Y-%m-%d").map_err(|_| {
+                jiff::civil::Date::strptime("%Y-%m-%d", expires).map_err(|_| {
                     ShieldError::Config(format!(
                         "Invalid suppression expiry date '{expires}' for fingerprint '{}'; expected YYYY-MM-DD",
                         s.fingerprint
