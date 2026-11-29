@@ -13,7 +13,6 @@ instead of left as accidental untracked files.
 
 | Skill | Purpose | Default level |
 |---|---|---|
-| `huly` | Huly project, issue, and document operations through the Platform API | Write-capable only after read-only probe |
 | `loop-engineering` | Shared safety model for repeatable agent loops | Policy/reference |
 | `loop-triage` | Daily signal triage for CI, issues, PRs, commits, and chat | L1 report-only |
 | `loop-triage-ci` | CI failure grouping and bounded minimal-fix handoff | L1 report, L2 only with verifier |

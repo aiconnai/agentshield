@@ -16,24 +16,11 @@ Do not duplicate those sections here. If project facts change, update
 `CLAUDE.md`; this file should stay a thin agent-facing pointer plus the
 agent-specific notes below.
 
-## Huly Skill
+## Issue Tracking
 
-When working with Huly issues, projects, labels, milestones, or documents, use
-the repo skill at `skills/huly/SKILL.md`.
-
-The skill prefers the official Huly Platform API with token auth. Required
-environment variables are:
-
-```bash
-HULY_URL=https://huly.app/workbench/<workspace>/
-HULY_WORKSPACE=<workspace-slug>
-HULY_PROJECT=<project-identifier>
-HULY_API_TOKEN=<token>
-```
-
-Compatibility token fallbacks are `HULY_TOKEN` and `HULY_APY_TOKEN`. Do not
-print tokens or full environment values. Run a read-only project lookup before
-creating or updating Huly data, and make write scripts idempotent.
+The hosted `huly.app` service has been retired. Track AgentShield issues,
+roadmap milestones, and release follow-ups in GitHub Issues
+(`aiconnai/agentshield`) and `docs/NEXT_STEPS.md`.
 
 ## RTK Usage for Agent Check Loops
 

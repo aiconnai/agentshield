@@ -135,10 +135,10 @@ git branch --show-current
 ```
 
 Use repository skills before generic reasoning. Load only the skill files needed
-for the active task, then follow the repository-specific rules for Huly,
+for the active task, then follow the repository-specific rules for GitHub Issues,
 AgentShield scanning, RTK output filtering, Rust, TypeScript, and release work.
 
-Use connectors for systems of record such as GitHub, Huly, Linear, Slack, or
+Use connectors for systems of record such as GitHub, Linear, Slack, or
 Vercel only after identifying whether the operation is read-only or write-path.
 For writes, probe the target first, make the operation idempotent, and never
 print tokens or full environment values.
