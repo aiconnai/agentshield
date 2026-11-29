@@ -335,3 +335,37 @@ Re-scanned all 7 reference servers under `src/` with both default settings and `
    - **Descriptor & `FileHandle` writes flagged as paths (`SHIELD-004`):** `fs.writeFile(fd, content, ...)` in `filesystem/pinned-directory.ts:67` (first arg is a numeric file descriptor `fd`) and `handle.writeFile(token)` in `memory/index.ts:790` (`token` is content written to an already-opened `FileHandle`) are currently classified as path arguments.
    - **Non-execution `GitPython` methods (`SHIELD-001`):** `repo.git.clear_cache()`, `repo.git.environment()`, and `repo.git.update_environment()` in `git/src/mcp_server_git/server.py` are property/env helpers on `git.Git` rather than subcommand invocations.
    - **Custom SSRF guard wrappers (`SHIELD-003` / `-007` / `-013`):** `fetchPermitted()` in `everything/tools/gzip-file-as-resource.ts:383` awaits `assertPermittedTarget(target, signal)` immediately before `fetch(target, ...)`, which custom/cross-file validator recognition can model more precisely.
+
+---
+
+## v1.1.1 Update: Precision Fixes Re-Scan (Nov 29, 2026)
+
+**Date:** November 29, 2026
+**Scanner:** AgentShield v1.1.1 (tag `v1.1.1` / release commit `611906a`, all `37` detectors `SHIELD-001`..`SHIELD-037`)
+**Target:** [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers) at upstream commit `b502fd9`
+
+### Full Re-Scan Results
+
+Re-scanned all 7 reference servers under `src/` with both default settings (`1000` findings, `-22` vs `v1.1.0`'s `1022`) and `--ignore-tests` (`98` findings, `-13` vs `v1.1.0`'s `111`, `--format json`). All 14 invocations exited cleanly (`0` or `1`, never `2`) with `0` skipped files:
+
+| Server | v1.1.0 (`--ignore-tests`) | v1.1.1 (default) | v1.1.1 (`--ignore-tests`) | Delta | Severity (`C/H/M/L/I`) | Coverage skipped | Time (`--ignore-tests`) | Rules (`--ignore-tests`) |
+|--------|---------------------------|------------------|---------------------------|-------|------------------------|------------------|-------------------------|--------------------------|
+| **everything** | 22 | 122 | **19** | `-3` | `0 / 4 / 14 / 1 / 0` | 0 | 78.4 ms | `SHIELD-009` (14), `-004` (3), `-012` (1), `-035` (1) |
+| **fetch** | 6 | 11 | **6** | `0` | `2 / 4 / 0 / 0 / 0` | 0 | 32.8 ms | `SHIELD-004` (4), `SHIELD-001` (2) |
+| **filesystem** | 23 | 505 | **20** | `-3` | `0 / 6 / 13 / 1 / 0` | 0 | 72.7 ms | `SHIELD-009` (13), `SHIELD-004` (6), `SHIELD-012` (1) |
+| **git** | 24 | 143 | **19** | `-5` | `2 / 17 / 0 / 0 / 0` | 0 | 33.5 ms | `SHIELD-004` (17), `SHIELD-001` (2) |
+| **memory** | 25 | 183 | **23** | `-2` | `0 / 13 / 9 / 1 / 0` | 0 | 51.0 ms | `SHIELD-004` (13), `SHIELD-009` (9), `SHIELD-012` (1) |
+| **sequentialthinking** | 11 | 34 | **11** | `0` | `0 / 0 / 10 / 1 / 0` | 0 | 24.8 ms | `SHIELD-009` (10), `SHIELD-012` (1) |
+| **time** | 0 | 2 | **0** | `0` | `0 / 0 / 0 / 0 / 0` | 0 | 25.0 ms | — |
+| **Total** | **111** | **1000** | **98** | **`-13`** | `4 / 44 / 46 / 4 / 0` | **0** | **318.3 ms** | 48 code + 50 supply-chain |
+
+### Observed Delta Breakdown (`111` → `98`, `-21.3%` on code findings)
+
+Every finding targeted by the `v1.1.1` precision fixes (`61` → `48` code findings) was eliminated without introducing regressions:
+
+1. **Ordered async SSRF guard in `everything` (`-3`: `SHIELD-003` (1), `SHIELD-007` (1), `SHIELD-013` (1)):** `fetchPermitted()` in `everything/tools/gzip-file-as-resource.ts:382-383` awaits `assertPermittedTarget(target, signal)` immediately before `fetch(target, { signal, redirect: "manual" })`. Recognizing ordered async SSRF guard calls eliminates all three `SHIELD-003` / `-007` / `-013` findings on `everything` (`22` → `19`).
+2. **Descriptor & `FileHandle` I/O suppression in `filesystem` (`-3` `SHIELD-004`) and `memory` (`-2` `SHIELD-004`):** `FsBindings` tracking and `: number` file-descriptor suppression eliminate the three numeric-fd calls in `filesystem/pinned-directory.ts` (`fs.writeFile(fd, ...)` at lines `67` and `615`, `fs.readFile(fd, ...)` at line `932`; `23` → `20`) and the two `FileHandle.writeFile(...)` calls in `memory/index.ts` (`handle.writeFile(token)` at line `790` and `handle.writeFile(content)` at line `1162`; `25` → `23`).
+3. **Non-execution `GitPython` helper exclusion in `git` (`-5` `SHIELD-001`):** Excluding non-executing `git.Git` methods eliminates all five false-positive `SHIELD-001` findings in `git/src/mcp_server_git/server.py` (`repo.git.environment()` at line `340`, `repo.git.update_environment(...)` at lines `372` and `402`, and `repo.git.clear_cache()` at lines `1387` and `1392`; `24` → `19`, Critical `7` → `2`).
+4. **Remaining findings (`98` total under `--ignore-tests`):**
+   - **Supply-chain (`50` findings):** `46` `SHIELD-009` unpinned `^` semver ranges and `4` `SHIELD-012` missing lockfile notices across the four TypeScript monorepo packages (`everything`, `filesystem`, `memory`, `sequentialthinking`).
+   - **Code findings (`48` findings):** `43` `SHIELD-004` path-access calls (`everything` `3`, `fetch` `4`, `filesystem` `6`, `git` `17`, `memory` `13`), `4` `SHIELD-001` command-execution calls (`fetch/src/mcp_server_fetch/readability_js.py:90,118` and `git/src/mcp_server_git/server.py:110,1532`), and `1` `SHIELD-035` unauthenticated `SSEServerTransport` finding (`everything/transports/sse.ts:93`).
