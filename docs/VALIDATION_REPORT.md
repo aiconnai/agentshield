@@ -299,3 +299,39 @@ The signal-to-noise ratio improved from 0.53 to 0.99 — nearly every finding is
 ### v0.2.3 Release
 
 5-platform binary release published: https://github.com/aiconnai/agentshield/releases/tag/v0.2.3
+
+---
+
+## v1.1.0 Update: 37-Rule Re-Scan (Nov 29, 2026)
+
+**Date:** November 29, 2026
+**Scanner:** AgentShield v1.1.0 (release binary built from commit `0997dc1`, all `37` detectors `SHIELD-001`..`SHIELD-037`)
+**Target:** [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers) at upstream commit `b502fd9`
+
+### Full Re-Scan Results
+
+Re-scanned all 7 reference servers under `src/` with both default settings and `--ignore-tests` (`--format json`):
+
+| Server | v0.2.3 (`--ignore-tests`) | v1.1.0 (default) | v1.1.0 (`--ignore-tests`) | Severity (`C/H/M/L/I`) | Coverage skipped | Time (`--ignore-tests`) | Rules (`--ignore-tests`) |
+|--------|---------------------------|------------------|---------------------------|------------------------|------------------|-------------------------|--------------------------|
+| **everything** | 19 | 130 | **22** | `1 / 5 / 15 / 1 / 0` | 0 | 79.4 ms | `SHIELD-009` (14), `-004` (3), `-003` (1), `-007` (1), `-012` (1), `-013` (1), `-035` (1) |
+| **fetch** | 3 | 11 | **6** | `2 / 4 / 0 / 0 / 0` | 0 | 35.0 ms | `SHIELD-004` (4), `SHIELD-001` (2) |
+| **filesystem** | 20 | 508 | **23** | `0 / 9 / 13 / 1 / 0` | 0 | 80.0 ms | `SHIELD-009` (13), `SHIELD-004` (9), `SHIELD-012` (1) |
+| **git** | 7 | 152 | **24** | `7 / 17 / 0 / 0 / 0` | 0 | 38.6 ms | `SHIELD-004` (17), `SHIELD-001` (7) |
+| **memory** | 10 | 185 | **25** | `0 / 15 / 9 / 1 / 0` | 0 | 56.8 ms | `SHIELD-004` (15), `SHIELD-009` (9), `SHIELD-012` (1) |
+| **sequentialthinking** | 10 | 34 | **11** | `0 / 0 / 10 / 1 / 0` | 0 | 25.8 ms | `SHIELD-009` (10), `SHIELD-012` (1) |
+| **time** | 0 | 2 | **0** | `0 / 0 / 0 / 0 / 0` | 0 | 26.2 ms | — |
+| **Total** | **69** | **1022** | **111** | `10 / 50 / 47 / 4 / 0` | **0** | **341.8 ms** | 61 code + 50 supply-chain |
+
+### Key Observations
+
+1. **Zero crashes across expanded upstream corpus:** All 14 invocations (`default` and `--ignore-tests`) exited cleanly (`0` or `1`, never `2`), with `--ignore-tests` completing in `25.8 ms`–`80.0 ms` per server (`341.8 ms` combined) and `0` files skipped or truncated in JSON `coverage`.
+2. **`--ignore-tests` noise reduction (`1022` → `111`, `-89.1%`):** Upstream test suites expanded significantly since Feb 2026 (including Python `time/tests/test_entrypoints.py`, HTTP transport tests in `everything`, `memory`, `sequentialthinking`, and TypeScript test fixtures in `filesystem`). Filtering test paths eliminates 911 test-only findings.
+3. **New detector & upstream code coverage:**
+   - **`SHIELD-035` in `everything` (`transports/sse.ts:93`):** Caught `new SSEServerTransport("/message", res)` instantiated without `Origin` header validation or authentication.
+   - **Upstream `uv.lock` additions in `fetch` and `git`:** Both Python servers now ship `uv.lock`, bringing their supply-chain (`SHIELD-009` / `SHIELD-012`) count to `0` (`50` supply-chain findings remain across the TypeScript monorepo servers that omit per-package lockfiles and use `^` semver ranges).
+   - **New modules upstream:** `fetch` added `src/mcp_server_fetch/readability_js.py` (`subprocess.Popen(argv)` / `subprocess.run`), and `filesystem` / `memory` added descriptor/lock-file helpers (`pinned-directory.ts`, lockfile recovery in `memory/index.ts`).
+4. **Concrete tuning opportunities identified for `v1.2.0`:**
+   - **Descriptor & `FileHandle` writes flagged as paths (`SHIELD-004`):** `fs.writeFile(fd, content, ...)` in `filesystem/pinned-directory.ts:67` (first arg is a numeric file descriptor `fd`) and `handle.writeFile(token)` in `memory/index.ts:790` (`token` is content written to an already-opened `FileHandle`) are currently classified as path arguments.
+   - **Non-execution `GitPython` methods (`SHIELD-001`):** `repo.git.clear_cache()`, `repo.git.environment()`, and `repo.git.update_environment()` in `git/src/mcp_server_git/server.py` are property/env helpers on `git.Git` rather than subcommand invocations.
+   - **Custom SSRF guard wrappers (`SHIELD-003` / `-007` / `-013`):** `fetchPermitted()` in `everything/tools/gzip-file-as-resource.ts:383` awaits `assertPermittedTarget(target, signal)` immediately before `fetch(target, ...)`, which custom/cross-file validator recognition can model more precisely.
