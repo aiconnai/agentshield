@@ -190,6 +190,68 @@ server, the proxy returns JSON-RPC error `-32002` with message
 `Downstream MCP server unavailable` for that request instead of dropping it
 silently.
 
+### MCP Streamable HTTP & HTTP/SSE proxy
+
+Build or run with both `runtime-guard` and `runtime` features enabled (included
+in `--features full`) to place AgentShield in front of remote or local HTTP MCP
+servers over both MCP Streamable HTTP (`/mcp`) and legacy HTTP+SSE (`/sse` +
+`/message`):
+
+```bash
+agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000 \
+  [--allowed-origin <ORIGIN>] [--config .agentshield.toml] [--audit-log audit.jsonl]
+```
+
+Supported endpoints and methods:
+
+- **Streamable HTTP (`/mcp`)**:
+  - `POST /mcp` inspects JSON-RPC requests and batches before forwarding,
+    preserving `200 OK` JSON responses, `202 Accepted` notification
+    acknowledgments, and `Content-Type: text/event-stream` responses.
+  - `GET /mcp` opens a server-to-client SSE stream and forwards
+    `Mcp-Session-Id`, `Last-Event-ID`, `MCP-Protocol-Version`, and
+    `Authorization` headers.
+  - `DELETE /mcp` forwards session termination and evicts the session ID from
+    proxy tracking on `2xx`, `404`, or `405` upstream responses.
+- **Legacy HTTP+SSE (`/sse` and `/message`)**:
+  - `GET /sse` tunnels server-sent events (preserving `event: endpoint` data
+    such as `/message?sessionId=...`) while redacting secrets line by line.
+  - `POST /message` (including query parameters like `?sessionId=...`) inspects
+    `tools/call` payloads before forwarding.
+- **Observability**: `GET /health` reports supported transports
+  (`["http-sse", "streamable-http"]`), and `GET /metrics` exposes
+  `total_requests`, `allowed_requests`, `blocked_requests`, `redacted_events`,
+  `active_sse_connections`, and `active_sessions`.
+
+Security and session controls:
+
+- **DNS-rebinding `Origin` policy**: requests without an `Origin` header (typical
+  for native CLI/desktop clients) are permitted. When an `Origin` header is
+  present, loopback origins (`http://localhost`, `http://127.0.0.1`,
+  `http://[::1]` on any port) are allowed by default; non-loopback browser
+  origins require explicit opt-in via repeatable `--allowed-origin <ORIGIN>`
+  flags and otherwise receive `403 Forbidden` before reaching the upstream
+  server.
+- **`Mcp-Session-Id` validation and tracking**: incoming `Mcp-Session-Id`
+  headers must consist of 1–256 visible ASCII bytes (`0x21..=0x7E`); invalid
+  values are rejected with `400 Bad Request` without contacting the upstream.
+  Valid session IDs returned by the upstream are tracked in a bounded registry
+  (up to 4,096 sessions), reflected in `/metrics` (`active_sessions`), and
+  recorded as `session_id` in `--audit-log` JSONL events.
+- **Chunked and close-delimited SSE secret redaction**: outgoing `GET` and
+  `POST` `text/event-stream` bodies (both `Transfer-Encoding: chunked` and
+  close-delimited) pass `data:` payloads through `redact_text` in real time,
+  incrementing `redacted_events` in `/metrics` and stripping stale
+  `Content-Length` headers on rewritten streams.
+
+Client compatibility matrix:
+
+| Client | Streamable HTTP (`/mcp`) | Legacy HTTP+SSE (`/sse` + `/message`) | Local `stdio` (`--mcp-proxy -- <cmd>`) |
+|---|---|---|---|
+| **Claude Code** | Supported (`POST`/`GET`/`DELETE`, `Mcp-Session-Id`, `Last-Event-ID`, `MCP-Protocol-Version`) | Supported | Supported |
+| **Cursor** | Supported | Supported (`GET /sse`, `POST /message?sessionId=...`, loopback `Origin`) | Supported |
+| **VS Code** | Supported (use `--allowed-origin https://vscode.dev` for browser clients) | Supported | Supported |
+
 ### Proxy policy config format
 
 Proxy policy extends `.agentshield.toml` with a `[runtime.proxy]` section so

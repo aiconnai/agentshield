@@ -73,15 +73,17 @@
     </div>
 
     <div class="guard-section">
-      <h3>1. Remote HTTP / SSE MCP Proxy</h3>
+      <h3>1. Remote HTTP / SSE &amp; Streamable HTTP MCP Proxy</h3>
       <p style="color: var(--text-secondary);">
-        Place AgentShield in front of remote or containerized MCP HTTP/SSE endpoints. It inspects all JSON-RPC <code>tools/call</code> messages, blocks policy violations, and redacts leaked credentials from streaming responses.
+        Place AgentShield in front of remote or containerized MCP Streamable HTTP (<code>/mcp</code>) and legacy HTTP/SSE (<code>/sse</code>, <code>/message</code>) endpoints. It inspects JSON-RPC <code>tools/call</code> payloads, enforces DNS-rebinding <code>Origin</code> checks (<code>--allowed-origin</code>), tracks <code>Mcp-Session-Id</code> lifecycles, writes JSONL audit logs (<code>--audit-log</code>), and redacts leaked credentials from streaming responses.
       </p>
       <pre class="guard-code"><code># Start reverse-proxy listening on localhost:8080 forwarding to remote server
 agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000
 
-# With policy enforcement threshold:
-agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000 --fail-on block</code></pre>
+# With policy config, audit log, and custom Origin allowlist:
+agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000 \
+  --config .agentshield.toml --audit-log guard-audit.jsonl \
+  --allowed-origin https://app.internal</code></pre>
     </div>
 
     <div class="guard-section">
