@@ -9,7 +9,10 @@ use tokio::net::{TcpListener, TcpStream};
 
 use super::forward::{forward_http_request, log_audit, send_http_response};
 use super::sse::handle_sse_tunnel;
-use super::types::{AtomicMetrics, HttpSseProxyConfig, MAX_HTTP_BODY_BYTES};
+use super::types::{
+    AtomicMetrics, HttpSseProxyConfig, MAX_HTTP_BODY_BYTES, SessionRegistry, is_origin_allowed,
+    is_valid_session_id,
+};
 use crate::error::ShieldError;
 use crate::runtime::mcp_proxy::{ProxyDecision, decide};
 
@@ -25,17 +28,18 @@ const REJECT_DRAIN_FALLBACK_BYTES: usize = 64 * 1024;
 /// Bounded wait when draining unread client body bytes after half-closing the write side.
 const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// Run the MCP HTTP / SSE proxy server.
+/// Run the MCP HTTP / SSE & Streamable HTTP proxy server.
 pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), ShieldError> {
     let listener = TcpListener::bind(config.listen_addr)
         .await
         .map_err(ShieldError::Io)?;
 
     let metrics = Arc::new(AtomicMetrics::new());
+    let sessions = Arc::new(SessionRegistry::new());
     let config = Arc::new(config);
 
     tracing::info!(
-        "MCP HTTP/SSE proxy listening on {} -> target {}",
+        "MCP HTTP/SSE & Streamable HTTP proxy listening on {} -> target {}",
         config.listen_addr,
         config.target_url
     );
@@ -51,9 +55,10 @@ pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), Shield
 
         let cfg = Arc::clone(&config);
         let met = Arc::clone(&metrics);
+        let ses = Arc::clone(&sessions);
 
         tokio::spawn(async move {
-            if let Err(err) = handle_connection(stream, peer_addr, cfg, met).await {
+            if let Err(err) = handle_connection(stream, peer_addr, cfg, met, ses).await {
                 tracing::debug!("Connection error with {}: {}", peer_addr, err);
             }
         });
@@ -65,6 +70,7 @@ pub(crate) async fn handle_connection(
     peer_addr: SocketAddr,
     config: Arc<HttpSseProxyConfig>,
     metrics: Arc<AtomicMetrics>,
+    sessions: Arc<SessionRegistry>,
 ) -> Result<(), ShieldError> {
     let (client_read, mut client_write) = client_stream.split();
     let mut reader = BufReader::new(client_read);
@@ -104,6 +110,8 @@ pub(crate) async fn handle_connection(
     let mut invalid_header = false;
     let mut too_many_headers = false;
     let mut is_sse_request = false;
+    let mut origin_header: Option<String> = None;
+    let mut session_id: Option<String> = None;
 
     loop {
         let mut header_line = String::new();
@@ -155,6 +163,10 @@ pub(crate) async fn handle_connection(
             }
         } else if key == "accept" && val.to_ascii_lowercase().contains("text/event-stream") {
             is_sse_request = true;
+        } else if key == "origin" {
+            origin_header = Some(val.to_string());
+        } else if key == "mcp-session-id" {
+            session_id = Some(val.to_string());
         }
         headers.push(header_line);
     }
@@ -169,6 +181,7 @@ pub(crate) async fn handle_connection(
             "rejected_malformed_header",
             None,
             None,
+            session_id.as_deref(),
         );
         let res = send_http_response(
             &mut client_write,
@@ -192,6 +205,7 @@ pub(crate) async fn handle_connection(
             "rejected_transfer_encoding",
             None,
             None,
+            session_id.as_deref(),
         );
         let res = send_http_response(
             &mut client_write,
@@ -215,6 +229,7 @@ pub(crate) async fn handle_connection(
             "rejected_invalid_content_length",
             None,
             None,
+            session_id.as_deref(),
         );
         let res = send_http_response(
             &mut client_write,
@@ -243,6 +258,60 @@ pub(crate) async fn handle_connection(
     }
     let content_length = raw_content_length as usize;
 
+    // Enforce MCP Streamable HTTP DNS-rebinding Origin validation when present.
+    if let Some(ref origin) = origin_header {
+        if !is_origin_allowed(origin, &config.allowed_origins) {
+            metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+            log_audit(
+                &config.audit_log,
+                &peer_addr,
+                method,
+                path,
+                "rejected_origin",
+                None,
+                None,
+                session_id.as_deref(),
+            );
+            let res = send_http_response(
+                &mut client_write,
+                403,
+                "Forbidden",
+                "text/plain",
+                b"Origin not allowed by MCP proxy policy\n",
+            )
+            .await;
+            drain_request_body(&mut reader, content_length).await;
+            return res;
+        }
+    }
+
+    // Validate Mcp-Session-Id format (non-empty visible ASCII per MCP Streamable HTTP spec).
+    if let Some(ref sid) = session_id {
+        if !is_valid_session_id(sid) {
+            metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+            log_audit(
+                &config.audit_log,
+                &peer_addr,
+                method,
+                path,
+                "rejected_invalid_session_id",
+                None,
+                None,
+                Some(sid),
+            );
+            let res = send_http_response(
+                &mut client_write,
+                400,
+                "Bad Request",
+                "text/plain",
+                b"Invalid Mcp-Session-Id header\n",
+            )
+            .await;
+            drain_request_body(&mut reader, content_length).await;
+            return res;
+        }
+    }
+
     // MCP Streamable HTTP uses GET (SSE), POST (JSON-RPC) and DELETE (session
     // termination), plus HEAD/OPTIONS. Any other method (for instance PUT or
     // PATCH) cannot pass through the JSON-RPC inspector, so reject it before
@@ -258,6 +327,7 @@ pub(crate) async fn handle_connection(
                 "rejected_method",
                 None,
                 None,
+                session_id.as_deref(),
             );
             let res = send_http_response(
                 &mut client_write,
@@ -281,6 +351,7 @@ pub(crate) async fn handle_connection(
                 "rejected_unexpected_body",
                 None,
                 None,
+                session_id.as_deref(),
             );
             let res = send_http_response(
                 &mut client_write,
@@ -300,7 +371,8 @@ pub(crate) async fn handle_connection(
         let resp = json!({
             "status": "ok",
             "proxy": "agentshield-sse",
-            "target": config.target_url.to_string()
+            "target": config.target_url.to_string(),
+            "transports": ["http-sse", "streamable-http"]
         });
         let bytes = serde_json::to_vec_pretty(&resp).unwrap_or_default();
         return send_http_response(&mut client_write, 200, "OK", "application/json", &bytes).await;
@@ -313,12 +385,21 @@ pub(crate) async fn handle_connection(
         return send_http_response(&mut client_write, 200, "OK", "application/json", &bytes).await;
     }
 
-    // Handle SSE streams
+    // Handle SSE streams (legacy /sse and Streamable HTTP GET with Accept: text/event-stream)
     if method == "GET" && (is_sse_request || path.starts_with("/sse")) {
         metrics
             .active_sse_connections
             .fetch_add(1, Ordering::Relaxed);
-        let res = handle_sse_tunnel(reader, client_write, path, &config, &metrics).await;
+        let res = handle_sse_tunnel(
+            reader,
+            client_write,
+            path,
+            &headers,
+            &config,
+            &metrics,
+            &sessions,
+        )
+        .await;
         metrics
             .active_sse_connections
             .fetch_sub(1, Ordering::Relaxed);
@@ -347,6 +428,7 @@ pub(crate) async fn handle_connection(
                 "rejected_invalid_json",
                 None,
                 None,
+                session_id.as_deref(),
             );
             let resp_body = serde_json::to_vec(&parse_error_response()).unwrap_or_default();
             return send_http_response(
@@ -370,6 +452,7 @@ pub(crate) async fn handle_connection(
                     "blocked",
                     None,
                     None,
+                    session_id.as_deref(),
                 );
 
                 // A blocked batch of notifications has no response
@@ -406,6 +489,7 @@ pub(crate) async fn handle_connection(
                     "allowed",
                     None,
                     None,
+                    session_id.as_deref(),
                 );
             }
             ProxyDecision::ForwardSuppressed { rule_id } => {
@@ -418,6 +502,7 @@ pub(crate) async fn handle_connection(
                     "allowed_suppressed",
                     Some(&rule_id),
                     None,
+                    session_id.as_deref(),
                 );
             }
         }
@@ -429,18 +514,36 @@ pub(crate) async fn handle_connection(
             path,
             &headers,
             &body,
+            session_id.as_deref(),
+            &metrics,
+            &sessions,
             &mut client_write,
         )
         .await;
     }
 
     // Forward bodyless GET/HEAD/DELETE/OPTIONS requests.
+    if method == "DELETE" {
+        log_audit(
+            &config.audit_log,
+            &peer_addr,
+            method,
+            path,
+            "session_terminate",
+            None,
+            None,
+            session_id.as_deref(),
+        );
+    }
     forward_http_request(
         &config.target_url,
         method,
         path,
         &headers,
         &[],
+        session_id.as_deref(),
+        &metrics,
+        &sessions,
         &mut client_write,
     )
     .await

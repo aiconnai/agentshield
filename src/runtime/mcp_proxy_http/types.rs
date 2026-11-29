@@ -1,15 +1,19 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use serde::Serialize;
-use url::Url;
+use url::{Host, Url};
 
 use crate::runtime::ProxyPolicy;
 
 pub(crate) const MAX_HTTP_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_TRACKED_SESSIONS: usize = 4096;
 
-/// Telemetry metrics for the HTTP / SSE proxy.
+/// Telemetry metrics for the HTTP / SSE & Streamable HTTP proxy.
 #[derive(Debug, Default, Serialize)]
 pub struct ProxyMetrics {
     pub total_requests: u64,
@@ -17,6 +21,7 @@ pub struct ProxyMetrics {
     pub blocked_requests: u64,
     pub redacted_events: u64,
     pub active_sse_connections: u64,
+    pub active_sessions: u64,
 }
 
 pub(crate) struct AtomicMetrics {
@@ -25,6 +30,7 @@ pub(crate) struct AtomicMetrics {
     pub(crate) blocked_requests: AtomicU64,
     pub(crate) redacted_events: AtomicU64,
     pub(crate) active_sse_connections: AtomicU64,
+    pub(crate) active_sessions: AtomicU64,
 }
 
 impl AtomicMetrics {
@@ -35,6 +41,7 @@ impl AtomicMetrics {
             blocked_requests: AtomicU64::new(0),
             redacted_events: AtomicU64::new(0),
             active_sse_connections: AtomicU64::new(0),
+            active_sessions: AtomicU64::new(0),
         }
     }
 
@@ -45,7 +52,123 @@ impl AtomicMetrics {
             blocked_requests: self.blocked_requests.load(Ordering::Relaxed),
             redacted_events: self.redacted_events.load(Ordering::Relaxed),
             active_sse_connections: self.active_sse_connections.load(Ordering::Relaxed),
+            active_sessions: self.active_sessions.load(Ordering::Relaxed),
         }
+    }
+}
+
+/// Bounded registry tracking active `Mcp-Session-Id` values observed from upstream servers.
+pub(crate) struct SessionRegistry {
+    sessions: Mutex<HashMap<String, Instant>>,
+}
+
+impl SessionRegistry {
+    pub(crate) fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn register(&self, session_id: &str) -> usize {
+        let mut guard = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if !guard.contains_key(session_id) && guard.len() >= MAX_TRACKED_SESSIONS {
+            if let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, seen_at)| *seen_at)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
+        guard.insert(session_id.to_string(), now);
+        guard.len()
+    }
+
+    pub(crate) fn remove(&self, session_id: &str) -> (bool, usize) {
+        let mut guard = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let removed = guard.remove(session_id).is_some();
+        (removed, guard.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, session_id: &str) -> bool {
+        let guard = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.contains_key(session_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        let guard = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.len()
+    }
+}
+
+/// Validate `Mcp-Session-Id` format per MCP Streamable HTTP spec (non-empty visible ASCII).
+pub(crate) fn is_valid_session_id(val: &str) -> bool {
+    !val.is_empty() && val.len() <= 256 && val.bytes().all(|b| (0x21..=0x7E).contains(&b))
+}
+
+fn parsed_origin_key(raw: &str) -> Option<(String, String, u16)> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let scheme = url.scheme().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || (!url.path().is_empty() && url.path() != "/")
+    {
+        return None;
+    }
+    let host = url.host_str()?.to_ascii_lowercase();
+    let port = url.port_or_known_default()?;
+    Some((scheme, host, port))
+}
+
+/// Check whether a request `Origin` header is permitted (explicit allowlist or loopback).
+pub(crate) fn is_origin_allowed(origin: &str, allowed_origins: &[String]) -> bool {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    let Some(req_key) = parsed_origin_key(trimmed) else {
+        return false;
+    };
+
+    for allowed in allowed_origins {
+        if let Some(allowed_key) = parsed_origin_key(allowed) {
+            if allowed_key == req_key {
+                return true;
+            }
+        } else if allowed.trim().eq_ignore_ascii_case(trimmed) {
+            return true;
+        }
+    }
+
+    let Ok(url) = Url::parse(trimmed) else {
+        return false;
+    };
+    match url.host() {
+        Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     }
 }
 
@@ -61,13 +184,16 @@ pub struct HttpAuditEvent {
     pub rule_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
-/// Configuration for running the MCP HTTP / SSE proxy.
+/// Configuration for running the MCP HTTP / SSE & Streamable HTTP proxy.
 #[derive(Debug, Clone)]
 pub struct HttpSseProxyConfig {
     pub listen_addr: SocketAddr,
     pub target_url: Url,
     pub policy: ProxyPolicy,
     pub audit_log: Option<PathBuf>,
+    pub allowed_origins: Vec<String>,
 }

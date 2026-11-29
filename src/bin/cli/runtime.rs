@@ -98,6 +98,7 @@ pub(super) fn cmd_guard_http_sse(
     target: String,
     config_path: Option<PathBuf>,
     audit_log: Option<PathBuf>,
+    allowed_origins: Vec<String>,
 ) -> agentshield::error::Result<i32> {
     use agentshield::runtime::mcp_proxy_http::{HttpSseProxyConfig, run_http_sse_proxy};
     use std::net::ToSocketAddrs;
@@ -122,6 +123,7 @@ pub(super) fn cmd_guard_http_sse(
         target_url,
         policy,
         audit_log,
+        allowed_origins,
     };
 
     let rt = tokio::runtime::Builder::new_multi_thread()

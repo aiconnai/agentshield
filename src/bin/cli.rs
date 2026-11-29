@@ -235,17 +235,22 @@ enum Commands {
         #[arg(long)]
         mcp_proxy: bool,
 
-        /// Listen address for HTTP/SSE MCP proxy guard (e.g. 127.0.0.1:8080)
+        /// Listen address for HTTP/SSE & Streamable HTTP MCP proxy guard (e.g. 127.0.0.1:8080)
         #[arg(long)]
         listen: Option<String>,
 
-        /// Target URL of the upstream HTTP/SSE MCP server (e.g. http://127.0.0.1:3000)
+        /// Target URL of the upstream HTTP/SSE or Streamable HTTP MCP server (e.g. http://127.0.0.1:3000)
         #[arg(long)]
         target: Option<String>,
 
         /// Optional audit log path for HTTP/SSE proxy requests
         #[arg(long)]
         audit_log: Option<std::path::PathBuf>,
+
+        /// Allowed Origin header value(s) for MCP Streamable HTTP DNS-rebinding checks
+        /// (loopback origins http://localhost, 127.0.0.1, [::1] are permitted by default)
+        #[arg(long = "allowed-origin")]
+        allowed_origins: Vec<String>,
 
         /// Path to .agentshield.toml for the `[runtime.proxy]` policy
         /// (defaults to ./.agentshield.toml).
@@ -464,17 +469,18 @@ fn main() {
             listen,
             target,
             audit_log,
+            allowed_origins,
             config,
             server,
         } => {
             if let (Some(listen_addr), Some(target_url)) = (listen, target) {
                 #[cfg(feature = "runtime")]
                 {
-                    cmd_guard_http_sse(listen_addr, target_url, config, audit_log)
+                    cmd_guard_http_sse(listen_addr, target_url, config, audit_log, allowed_origins)
                 }
                 #[cfg(not(feature = "runtime"))]
                 {
-                    let _ = (listen_addr, target_url, config, audit_log);
+                    let _ = (listen_addr, target_url, config, audit_log, allowed_origins);
                     Err(agentshield::error::ShieldError::Config(
                         "HTTP/SSE proxy requires compiling with feature 'runtime' or 'full'".into(),
                     ))
