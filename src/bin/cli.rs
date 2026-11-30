@@ -472,29 +472,38 @@ fn main() {
             allowed_origins,
             config,
             server,
-        } => {
-            if let (Some(listen_addr), Some(target_url)) = (listen, target) {
+        } => match validate_guard_mode(
+            stdin,
+            mcp_proxy,
+            listen,
+            target,
+            audit_log,
+            allowed_origins,
+            server,
+        ) {
+            Err(err) => Err(err),
+            Ok(GuardMode::HttpSse {
+                listen,
+                target,
+                audit_log,
+                allowed_origins,
+            }) => {
                 #[cfg(feature = "runtime")]
                 {
-                    cmd_guard_http_sse(listen_addr, target_url, config, audit_log, allowed_origins)
+                    cmd_guard_http_sse(listen, target, config, audit_log, allowed_origins)
                 }
                 #[cfg(not(feature = "runtime"))]
                 {
-                    let _ = (listen_addr, target_url, config, audit_log, allowed_origins);
+                    let _ = (listen, target, config, audit_log, allowed_origins);
                     Err(agentshield::error::ShieldError::Config(
                         "HTTP/SSE proxy requires compiling with feature 'runtime' or 'full'".into(),
                     ))
                 }
-            } else if mcp_proxy {
-                if server.is_empty() {
-                    cmd_mcp_proxy(config)
-                } else {
-                    cmd_mcp_proxy_transport(config, server)
-                }
-            } else {
-                cmd_guard(stdin)
             }
-        }
+            Ok(GuardMode::McpProxyLine) => cmd_mcp_proxy(config),
+            Ok(GuardMode::McpProxyTransport { server }) => cmd_mcp_proxy_transport(config, server),
+            Ok(GuardMode::Stdin { explicit }) => cmd_guard(explicit),
+        },
         Commands::Certify {
             path,
             sign_key,
@@ -525,5 +534,198 @@ fn main() {
             eprintln!("Error: {}", e);
             process::exit(e.exit_code());
         }
+    }
+}
+
+#[cfg(feature = "runtime-guard")]
+#[derive(Debug, PartialEq, Eq)]
+enum GuardMode {
+    HttpSse {
+        listen: String,
+        target: String,
+        audit_log: Option<PathBuf>,
+        allowed_origins: Vec<String>,
+    },
+    McpProxyLine,
+    McpProxyTransport {
+        server: Vec<String>,
+    },
+    Stdin {
+        explicit: bool,
+    },
+}
+
+#[cfg(feature = "runtime-guard")]
+fn validate_guard_mode(
+    stdin: bool,
+    mcp_proxy: bool,
+    listen: Option<String>,
+    target: Option<String>,
+    audit_log: Option<PathBuf>,
+    allowed_origins: Vec<String>,
+    server: Vec<String>,
+) -> Result<GuardMode, agentshield::error::ShieldError> {
+    use agentshield::error::ShieldError;
+
+    let has_listen = listen.is_some();
+    let has_target = target.is_some();
+
+    if has_listen != has_target {
+        return Err(ShieldError::Config(
+            "`guard` requires both `--listen` and `--target` together for HTTP/SSE proxy mode"
+                .into(),
+        ));
+    }
+
+    if let (Some(listen), Some(target)) = (listen, target) {
+        if mcp_proxy || stdin || !server.is_empty() {
+            return Err(ShieldError::Config(
+                "`--listen`/`--target` cannot be combined with `--mcp-proxy`, `--stdin`, or `-- <server>`"
+                    .into(),
+            ));
+        }
+        return Ok(GuardMode::HttpSse {
+            listen,
+            target,
+            audit_log,
+            allowed_origins,
+        });
+    }
+
+    if audit_log.is_some() || !allowed_origins.is_empty() {
+        return Err(ShieldError::Config(
+            "`--audit-log` and `--allowed-origin` require `--listen` and `--target`".into(),
+        ));
+    }
+
+    if mcp_proxy {
+        if stdin {
+            return Err(ShieldError::Config(
+                "`--mcp-proxy` cannot be combined with `--stdin`".into(),
+            ));
+        }
+        return if server.is_empty() {
+            Ok(GuardMode::McpProxyLine)
+        } else {
+            Ok(GuardMode::McpProxyTransport { server })
+        };
+    }
+
+    if !server.is_empty() {
+        return Err(ShieldError::Config(
+            "`-- <server>` requires `--mcp-proxy`".into(),
+        ));
+    }
+
+    Ok(GuardMode::Stdin { explicit: stdin })
+}
+
+#[cfg(all(test, feature = "runtime-guard"))]
+mod guard_cli_tests {
+    use super::*;
+
+    #[test]
+    fn reject_lone_listen_or_target() {
+        let err = validate_guard_mode(
+            false,
+            false,
+            Some("127.0.0.1:8080".into()),
+            None,
+            None,
+            vec![],
+            vec![],
+        )
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+
+        let err = validate_guard_mode(
+            false,
+            false,
+            None,
+            Some("http://127.0.0.1:3000".into()),
+            None,
+            vec![],
+            vec![],
+        )
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+    }
+
+    #[test]
+    fn reject_conflicting_guard_flags() {
+        assert!(validate_guard_mode(true, true, None, None, None, vec![], vec![],).is_err());
+        assert!(
+            validate_guard_mode(
+                false,
+                true,
+                Some("127.0.0.1:8080".into()),
+                Some("http://127.0.0.1:3000".into()),
+                None,
+                vec![],
+                vec![],
+            )
+            .is_err()
+        );
+        assert!(
+            validate_guard_mode(
+                false,
+                false,
+                None,
+                None,
+                None,
+                vec![],
+                vec!["node".into(), "server.js".into()],
+            )
+            .is_err()
+        );
+        assert!(
+            validate_guard_mode(
+                false,
+                false,
+                None,
+                None,
+                Some(PathBuf::from("audit.jsonl")),
+                vec![],
+                vec![],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn accept_valid_guard_modes() {
+        assert_eq!(
+            validate_guard_mode(true, false, None, None, None, vec![], vec![]).unwrap(),
+            GuardMode::Stdin { explicit: true }
+        );
+        assert_eq!(
+            validate_guard_mode(false, true, None, None, None, vec![], vec![]).unwrap(),
+            GuardMode::McpProxyLine
+        );
+        assert_eq!(
+            validate_guard_mode(false, true, None, None, None, vec![], vec!["node".into()],)
+                .unwrap(),
+            GuardMode::McpProxyTransport {
+                server: vec!["node".into()],
+            }
+        );
+        assert_eq!(
+            validate_guard_mode(
+                false,
+                false,
+                Some("127.0.0.1:8080".into()),
+                Some("http://127.0.0.1:3000".into()),
+                None,
+                vec!["http://localhost:5173".into()],
+                vec![],
+            )
+            .unwrap(),
+            GuardMode::HttpSse {
+                listen: "127.0.0.1:8080".into(),
+                target: "http://127.0.0.1:3000".into(),
+                audit_log: None,
+                allowed_origins: vec!["http://localhost:5173".into()],
+            }
+        );
     }
 }
