@@ -1,0 +1,431 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_03-egress-wrap" targetNamespace="https://agentshield.dev/bpmn/to-be/03-egress-wrap" exporter="AgentShield-BPMN-TO-BE" exporterVersion="2.0">
+  <bpmn:dataStore id="DS_EgPolicy" name="Egress Policy TOML" />
+  <bpmn:dataStore id="DS_EgAudit" name="Audit Log JSONL" />
+  <bpmn:collaboration id="Collab_03-egress-wrap">
+    <bpmn:participant id="Pool_WrappedAgent" name="Wrapped Child Agent Process" processRef="Proc_WrappedAgent" />
+    <bpmn:participant id="Pool_EgressEngine" name="Egress Engine (Policy Wrapper + HTTP/CONNECT Proxy)" processRef="Proc_EgressEngine" />
+    <bpmn:messageFlow id="MF_EgSpawn" name="Child Env: HTTP(S)_PROXY" sourceRef="Eg_Spawn" targetRef="EgC_Start" />
+    <bpmn:messageFlow id="MF_EgProxyReq" name="TCP HTTP / CONNECT" sourceRef="EgC_Http" targetRef="Eg_ReadHead" />
+    <bpmn:messageFlow id="MF_EgRespDeny" name="403 Forbidden" sourceRef="Eg_Deny403" targetRef="EgC_Recv" />
+    <bpmn:messageFlow id="MF_EgRespAllow" name="200 Tunnel / Upstream Body" sourceRef="Eg_Allow200" targetRef="EgC_Recv" />
+    <bpmn:messageFlow id="MF_EgExit" name="Exit Status" sourceRef="EgC_End" targetRef="Eg_WaitChild" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc_WrappedAgent" name="Wrapped Child Agent Process" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_WrappedAgent">
+      <bpmn:lane id="Lane_WrappedAgent" name="Child Environment">
+        <bpmn:flowNodeRef>EgC_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EgC_Http</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EgC_Recv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EgC_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="EgC_Start" name="Spawned">
+      <bpmn:outgoing>SF_EgC1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_EgC_Start" />
+    </bpmn:startEvent>
+    <bpmn:sendTask id="EgC_Http" name="Outbound HTTP / CONNECT">
+      <bpmn:incoming>SF_EgC1</bpmn:incoming>
+      <bpmn:outgoing>SF_EgC2</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="EgC_Recv" name="Receive Tunnel / 403 / 502">
+      <bpmn:incoming>SF_EgC2</bpmn:incoming>
+      <bpmn:outgoing>SF_EgC3</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="EgC_End" name="Child Exit Code">
+      <bpmn:incoming>SF_EgC3</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_EgC_End" />
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_EgC1" sourceRef="EgC_Start" targetRef="EgC_Http" />
+    <bpmn:sequenceFlow id="SF_EgC2" sourceRef="EgC_Http" targetRef="EgC_Recv" />
+    <bpmn:sequenceFlow id="SF_EgC3" sourceRef="EgC_Recv" targetRef="EgC_End" />
+  </bpmn:process>
+  <bpmn:process id="Proc_EgressEngine" name="Egress Engine (Policy Wrapper + HTTP/CONNECT Proxy)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_EgressEngine">
+      <bpmn:lane id="Lane_EgPolicy" name="Wrapper &amp; Policy">
+        <bpmn:flowNodeRef>Eg_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Load</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Spawn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_WaitChild</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_EgProxy" name="HTTP Framing, Pinning &amp; Audit">
+        <bpmn:flowNodeRef>Eg_ReadHead</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_GwConn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_PlainCheck</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_NormDns</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_GwAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Deny403</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Dial</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_GwDial</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Fail502</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eg_Allow200</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Eg_Start" name="agentshield wrap">
+      <bpmn:outgoing>SF_Eg1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Eg_Load" name="Load Egress TOML + --override">
+      <bpmn:incoming>SF_Eg1</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg2</bpmn:outgoing>
+      <bpmn:dataInputAssociation id="DA_EgPol">
+        <bpmn:sourceRef>DSRef_EgPolicy</bpmn:sourceRef>
+        <bpmn:targetRef>Eg_Load</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:sendTask id="Eg_Spawn" name="Start Child (HTTP_PROXY, strip NO_PROXY)">
+      <bpmn:incoming>SF_Eg2</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg3</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:exclusiveGateway id="Eg_Join" name="Merge Proxy Outcomes">
+      <bpmn:incoming>SF_Eg15</bpmn:incoming>
+      <bpmn:incoming>SF_Eg16</bpmn:incoming>
+      <bpmn:incoming>SF_Eg17</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:receiveTask id="Eg_WaitChild" name="Await Child Exit Status">
+      <bpmn:incoming>SF_Eg18</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg19</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="Eg_End" name="Propagate Exit Code">
+      <bpmn:incoming>SF_Eg19</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSRef_EgPolicy" name="Egress Policy TOML" dataStoreRef="DS_EgPolicy" />
+    <bpmn:serviceTask id="Eg_ReadHead" name="Read Head &lt;= 8 KiB, 10s (408/431/400)">
+      <bpmn:incoming>SF_Eg3</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Eg_GwConn" name="CONNECT?" default="SF_Eg6">
+      <bpmn:incoming>SF_Eg4</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg5</bpmn:outgoing>
+      <bpmn:outgoing>SF_Eg6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Eg_PlainCheck" name="Reject TE (501), CL&lt;=10 MiB (413), Close">
+      <bpmn:incoming>SF_Eg5</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Eg_NormDns" name="IDNA UTS #46 + DNS Re-Resolve">
+      <bpmn:incoming>SF_Eg6</bpmn:incoming>
+      <bpmn:incoming>SF_Eg7</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Eg_GwAllow" name="Allowed &amp; Resolved?" default="SF_Eg11">
+      <bpmn:incoming>SF_Eg8</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg9</bpmn:outgoing>
+      <bpmn:outgoing>SF_Eg10</bpmn:outgoing>
+      <bpmn:outgoing>SF_Eg11</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Eg_Deny403" name="Return 403 &amp; Always Audit">
+      <bpmn:incoming>SF_Eg9</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg15</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_EgAud1">
+        <bpmn:sourceRef>Eg_Deny403</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_EgAudit</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Eg_Dial" name="Dial Pinned IP + Trailing Bytes">
+      <bpmn:incoming>SF_Eg11</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Eg_GwDial" name="Dial OK?" default="SF_Eg14">
+      <bpmn:incoming>SF_Eg12</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg13</bpmn:outgoing>
+      <bpmn:outgoing>SF_Eg14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Eg_Fail502" name="Return 502 (dns/connect_failed) &amp; Audit">
+      <bpmn:incoming>SF_Eg10</bpmn:incoming>
+      <bpmn:incoming>SF_Eg13</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg16</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_EgAud2">
+        <bpmn:sourceRef>Eg_Fail502</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_EgAudit</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Eg_Allow200" name="Forward / Tunnel &amp; Audit (200)">
+      <bpmn:incoming>SF_Eg14</bpmn:incoming>
+      <bpmn:outgoing>SF_Eg17</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_EgAud3">
+        <bpmn:sourceRef>Eg_Allow200</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_EgAudit</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:dataStoreReference id="DSRef_EgAudit" name="Audit Log JSONL" dataStoreRef="DS_EgAudit" />
+    <bpmn:textAnnotation id="Ann_EgNote">
+      <bpmn:text>403 &amp; 502 always audited when log enabled</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:sequenceFlow id="SF_Eg1" sourceRef="Eg_Start" targetRef="Eg_Load" />
+    <bpmn:sequenceFlow id="SF_Eg2" sourceRef="Eg_Load" targetRef="Eg_Spawn" />
+    <bpmn:sequenceFlow id="SF_Eg3" sourceRef="Eg_Spawn" targetRef="Eg_ReadHead" />
+    <bpmn:sequenceFlow id="SF_Eg4" sourceRef="Eg_ReadHead" targetRef="Eg_GwConn" />
+    <bpmn:sequenceFlow id="SF_Eg5" sourceRef="Eg_GwConn" targetRef="Eg_PlainCheck" name="plain HTTP">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">plain HTTP</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Eg6" sourceRef="Eg_GwConn" targetRef="Eg_NormDns" name="CONNECT" />
+    <bpmn:sequenceFlow id="SF_Eg7" sourceRef="Eg_PlainCheck" targetRef="Eg_NormDns" />
+    <bpmn:sequenceFlow id="SF_Eg8" sourceRef="Eg_NormDns" targetRef="Eg_GwAllow" />
+    <bpmn:sequenceFlow id="SF_Eg9" sourceRef="Eg_GwAllow" targetRef="Eg_Deny403" name="denied">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">denied</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Eg10" sourceRef="Eg_GwAllow" targetRef="Eg_Fail502" name="dns_unresolvable">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">dns_unresolvable</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Eg11" sourceRef="Eg_GwAllow" targetRef="Eg_Dial" name="allowed" />
+    <bpmn:sequenceFlow id="SF_Eg12" sourceRef="Eg_Dial" targetRef="Eg_GwDial" />
+    <bpmn:sequenceFlow id="SF_Eg13" sourceRef="Eg_GwDial" targetRef="Eg_Fail502" name="connect_failed">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">connect_failed</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Eg14" sourceRef="Eg_GwDial" targetRef="Eg_Allow200" name="connected" />
+    <bpmn:sequenceFlow id="SF_Eg15" sourceRef="Eg_Deny403" targetRef="Eg_Join" />
+    <bpmn:sequenceFlow id="SF_Eg16" sourceRef="Eg_Fail502" targetRef="Eg_Join" />
+    <bpmn:sequenceFlow id="SF_Eg17" sourceRef="Eg_Allow200" targetRef="Eg_Join" />
+    <bpmn:sequenceFlow id="SF_Eg18" sourceRef="Eg_Join" targetRef="Eg_WaitChild" />
+    <bpmn:sequenceFlow id="SF_Eg19" sourceRef="Eg_WaitChild" targetRef="Eg_End" />
+    <bpmn:association id="AA_EgNote" sourceRef="Eg_Fail502" targetRef="Ann_EgNote" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_03-egress-wrap">
+    <bpmndi:BPMNPlane id="BPMNPlane_03-egress-wrap" bpmnElement="Collab_03-egress-wrap">
+      <bpmndi:BPMNShape id="Shape_Lane_WrappedAgent" bpmnElement="Lane_WrappedAgent" isHorizontal="true">
+        <dc:Bounds x="84.0" y="106.0" width="2119.0" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EgC_Start" bpmnElement="EgC_Start">
+        <dc:Bounds x="230.0" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EgC_Http" bpmnElement="EgC_Http">
+        <dc:Bounds x="377.0" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EgC_Recv" bpmnElement="EgC_Recv">
+        <dc:Bounds x="1094.5" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EgC_End" bpmnElement="EgC_End">
+        <dc:Bounds x="1829.0" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_WrappedAgent" bpmnElement="Pool_WrappedAgent" isHorizontal="true">
+        <dc:Bounds x="40.0" y="106.0" width="2163.0" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_EgPolicy" bpmnElement="Lane_EgPolicy" isHorizontal="true">
+        <dc:Bounds x="84.0" y="320.0" width="2119.0" height="265.6" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Start" bpmnElement="Eg_Start">
+        <dc:Bounds x="230.0" y="374.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Load" bpmnElement="Eg_Load">
+        <dc:Bounds x="377.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Spawn" bpmnElement="Eg_Spawn">
+        <dc:Bounds x="582.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Join" bpmnElement="Eg_Join" isMarkerVisible="true">
+        <dc:Bounds x="1620.0" y="370.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_WaitChild" bpmnElement="Eg_WaitChild">
+        <dc:Bounds x="1771.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_End" bpmnElement="Eg_End">
+        <dc:Bounds x="2034.0" y="374.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSRef_EgPolicy" bpmnElement="DSRef_EgPolicy">
+        <dc:Bounds x="421.0" y="483.6" width="64.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_EgProxy" bpmnElement="Lane_EgProxy" isHorizontal="true">
+        <dc:Bounds x="84.0" y="585.6" width="2119.0" height="377.6" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_ReadHead" bpmnElement="Eg_ReadHead">
+        <dc:Bounds x="377.0" y="623.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_GwConn" bpmnElement="Eg_GwConn" isMarkerVisible="true">
+        <dc:Bounds x="636.0" y="635.6" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_PlainCheck" bpmnElement="Eg_PlainCheck">
+        <dc:Bounds x="787.0" y="623.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_NormDns" bpmnElement="Eg_NormDns">
+        <dc:Bounds x="787.0" y="735.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_GwAllow" bpmnElement="Eg_GwAllow" isMarkerVisible="true">
+        <dc:Bounds x="1046.0" y="635.6" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Deny403" bpmnElement="Eg_Deny403">
+        <dc:Bounds x="1197.0" y="623.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Dial" bpmnElement="Eg_Dial">
+        <dc:Bounds x="1197.0" y="735.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_GwDial" bpmnElement="Eg_GwDial" isMarkerVisible="true">
+        <dc:Bounds x="1456.0" y="747.6" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Fail502" bpmnElement="Eg_Fail502">
+        <dc:Bounds x="1197.0" y="847.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eg_Allow200" bpmnElement="Eg_Allow200">
+        <dc:Bounds x="1402.0" y="623.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSRef_EgAudit" bpmnElement="DSRef_EgAudit">
+        <dc:Bounds x="1466.5" y="861.2" width="64.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ann_EgNote" bpmnElement="Ann_EgNote">
+        <dc:Bounds x="870.5" y="861.2" width="190.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_EgressEngine" bpmnElement="Pool_EgressEngine" isHorizontal="true">
+        <dc:Bounds x="40.0" y="320.0" width="2163.0" height="643.2" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_SF_EgC1" bpmnElement="SF_EgC1">
+        <di:waypoint x="266.0" y="178.0" />
+        <di:waypoint x="377.0" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_EgC2" bpmnElement="SF_EgC2">
+        <di:waypoint x="529.0" y="178.0" />
+        <di:waypoint x="1094.5" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_EgC3" bpmnElement="SF_EgC3">
+        <di:waypoint x="1246.5" y="178.0" />
+        <di:waypoint x="1829.0" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg1" bpmnElement="SF_Eg1">
+        <di:waypoint x="266.0" y="392.0" />
+        <di:waypoint x="377.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg2" bpmnElement="SF_Eg2">
+        <di:waypoint x="529.0" y="392.0" />
+        <di:waypoint x="582.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg3" bpmnElement="SF_Eg3">
+        <di:waypoint x="582.0" y="392.0" />
+        <di:waypoint x="555.5" y="392.0" />
+        <di:waypoint x="555.5" y="657.6" />
+        <di:waypoint x="529.0" y="657.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg4" bpmnElement="SF_Eg4">
+        <di:waypoint x="529.0" y="657.6" />
+        <di:waypoint x="636.0" y="657.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg5" bpmnElement="SF_Eg5">
+        <di:waypoint x="680.0" y="652.6" />
+        <di:waypoint x="729.5" y="652.6" />
+        <di:waypoint x="729.5" y="657.6" />
+        <di:waypoint x="787.0" y="657.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg6" bpmnElement="SF_Eg6">
+        <di:waypoint x="680.0" y="662.6" />
+        <di:waypoint x="737.5" y="662.6" />
+        <di:waypoint x="737.5" y="764.6" />
+        <di:waypoint x="787.0" y="764.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg7" bpmnElement="SF_Eg7">
+        <di:waypoint x="863.0" y="691.6" />
+        <di:waypoint x="863.0" y="735.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg8" bpmnElement="SF_Eg8">
+        <di:waypoint x="939.0" y="769.6" />
+        <di:waypoint x="992.5" y="769.6" />
+        <di:waypoint x="992.5" y="657.6" />
+        <di:waypoint x="1046.0" y="657.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg9" bpmnElement="SF_Eg9">
+        <di:waypoint x="1090.0" y="647.6" />
+        <di:waypoint x="1135.5" y="647.6" />
+        <di:waypoint x="1135.5" y="657.6" />
+        <di:waypoint x="1197.0" y="657.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg10" bpmnElement="SF_Eg10">
+        <di:waypoint x="1090.0" y="657.6" />
+        <di:waypoint x="1143.5" y="657.6" />
+        <di:waypoint x="1143.5" y="876.6" />
+        <di:waypoint x="1197.0" y="876.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg11" bpmnElement="SF_Eg11">
+        <di:waypoint x="1090.0" y="667.6" />
+        <di:waypoint x="1151.5" y="667.6" />
+        <di:waypoint x="1151.5" y="769.6" />
+        <di:waypoint x="1197.0" y="769.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg12" bpmnElement="SF_Eg12">
+        <di:waypoint x="1349.0" y="769.6" />
+        <di:waypoint x="1456.0" y="769.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg13" bpmnElement="SF_Eg13">
+        <di:waypoint x="1456.0" y="769.6" />
+        <di:waypoint x="1402.5" y="769.6" />
+        <di:waypoint x="1402.5" y="881.6" />
+        <di:waypoint x="1349.0" y="881.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg14" bpmnElement="SF_Eg14">
+        <di:waypoint x="1478.0" y="747.6" />
+        <di:waypoint x="1478.0" y="691.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg15" bpmnElement="SF_Eg15">
+        <di:waypoint x="1349.0" y="657.6" />
+        <di:waypoint x="1484.5" y="657.6" />
+        <di:waypoint x="1484.5" y="382.0" />
+        <di:waypoint x="1620.0" y="382.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg16" bpmnElement="SF_Eg16">
+        <di:waypoint x="1349.0" y="881.6" />
+        <di:waypoint x="1484.5" y="881.6" />
+        <di:waypoint x="1484.5" y="392.0" />
+        <di:waypoint x="1620.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg17" bpmnElement="SF_Eg17">
+        <di:waypoint x="1554.0" y="657.6" />
+        <di:waypoint x="1587.0" y="657.6" />
+        <di:waypoint x="1587.0" y="402.0" />
+        <di:waypoint x="1620.0" y="402.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg18" bpmnElement="SF_Eg18">
+        <di:waypoint x="1664.0" y="392.0" />
+        <di:waypoint x="1771.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Eg19" bpmnElement="SF_Eg19">
+        <di:waypoint x="1923.0" y="392.0" />
+        <di:waypoint x="2034.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_EgPol" bpmnElement="DA_EgPol">
+        <di:waypoint x="421.0" y="509.6" />
+        <di:waypoint x="529.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_EgAud1" bpmnElement="DA_EgAud1">
+        <di:waypoint x="1349.0" y="657.6" />
+        <di:waypoint x="1466.5" y="887.2" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_EgAud2" bpmnElement="DA_EgAud2">
+        <di:waypoint x="1349.0" y="881.6" />
+        <di:waypoint x="1466.5" y="887.2" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_EgAud3" bpmnElement="DA_EgAud3">
+        <di:waypoint x="1554.0" y="657.6" />
+        <di:waypoint x="1466.5" y="887.2" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_AA_EgNote" bpmnElement="AA_EgNote">
+        <di:waypoint x="1273.0" y="915.6" />
+        <di:waypoint x="1273.0" y="887.2" />
+        <di:waypoint x="870.5" y="887.2" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_EgSpawn" bpmnElement="MF_EgSpawn">
+        <di:waypoint x="658.0" y="358.0" />
+        <di:waypoint x="658.0" y="265.0" />
+        <di:waypoint x="248.0" y="265.0" />
+        <di:waypoint x="248.0" y="196.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_EgProxyReq" bpmnElement="MF_EgProxyReq">
+        <di:waypoint x="453.0" y="212.0" />
+        <di:waypoint x="453.0" y="623.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_EgRespDeny" bpmnElement="MF_EgRespDeny">
+        <di:waypoint x="1273.0" y="623.6" />
+        <di:waypoint x="1273.0" y="287.0" />
+        <di:waypoint x="1170.5" y="287.0" />
+        <di:waypoint x="1170.5" y="212.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_EgRespAllow" bpmnElement="MF_EgRespAllow">
+        <di:waypoint x="1478.0" y="623.6" />
+        <di:waypoint x="1478.0" y="298.0" />
+        <di:waypoint x="1170.5" y="298.0" />
+        <di:waypoint x="1170.5" y="212.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_EgExit" bpmnElement="MF_EgExit">
+        <di:waypoint x="1847.0" y="196.0" />
+        <di:waypoint x="1847.0" y="358.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

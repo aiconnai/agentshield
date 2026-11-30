@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1874" height="1368" viewBox="0 0 1874 1368" role="img" aria-label="AgentShield TO-BE · 02. Runtime Guard &amp; MCP Transports">
+<defs>
+<marker id="arrow-seq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#334155"/></marker>
+<marker id="arrow-msg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#2563eb"/></marker>
+<marker id="arrow-assoc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8" fill="none" stroke="#64748b" stroke-width="1.4"/></marker>
+<filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<style>
+text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.banner-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+.banner-sub { font-size: 12px; fill: #475569; }
+.pool-hdr { font-size: 13px; font-weight: 700; letter-spacing: 0.4px; }
+.lane-hdr { font-size: 11px; font-weight: 600; fill: #1e293b; }
+.node-lbl { font-size: 11px; font-weight: 600; fill: #0f172a; text-anchor: middle; }
+.ev-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.edge-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.msg-lbl { font-size: 10px; font-weight: 600; fill: #1d4ed8; text-anchor: middle; }
+.ann-lbl { font-size: 10px; fill: #475569; }
+.ds-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+</style>
+<rect width="1874" height="1368" fill="#f8fafc"/>
+<rect x="40.0" y="14" width="1794.0" height="58" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="58.0" y="38" class="banner-title">AgentShield TO-BE · 02. Runtime Guard &amp; MCP Transports</text>
+<text x="58.0" y="57" class="banner-sub">GuardMode CLI validation (exit 2) + isolated stdin (&lt;=1 MiB), stdio mcp-proxy, and Streamable HTTP/SSE</text>
+<g transform="translate(1414.0, 26)"><rect x="0" y="0" width="22" height="14" rx="3" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/><text x="28" y="11" font-size="10.5" fill="#334155">callActivity [+]</text><line x1="115" y1="7" x2="145" y2="7" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow-seq)"/><text x="152" y="11" font-size="10.5" fill="#334155">Sequence</text><line x1="215" y1="7" x2="245" y2="7" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-msg)"/><text x="252" y="11" font-size="10.5" fill="#1d4ed8">Message</text><line x1="312" y1="7" x2="342" y2="7" stroke="#64748b" stroke-width="1.3" stroke-dasharray="2 3"/><text x="348" y="11" font-size="10.5" fill="#64748b">Data/Note</text></g>
+<rect x="40.0" y="106.0" width="1794.0" height="148.0" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.8"/>
+<rect x="40.0" y="106.0" width="44.0" height="148.0" rx="6" fill="#1d4ed8"/>
+<text x="66.0" y="180.0" transform="rotate(-90 66.0 180.0)" text-anchor="middle" fill="#ffffff" class="pool-hdr">MCP Client / Agent Host (Claude Code, Cursor, VS Code)</text>
+<rect x="40.0" y="320.0" width="1794.0" height="1004.0" rx="8" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.8"/>
+<rect x="40.0" y="320.0" width="44.0" height="1004.0" rx="6" fill="#6d28d9"/>
+<text x="66.0" y="822.0" transform="rotate(-90 66.0 822.0)" text-anchor="middle" fill="#ffffff" class="pool-hdr">Runtime Guard Engine (Mode Validation -&gt; Stdin / Stdio / Streamable HTTP)</text>
+<rect x="84.0" y="106.0" width="1750.0" height="148.0" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<rect x="84.0" y="106.0" width="42.0" height="148.0" fill="#dbeafe" stroke="#93c5fd" stroke-width="1"/>
+<text x="109.0" y="180.0" transform="rotate(-90 109.0 180.0)" text-anchor="middle" class="lane-hdr">Client &amp; Hook Surface</text>
+<rect x="84.0" y="320.0" width="1750.0" height="260.0" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+<rect x="84.0" y="320.0" width="42.0" height="260.0" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+<text x="109.0" y="450.0" transform="rotate(-90 109.0 450.0)" text-anchor="middle" class="lane-hdr">Mode &amp; Feature Gate</text>
+<rect x="84.0" y="580.0" width="1750.0" height="372.0" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/>
+<rect x="84.0" y="580.0" width="42.0" height="372.0" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+<text x="109.0" y="766.0" transform="rotate(-90 109.0 766.0)" text-anchor="middle" class="lane-hdr">--stdin &amp; --mcp-proxy (Stdio)</text>
+<rect x="84.0" y="952.0" width="1750.0" height="372.0" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+<rect x="84.0" y="952.0" width="42.0" height="372.0" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+<text x="109.0" y="1138.0" transform="rotate(-90 109.0 1138.0)" text-anchor="middle" class="lane-hdr">--listen --target (HTTP / SSE)</text>
+<polyline points="266.0,178.0 377.0,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,178.0 1299.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1451.5,178.0 1562.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="266.0,392.0 377.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,392.0 636.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="680.0,387.0 729.5,387.0 729.5,392.0 787.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="658.0,414.0 658.0,482.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="654.0" y1="431.0" x2="662.0" y2="421.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="680.0,494.0 725.5,494.0 725.5,652.0 787.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="688.0" y1="499.0" x2="696.0" y2="489.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="680.0,504.0 733.5,504.0 733.5,764.0 787.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="680.0,514.0 741.5,514.0 741.5,1024.0 787.0,1024.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="939.0,392.0 1197.5,392.0 1197.5,999.0 1456.0,999.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="939.0,652.0 992.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,652.0 1300.0,652.0 1300.0,1009.0 1456.0,1009.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="939.0,764.0 1046.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,759.0 1139.5,759.0 1139.5,764.0 1197.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,769.0 1147.5,769.0 1147.5,876.0 1197.0,876.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="1098.0" y1="774.0" x2="1106.0" y2="764.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1349.0,764.0 1402.5,764.0 1402.5,1019.0 1456.0,1019.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1349.0,876.0 1402.5,876.0 1402.5,1029.0 1456.0,1029.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="939.0,1024.0 1046.0,1024.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,1019.0 1139.5,1019.0 1139.5,1024.0 1197.0,1024.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,1029.0 1147.5,1029.0 1147.5,1136.0 1197.0,1136.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="1098.0" y1="1034.0" x2="1106.0" y2="1024.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1273.0,1170.0 1273.0,1214.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1349.0,1024.0 1402.5,1024.0 1402.5,1039.0 1456.0,1039.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1349.0,1248.0 1402.5,1248.0 1402.5,1049.0 1456.0,1049.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1500.0,1024.0 1665.0,1024.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,652.0 1446.0,1152.8" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="1349.0,1136.0 1446.0,1152.8" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="863.0,1058.0 863.0,1152.8 378.5,1152.8" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="453.0,212.0 453.0,276.0 248.0,276.0 248.0,374.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<polyline points="1683.0,1006.0 1683.0,298.0 1375.5,298.0 1375.5,212.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<rect x="679.5" y="374.5" width="100.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="729.5" y="385.0" class="edge-lbl">invalid/missing</text>
+<rect x="638.0" y="432.0" width="40.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="658.0" y="442.5" class="edge-lbl">valid</text>
+<rect x="705.5" y="558.0" width="40.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="725.5" y="568.5" class="edge-lbl">stdin</text>
+<rect x="701.5" y="619.0" width="64.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="733.5" y="629.5" class="edge-lbl">mcp-proxy</text>
+<rect x="697.5" y="754.0" width="88.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="741.5" y="764.5" class="edge-lbl">listen+target</text>
+<rect x="1113.5" y="746.5" width="52.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1139.5" y="757.0" class="edge-lbl">blocked</text>
+<rect x="1121.5" y="807.5" width="52.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1147.5" y="818.0" class="edge-lbl">allowed</text>
+<rect x="1098.5" y="1006.5" width="82.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1139.5" y="1017.0" class="edge-lbl">GET/HEAD/DEL</text>
+<rect x="1128.5" y="1067.5" width="38.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1147.5" y="1078.0" class="edge-lbl">POST</text>
+<rect x="279.5" y="261.0" width="142.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="350.5" y="271.5" class="msg-lbl">Event / Request Stream</text>
+<rect x="1422.2" y="283.0" width="214.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="1529.2" y="293.5" class="msg-lbl">Verdict / -32001 / Redacted Stream</text>
+<circle cx="248.0" cy="178.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<text x="248.0" y="209.0" class="ev-lbl">Start Guard</text>
+<rect x="377.0" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="384.0" y="150.0" width="13" height="9" fill="#2563eb" rx="1"/><polyline points="384.0,150.0 390.5,155.5 397.0,150.0" fill="none" stroke="#ffffff" stroke-width="1.2"/>
+<text x="453.0" y="175.0" class="node-lbl">Send Hook JSON / Stdio</text>
+<text x="453.0" y="188.0" class="node-lbl">/ HTTP</text>
+<rect x="1299.5" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="1306.5" y="150.0" width="13" height="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.2" rx="1"/><polyline points="1306.5,150.0 1313.0,155.5 1319.5,150.0" fill="none" stroke="#2563eb" stroke-width="1.2"/>
+<text x="1375.5" y="175.0" class="node-lbl">Receive Verdict /</text>
+<text x="1375.5" y="188.0" class="node-lbl">-32001 / SSE</text>
+<circle cx="1580.5" cy="178.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<text x="1580.5" y="209.0" class="ev-lbl">Session End</text>
+<circle cx="248.0" cy="392.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="240.0" y="386.5" width="16" height="11" fill="none" stroke="#16a34a" stroke-width="1.3"/><polyline points="240.0,386.5 248.0,393.0 256.0,386.5" fill="none" stroke="#16a34a" stroke-width="1.3"/>
+<text x="248.0" y="423.0" class="ev-lbl">Guard Entry</text>
+<rect x="377.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="390.0" cy="369.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="453.0" y="389.0" class="node-lbl">Validate GuardMode &amp;</text>
+<text x="453.0" y="402.0" class="node-lbl">Features</text>
+<polygon points="658.0,370.0 680.0,392.0 658.0,414.0 636.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 652.0 386.0 L 664.0 398.0 M 664.0 386.0 L 652.0 398.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="658.0" y="427.0" class="ev-lbl">Valid Mode?</text>
+<rect x="787.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="800.0" cy="369.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="863.0" y="389.0" class="node-lbl">Return Config Error</text>
+<text x="863.0" y="402.0" class="node-lbl">(exit 2)</text>
+<polygon points="658.0,482.0 680.0,504.0 658.0,526.0 636.0,504.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 652.0 498.0 L 664.0 510.0 M 664.0 498.0 L 652.0 510.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="658.0" y="539.0" class="ev-lbl">Transport Mode?</text>
+<rect x="787.0" y="618.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="800.0" cy="629.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="863.0" y="649.0" class="node-lbl">Read Stdin &lt;= 1 MiB &amp;</text>
+<text x="863.0" y="662.0" class="node-lbl">Parse</text>
+<rect x="992.0" y="618.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="629.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1068.0" y="649.0" class="node-lbl">Decide Verdict (fail-</text>
+<text x="1068.0" y="662.0" class="node-lbl">closed exit 3)</text>
+<rect x="787.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="800.0" cy="741.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="863.0" y="761.0" class="node-lbl">Proxy Line / Batch</text>
+<text x="863.0" y="774.0" class="node-lbl">JSON-RPC</text>
+<polygon points="1068.0,742.0 1090.0,764.0 1068.0,786.0 1046.0,764.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1062.0 758.0 L 1074.0 770.0 M 1074.0 758.0 L 1062.0 770.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1068.0" y="799.0" class="ev-lbl">tools/call Blocked?</text>
+<rect x="1197.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="741.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1273.0" y="761.0" class="node-lbl">Emit -32001 &amp; Flag</text>
+<text x="1273.0" y="774.0" class="node-lbl">exit 3</text>
+<rect x="1197.0" y="842.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="853.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1273.0" y="873.0" class="node-lbl">Forward &amp; Redact</text>
+<text x="1273.0" y="886.0" class="node-lbl">Stdout</text>
+<rect x="787.0" y="990.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="800.0" cy="1001.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="863.0" y="1021.0" class="node-lbl">Check RFC 9112 (&lt;=10</text>
+<text x="863.0" y="1034.0" class="node-lbl">MiB), Origin, Session</text>
+<polygon points="1068.0,1002.0 1090.0,1024.0 1068.0,1046.0 1046.0,1024.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1062.0 1018.0 L 1074.0 1030.0 M 1074.0 1018.0 L 1062.0 1030.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1068.0" y="1059.0" class="ev-lbl">POST JSON-RPC?</text>
+<rect x="1197.0" y="990.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="1001.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1273.0" y="1021.0" class="node-lbl">Forward Bodyless</text>
+<text x="1273.0" y="1034.0" class="node-lbl">GET/HEAD/DELETE</text>
+<rect x="1197.0" y="1102.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="1113.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1273.0" y="1133.0" class="node-lbl">Evaluate tools/call</text>
+<text x="1273.0" y="1146.0" class="node-lbl">(-32001 / 202)</text>
+<rect x="1197.0" y="1214.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="1225.0" r="4.2" fill="none" stroke="#7c3aed" stroke-width="1.4"/>
+<text x="1273.0" y="1245.0" class="node-lbl">Redact SSE data:</text>
+<text x="1273.0" y="1258.0" class="node-lbl">Frames</text>
+<polygon points="1478.0,1002.0 1500.0,1024.0 1478.0,1046.0 1456.0,1024.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1472.0 1018.0 L 1484.0 1030.0 M 1484.0 1018.0 L 1472.0 1030.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1478.0" y="1059.0" class="ev-lbl">Merge Exit</text>
+<circle cx="1683.0" cy="1024.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<rect x="1675.0" y="1018.5" width="16" height="11" fill="#dc2626" stroke="#dc2626" stroke-width="1.2"/><polyline points="1675.0,1018.5 1683.0,1025.0 1691.0,1018.5" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+<text x="1683.0" y="1055.0" class="ev-lbl">Shutdown Reply</text>
+<path d="M 1446.0 1136.8 C 1446.0 1129.8, 1510.0 1129.8, 1510.0 1136.8 L 1510.0 1170.8 C 1510.0 1177.8, 1446.0 1177.8, 1446.0 1170.8 Z" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<path d="M 1446.0 1136.8 C 1446.0 1143.8, 1510.0 1143.8, 1510.0 1136.8" fill="none" stroke="#ea580c" stroke-width="1.4"/>
+<text x="1478.0" y="1190.8" class="ds-lbl">Guard Audit Log</text>
+<path d="M 392.5 1126.8 L 378.5 1126.8 L 378.5 1178.8 L 392.5 1178.8" fill="none" stroke="#64748b" stroke-width="1.6"/>
+<text x="386.5" y="1144.8" class="ann-lbl">runtime-guard: stdin/stdio;</text>
+<text x="386.5" y="1157.8" class="ann-lbl">runtime+runtime-guard:</text>
+<text x="386.5" y="1170.8" class="ann-lbl">HTTP/SSE</text>
+</svg>

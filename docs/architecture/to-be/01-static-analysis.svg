@@ -1,0 +1,212 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1771" height="1267" viewBox="0 0 1771 1267" role="img" aria-label="AgentShield TO-BE · 01. Static Analysis Pipeline">
+<defs>
+<marker id="arrow-seq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#334155"/></marker>
+<marker id="arrow-msg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#2563eb"/></marker>
+<marker id="arrow-assoc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8" fill="none" stroke="#64748b" stroke-width="1.4"/></marker>
+<filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<style>
+text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.banner-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+.banner-sub { font-size: 12px; fill: #475569; }
+.pool-hdr { font-size: 13px; font-weight: 700; letter-spacing: 0.4px; }
+.lane-hdr { font-size: 11px; font-weight: 600; fill: #1e293b; }
+.node-lbl { font-size: 11px; font-weight: 600; fill: #0f172a; text-anchor: middle; }
+.ev-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.edge-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.msg-lbl { font-size: 10px; font-weight: 600; fill: #1d4ed8; text-anchor: middle; }
+.ann-lbl { font-size: 10px; fill: #475569; }
+.ds-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+</style>
+<rect width="1771" height="1267" fill="#f8fafc"/>
+<rect x="40.0" y="14" width="1691.0" height="58" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="58.0" y="38" class="banner-title">AgentShield TO-BE · 01. Static Analysis Pipeline</text>
+<text x="58.0" y="57" class="banner-sub">Single ResolvedPolicy + FileInventory (8 MiB unified) + IR / Sanitizer DAG + Verdict / Attestation</text>
+<g transform="translate(1311.0, 26)"><rect x="0" y="0" width="22" height="14" rx="3" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/><text x="28" y="11" font-size="10.5" fill="#334155">callActivity [+]</text><line x1="115" y1="7" x2="145" y2="7" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow-seq)"/><text x="152" y="11" font-size="10.5" fill="#334155">Sequence</text><line x1="215" y1="7" x2="245" y2="7" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-msg)"/><text x="252" y="11" font-size="10.5" fill="#1d4ed8">Message</text><line x1="312" y1="7" x2="342" y2="7" stroke="#64748b" stroke-width="1.3" stroke-dasharray="2 3"/><text x="348" y="11" font-size="10.5" fill="#64748b">Data/Note</text></g>
+<rect x="40.0" y="106.0" width="1691.5" height="148.0" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.8"/>
+<rect x="40.0" y="106.0" width="44.0" height="148.0" rx="6" fill="#1d4ed8"/>
+<text x="66.0" y="180.0" transform="rotate(-90 66.0 180.0)" text-anchor="middle" fill="#ffffff" class="pool-hdr">Static Analysis Caller (CLI / SDK / Action)</text>
+<rect x="40.0" y="320.0" width="1691.5" height="903.2" rx="8" fill="#ffffff" stroke="#5eead4" stroke-width="1.8"/>
+<rect x="40.0" y="320.0" width="44.0" height="903.2" rx="6" fill="#0f766e"/>
+<text x="66.0" y="771.6" transform="rotate(-90 66.0 771.6)" text-anchor="middle" fill="#ffffff" class="pool-hdr">Static Engine (Policy -&gt; Inventory -&gt; Analysis -&gt; Rules &amp; Artifacts)</text>
+<rect x="84.0" y="106.0" width="1647.5" height="148.0" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<rect x="84.0" y="106.0" width="42.0" height="148.0" fill="#dbeafe" stroke="#93c5fd" stroke-width="1"/>
+<text x="109.0" y="180.0" transform="rotate(-90 109.0 180.0)" text-anchor="middle" class="lane-hdr">Invocation Surface</text>
+<rect x="84.0" y="320.0" width="1647.5" height="260.0" fill="#f0fdfa" stroke="#5eead4" stroke-width="1"/>
+<rect x="84.0" y="320.0" width="42.0" height="260.0" fill="#ccfbf1" stroke="#5eead4" stroke-width="1"/>
+<text x="109.0" y="450.0" transform="rotate(-90 109.0 450.0)" text-anchor="middle" class="lane-hdr">Policy, Trust &amp; Rules Loading</text>
+<rect x="84.0" y="580.0" width="1647.5" height="265.6" fill="#f8fafc" stroke="#5eead4" stroke-width="1"/>
+<rect x="84.0" y="580.0" width="42.0" height="265.6" fill="#ccfbf1" stroke="#5eead4" stroke-width="1"/>
+<text x="109.0" y="712.8" transform="rotate(-90 109.0 712.8)" text-anchor="middle" class="lane-hdr">Inventory, Parsers &amp; Analysis</text>
+<rect x="84.0" y="845.6" width="1647.5" height="377.59999999999997" fill="#f0fdfa" stroke="#5eead4" stroke-width="1"/>
+<rect x="84.0" y="845.6" width="42.0" height="377.59999999999997" fill="#ccfbf1" stroke="#5eead4" stroke-width="1"/>
+<text x="109.0" y="1034.4" transform="rotate(-90 109.0 1034.4)" text-anchor="middle" class="lane-hdr">Detection, Verdict &amp; Outputs</text>
+<polyline points="266.0,178.0 377.0,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,178.0 1299.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1451.5,178.0 1562.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="266.0,392.0 377.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,392.0 636.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="680.0,387.0 729.5,387.0 729.5,392.0 787.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="680.0,397.0 867.0,397.0 867.0,387.0 1046.0,387.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="688.0" y1="402.0" x2="696.0" y2="392.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="939.0,392.0 992.5,392.0 992.5,397.0 1046.0,397.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,387.0 1139.5,387.0 1139.5,392.0 1197.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,397.0 1147.5,397.0 1147.5,504.0 1197.0,504.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="1098.0" y1="402.0" x2="1106.0" y2="392.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1349.0,392.0 1456.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1456.0,392.0 1426.8,392.0 1426.8,917.6 1397.5,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1456.0,392.0 992.5,392.0 992.5,652.0 529.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="1440.0" y1="397.0" x2="1448.0" y2="387.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1197.0,504.0 863.0,504.0 863.0,652.0 529.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,652.0 582.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="734.0,652.0 841.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="885.0,647.0 934.5,647.0 934.5,652.0 992.0,652.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="885.0,657.0 942.5,657.0 942.5,764.0 992.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="893.0" y1="662.0" x2="901.0" y2="652.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1144.0,652.0 1248.8,652.0 1248.8,907.6 1353.5,907.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,764.0 1197.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1197.0,764.0 863.0,764.0 863.0,917.6 529.0,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,917.6 582.0,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="734.0,917.6 841.0,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="885.0,907.6 930.5,907.6 930.5,917.6 992.0,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="893.0" y1="912.6" x2="901.0" y2="902.6" stroke="#334155" stroke-width="1.8"/>
+<polyline points="885.0,917.6 938.5,917.6 938.5,1029.6 992.0,1029.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="885.0,927.6 946.5,927.6 946.5,1141.6 992.0,1141.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,917.6 1353.5,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,1029.6 1248.8,1029.6 1248.8,927.6 1353.5,927.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1144.0,1141.6 1248.8,1141.6 1248.8,937.6 1353.5,937.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1397.5,917.6 1562.5,917.6" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,652.0 400.5,769.6" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="1144.0,917.6 1323.0,1040.8" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="453.0,951.6 453.0,1147.2 1260.0,1147.2" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="453.0,212.0 453.0,276.0 248.0,276.0 248.0,374.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<polyline points="1580.5,899.6 1580.5,298.0 1375.5,298.0 1375.5,212.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<rect x="697.5" y="374.5" width="64.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="729.5" y="385.0" class="edge-lbl">untrusted</text>
+<rect x="841.0" y="377.0" width="52.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="867.0" y="387.5" class="edge-lbl">trusted</text>
+<rect x="1110.5" y="374.5" width="58.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1139.5" y="385.0" class="edge-lbl">explicit</text>
+<rect x="1103.5" y="435.5" width="88.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1147.5" y="446.0" class="edge-lbl">implicit/none</text>
+<rect x="1373.8" y="639.8" width="106.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1426.8" y="650.3" class="edge-lbl">invalid (exit 2)</text>
+<rect x="972.5" y="507.0" width="40.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="992.5" y="517.5" class="edge-lbl">valid</text>
+<rect x="914.5" y="634.5" width="40.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="934.5" y="645.0" class="edge-lbl">empty</text>
+<rect x="919.5" y="695.5" width="46.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="942.5" y="706.0" class="edge-lbl">loaded</text>
+<rect x="911.5" y="897.6" width="38.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="930.5" y="908.1" class="edge-lbl">scan</text>
+<rect x="912.5" y="958.6" width="52.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="938.5" y="969.1" class="edge-lbl">certify</text>
+<rect x="927.5" y="1019.6" width="38.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="946.5" y="1030.1" class="edge-lbl">fix</text>
+<rect x="270.5" y="261.0" width="160.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="350.5" y="271.5" class="msg-lbl">scan_with_resolved_policy</text>
+<rect x="1368.0" y="283.0" width="220.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="1478.0" y="293.5" class="msg-lbl">ScanReport + Coverage / Attestation</text>
+<circle cx="248.0" cy="178.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<text x="248.0" y="209.0" class="ev-lbl">Start</text>
+<rect x="377.0" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="384.0" y="150.0" width="13" height="9" fill="#2563eb" rx="1"/><polyline points="384.0,150.0 390.5,155.5 397.0,150.0" fill="none" stroke="#ffffff" stroke-width="1.2"/>
+<text x="453.0" y="175.0" class="node-lbl">Submit Target &amp;</text>
+<text x="453.0" y="188.0" class="node-lbl">ScanOptions</text>
+<rect x="1299.5" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="1306.5" y="150.0" width="13" height="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.2" rx="1"/><polyline points="1306.5,150.0 1313.0,155.5 1319.5,150.0" fill="none" stroke="#2563eb" stroke-width="1.2"/>
+<text x="1375.5" y="175.0" class="node-lbl">Receive ScanReport /</text>
+<text x="1375.5" y="188.0" class="node-lbl">Attestation</text>
+<circle cx="1580.5" cy="178.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<text x="1580.5" y="209.0" class="ev-lbl">Done</text>
+<circle cx="248.0" cy="392.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="240.0" y="386.5" width="16" height="11" fill="none" stroke="#16a34a" stroke-width="1.3"/><polyline points="240.0,386.5 248.0,393.0 256.0,386.5" fill="none" stroke="#16a34a" stroke-width="1.3"/>
+<text x="248.0" y="423.0" class="ev-lbl">Start Scan</text>
+<rect x="377.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="390.0" cy="369.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="453.0" y="389.0" class="node-lbl">Resolve Policy Once</text>
+<text x="453.0" y="402.0" class="node-lbl">(trust.rs)</text>
+<polygon points="658.0,370.0 680.0,392.0 658.0,414.0 636.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 652.0 386.0 L 664.0 398.0 M 664.0 386.0 L 652.0 398.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="658.0" y="427.0" class="ev-lbl">Target Trusted?</text>
+<rect x="787.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="800.0" cy="369.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="863.0" y="389.0" class="node-lbl">Ignore Target Policy +</text>
+<text x="863.0" y="402.0" class="node-lbl">Notice stderr</text>
+<polygon points="1068.0,370.0 1090.0,392.0 1068.0,414.0 1046.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1062.0 386.0 L 1074.0 398.0 M 1074.0 386.0 L 1062.0 398.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1068.0" y="427.0" class="ev-lbl">Explicit Rules Dir?</text>
+<rect x="1197.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="369.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1273.0" y="389.0" class="node-lbl">Load Strict Rules</text>
+<text x="1273.0" y="402.0" class="node-lbl">(fail-closed)</text>
+<polygon points="1478.0,370.0 1500.0,392.0 1478.0,414.0 1456.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1472.0 386.0 L 1484.0 398.0 M 1484.0 386.0 L 1472.0 398.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1478.0" y="427.0" class="ev-lbl">Rules Valid?</text>
+<rect x="1197.0" y="470.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="481.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1273.0" y="501.0" class="node-lbl">Load Implicit Rules</text>
+<text x="1273.0" y="514.0" class="node-lbl">(warn &amp; skip)</text>
+<rect x="377.0" y="618.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="390.0" cy="629.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="453.0" y="649.0" class="node-lbl">FileInventory +</text>
+<text x="453.0" y="662.0" class="node-lbl">walk.rs (8 MiB cap)</text>
+<rect x="582.0" y="618.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="595.0" cy="629.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="658.0" y="649.0" class="node-lbl">Detect &amp; Load 11</text>
+<text x="658.0" y="662.0" class="node-lbl">Unified Adapters</text>
+<polygon points="863.0,630.0 885.0,652.0 863.0,674.0 841.0,652.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 857.0 646.0 L 869.0 658.0 M 869.0 646.0 L 857.0 658.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="863.0" y="687.0" class="ev-lbl">Targets Found?</text>
+<rect x="992.0" y="618.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="629.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1068.0" y="649.0" class="node-lbl">Return NoAdapter (pre-</text>
+<text x="1068.0" y="662.0" class="node-lbl">baseline)</text>
+<rect x="992.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="741.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1068.0" y="761.0" class="node-lbl">Parse + Entry Points +</text>
+<text x="1068.0" y="774.0" class="node-lbl">Cross-File Sanitize</text>
+<rect x="1197.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="741.0" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1273.0" y="761.0" class="node-lbl">Interprocedural Taint</text>
+<text x="1273.0" y="774.0" class="node-lbl">&amp; Composite Flow</text>
+<path d="M 400.5 753.6 C 400.5 746.6, 464.5 746.6, 464.5 753.6 L 464.5 787.6 C 464.5 794.6, 400.5 794.6, 400.5 787.6 Z" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<path d="M 400.5 753.6 C 400.5 760.6, 464.5 760.6, 464.5 753.6" fill="none" stroke="#ea580c" stroke-width="1.4"/>
+<text x="432.5" y="807.6" class="ds-lbl">CoverageRecorder</text>
+<rect x="377.0" y="883.6" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="390.0" cy="894.6" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="453.0" y="914.6" class="node-lbl">Run Detectors</text>
+<text x="453.0" y="927.6" class="node-lbl">(001..037) &amp; Overlap</text>
+<rect x="582.0" y="883.6" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="595.0" cy="894.6" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="658.0" y="914.6" class="node-lbl">Fingerprint v2,</text>
+<text x="658.0" y="927.6" class="node-lbl">Baseline &amp; Verdict</text>
+<polygon points="863.0,895.6 885.0,917.6 863.0,939.6 841.0,917.6" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 857.0 911.6 L 869.0 923.6 M 869.0 911.6 L 857.0 923.6" stroke="#b45309" stroke-width="2.2"/>
+<text x="863.0" y="952.6" class="ev-lbl">Output Mode?</text>
+<rect x="992.0" y="883.6" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="894.6" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1068.0" y="914.6" class="node-lbl">Render SARIF/JSON/HTML</text>
+<text x="1068.0" y="927.6" class="node-lbl">+ Egress TOML</text>
+<rect x="992.0" y="995.6" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="1006.6" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1068.0" y="1026.6" class="node-lbl">Sign DSSE v2</text>
+<text x="1068.0" y="1039.6" class="node-lbl">Attestation</text>
+<rect x="992.0" y="1107.6" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1005.0" cy="1118.6" r="4.2" fill="none" stroke="#0d9488" stroke-width="1.4"/>
+<text x="1068.0" y="1138.6" class="node-lbl">Apply / Preview Fix &amp;</text>
+<text x="1068.0" y="1151.6" class="node-lbl">Rescan</text>
+<polygon points="1375.5,895.6 1397.5,917.6 1375.5,939.6 1353.5,917.6" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1369.5 911.6 L 1381.5 923.6 M 1381.5 911.6 L 1369.5 923.6" stroke="#b45309" stroke-width="2.2"/>
+<text x="1375.5" y="952.6" class="ev-lbl">Merge Outcome</text>
+<circle cx="1580.5" cy="917.6" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<rect x="1572.5" y="912.1" width="16" height="11" fill="#dc2626" stroke="#dc2626" stroke-width="1.2"/><polyline points="1572.5,912.1 1580.5,918.6 1588.5,912.1" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+<text x="1580.5" y="948.6" class="ev-lbl">Return Outcome</text>
+<path d="M 1323.0 1024.8 C 1323.0 1017.8, 1387.0 1017.8, 1387.0 1024.8 L 1387.0 1058.8 C 1387.0 1065.8, 1323.0 1065.8, 1323.0 1058.8 Z" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+<path d="M 1323.0 1024.8 C 1323.0 1031.8, 1387.0 1031.8, 1387.0 1024.8" fill="none" stroke="#ea580c" stroke-width="1.4"/>
+<text x="1355.0" y="1078.8" class="ds-lbl">Egress Policy TOML</text>
+<path d="M 1274.0 1121.2 L 1260.0 1121.2 L 1260.0 1173.2 L 1274.0 1173.2" fill="none" stroke="#64748b" stroke-width="1.6"/>
+<text x="1268.0" y="1139.2" class="ann-lbl">Zero multi-node SCCs; 8 MiB</text>
+<text x="1268.0" y="1152.2" class="ann-lbl">cap shared with Cursor/GPT</text>
+<text x="1268.0" y="1165.2" class="ann-lbl">Actions</text>
+</svg>

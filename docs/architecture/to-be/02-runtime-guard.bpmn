@@ -1,0 +1,439 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_02-runtime-guard" targetNamespace="https://agentshield.dev/bpmn/to-be/02-runtime-guard" exporter="AgentShield-BPMN-TO-BE" exporterVersion="2.0">
+  <bpmn:dataStore id="DS_GuardAudit" name="Guard Audit Log" />
+  <bpmn:collaboration id="Collab_02-runtime-guard">
+    <bpmn:participant id="Pool_McpClients" name="MCP Client / Agent Host (Claude Code, Cursor, VS Code)" processRef="Proc_McpClients" />
+    <bpmn:participant id="Pool_RuntimeEngine" name="Runtime Guard Engine (Mode Validation -&gt; Stdin / Stdio / Streamable HTTP)" processRef="Proc_RuntimeEngine" />
+    <bpmn:messageFlow id="MF_RtReq" name="Event / Request Stream" sourceRef="RtC_Send" targetRef="Rt_Start" />
+    <bpmn:messageFlow id="MF_RtResp" name="Verdict / -32001 / Redacted Stream" sourceRef="Rt_End" targetRef="RtC_Recv" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc_McpClients" name="MCP Client / Agent Host (Claude Code, Cursor, VS Code)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_McpClients">
+      <bpmn:lane id="Lane_McpClients" name="Client &amp; Hook Surface">
+        <bpmn:flowNodeRef>RtC_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>RtC_Send</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>RtC_Recv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>RtC_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="RtC_Start" name="Start Guard">
+      <bpmn:outgoing>SF_RtC1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="RtC_Send" name="Send Hook JSON / Stdio / HTTP">
+      <bpmn:incoming>SF_RtC1</bpmn:incoming>
+      <bpmn:outgoing>SF_RtC2</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="RtC_Recv" name="Receive Verdict / -32001 / SSE">
+      <bpmn:incoming>SF_RtC2</bpmn:incoming>
+      <bpmn:outgoing>SF_RtC3</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="RtC_End" name="Session End">
+      <bpmn:incoming>SF_RtC3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_RtC1" sourceRef="RtC_Start" targetRef="RtC_Send" />
+    <bpmn:sequenceFlow id="SF_RtC2" sourceRef="RtC_Send" targetRef="RtC_Recv" />
+    <bpmn:sequenceFlow id="SF_RtC3" sourceRef="RtC_Recv" targetRef="RtC_End" />
+  </bpmn:process>
+  <bpmn:process id="Proc_RuntimeEngine" name="Runtime Guard Engine (Mode Validation -&gt; Stdin / Stdio / Streamable HTTP)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_RuntimeEngine">
+      <bpmn:lane id="Lane_RtGate" name="Mode &amp; Feature Gate">
+        <bpmn:flowNodeRef>Rt_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_Validate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwValid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_ErrConfig</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwTransport</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_RtStdinStdio" name="--stdin &amp; --mcp-proxy (Stdio)">
+        <bpmn:flowNodeRef>Rt_StdinRead</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinDecide</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioLoop</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdioBlk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioBlk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioFwd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_RtHttp" name="--listen --target (HTTP / SSE)">
+        <bpmn:flowNodeRef>Rt_HttpGate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwPost</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpRaw</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpInspect</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpSse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_Merge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Rt_Start" name="Guard Entry">
+      <bpmn:outgoing>SF_Rt1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_Start" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Rt_Validate" name="Validate GuardMode &amp; Features">
+      <bpmn:incoming>SF_Rt1</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwValid" name="Valid Mode?" default="SF_Rt4">
+      <bpmn:incoming>SF_Rt2</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt3</bpmn:outgoing>
+      <bpmn:outgoing>SF_Rt4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_ErrConfig" name="Return Config Error (exit 2)">
+      <bpmn:incoming>SF_Rt3</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwTransport" name="Transport Mode?" default="SF_Rt5">
+      <bpmn:incoming>SF_Rt4</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt5</bpmn:outgoing>
+      <bpmn:outgoing>SF_Rt6</bpmn:outgoing>
+      <bpmn:outgoing>SF_Rt7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_StdinRead" name="Read Stdin &lt;= 1 MiB &amp; Parse">
+      <bpmn:incoming>SF_Rt5</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_StdinDecide" name="Decide Verdict (fail-closed exit 3)">
+      <bpmn:incoming>SF_Rt9</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt10</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_RtAud1">
+        <bpmn:sourceRef>Rt_StdinDecide</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_RtAudit</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_StdioLoop" name="Proxy Line / Batch JSON-RPC">
+      <bpmn:incoming>SF_Rt6</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwStdioBlk" name="tools/call Blocked?" default="SF_Rt13">
+      <bpmn:incoming>SF_Rt11</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt12</bpmn:outgoing>
+      <bpmn:outgoing>SF_Rt13</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_StdioBlk" name="Emit -32001 &amp; Flag exit 3">
+      <bpmn:incoming>SF_Rt12</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_StdioFwd" name="Forward &amp; Redact Stdout">
+      <bpmn:incoming>SF_Rt13</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_HttpGate" name="Check RFC 9112 (&lt;=10 MiB), Origin, Session">
+      <bpmn:incoming>SF_Rt7</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwPost" name="POST JSON-RPC?" default="SF_Rt18">
+      <bpmn:incoming>SF_Rt16</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt17</bpmn:outgoing>
+      <bpmn:outgoing>SF_Rt18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_HttpRaw" name="Forward Bodyless GET/HEAD/DELETE">
+      <bpmn:incoming>SF_Rt17</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt20</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_HttpInspect" name="Evaluate tools/call (-32001 / 202)">
+      <bpmn:incoming>SF_Rt18</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt19</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_RtAud2">
+        <bpmn:sourceRef>Rt_HttpInspect</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_RtAudit</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rt_HttpSse" name="Redact SSE data: Frames">
+      <bpmn:incoming>SF_Rt19</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt21</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_Merge" name="Merge Exit">
+      <bpmn:incoming>SF_Rt8</bpmn:incoming>
+      <bpmn:incoming>SF_Rt10</bpmn:incoming>
+      <bpmn:incoming>SF_Rt14</bpmn:incoming>
+      <bpmn:incoming>SF_Rt15</bpmn:incoming>
+      <bpmn:incoming>SF_Rt20</bpmn:incoming>
+      <bpmn:incoming>SF_Rt21</bpmn:incoming>
+      <bpmn:outgoing>SF_Rt22</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rt_End" name="Shutdown Reply">
+      <bpmn:incoming>SF_Rt22</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_End" />
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSRef_RtAudit" name="Guard Audit Log" dataStoreRef="DS_GuardAudit" />
+    <bpmn:textAnnotation id="Ann_RtNote">
+      <bpmn:text>runtime-guard: stdin/stdio; runtime+runtime-guard: HTTP/SSE</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:sequenceFlow id="SF_Rt1" sourceRef="Rt_Start" targetRef="Rt_Validate" />
+    <bpmn:sequenceFlow id="SF_Rt2" sourceRef="Rt_Validate" targetRef="Rt_GwValid" />
+    <bpmn:sequenceFlow id="SF_Rt3" sourceRef="Rt_GwValid" targetRef="Rt_ErrConfig" name="invalid/missing">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">invalid/missing</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Rt4" sourceRef="Rt_GwValid" targetRef="Rt_GwTransport" name="valid" />
+    <bpmn:sequenceFlow id="SF_Rt5" sourceRef="Rt_GwTransport" targetRef="Rt_StdinRead" name="stdin" />
+    <bpmn:sequenceFlow id="SF_Rt6" sourceRef="Rt_GwTransport" targetRef="Rt_StdioLoop" name="mcp-proxy">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mcp-proxy</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Rt7" sourceRef="Rt_GwTransport" targetRef="Rt_HttpGate" name="listen+target">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">listen+target</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Rt8" sourceRef="Rt_ErrConfig" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt9" sourceRef="Rt_StdinRead" targetRef="Rt_StdinDecide" />
+    <bpmn:sequenceFlow id="SF_Rt10" sourceRef="Rt_StdinDecide" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt11" sourceRef="Rt_StdioLoop" targetRef="Rt_GwStdioBlk" />
+    <bpmn:sequenceFlow id="SF_Rt12" sourceRef="Rt_GwStdioBlk" targetRef="Rt_StdioBlk" name="blocked">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">blocked</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Rt13" sourceRef="Rt_GwStdioBlk" targetRef="Rt_StdioFwd" name="allowed" />
+    <bpmn:sequenceFlow id="SF_Rt14" sourceRef="Rt_StdioBlk" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt15" sourceRef="Rt_StdioFwd" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt16" sourceRef="Rt_HttpGate" targetRef="Rt_GwPost" />
+    <bpmn:sequenceFlow id="SF_Rt17" sourceRef="Rt_GwPost" targetRef="Rt_HttpRaw" name="GET/HEAD/DEL">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">GET/HEAD/DEL</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_Rt18" sourceRef="Rt_GwPost" targetRef="Rt_HttpInspect" name="POST" />
+    <bpmn:sequenceFlow id="SF_Rt19" sourceRef="Rt_HttpInspect" targetRef="Rt_HttpSse" />
+    <bpmn:sequenceFlow id="SF_Rt20" sourceRef="Rt_HttpRaw" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt21" sourceRef="Rt_HttpSse" targetRef="Rt_Merge" />
+    <bpmn:sequenceFlow id="SF_Rt22" sourceRef="Rt_Merge" targetRef="Rt_End" />
+    <bpmn:association id="AA_RtNote" sourceRef="Rt_HttpGate" targetRef="Ann_RtNote" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_02-runtime-guard">
+    <bpmndi:BPMNPlane id="BPMNPlane_02-runtime-guard" bpmnElement="Collab_02-runtime-guard">
+      <bpmndi:BPMNShape id="Shape_Lane_McpClients" bpmnElement="Lane_McpClients" isHorizontal="true">
+        <dc:Bounds x="84.0" y="106.0" width="1750.0" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_RtC_Start" bpmnElement="RtC_Start">
+        <dc:Bounds x="230.0" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_RtC_Send" bpmnElement="RtC_Send">
+        <dc:Bounds x="377.0" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_RtC_Recv" bpmnElement="RtC_Recv">
+        <dc:Bounds x="1299.5" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_RtC_End" bpmnElement="RtC_End">
+        <dc:Bounds x="1562.5" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_McpClients" bpmnElement="Pool_McpClients" isHorizontal="true">
+        <dc:Bounds x="40.0" y="106.0" width="1794.0" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_RtGate" bpmnElement="Lane_RtGate" isHorizontal="true">
+        <dc:Bounds x="84.0" y="320.0" width="1750.0" height="260.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_Start" bpmnElement="Rt_Start">
+        <dc:Bounds x="230.0" y="374.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_Validate" bpmnElement="Rt_Validate">
+        <dc:Bounds x="377.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwValid" bpmnElement="Rt_GwValid" isMarkerVisible="true">
+        <dc:Bounds x="636.0" y="370.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_ErrConfig" bpmnElement="Rt_ErrConfig">
+        <dc:Bounds x="787.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwTransport" bpmnElement="Rt_GwTransport" isMarkerVisible="true">
+        <dc:Bounds x="636.0" y="482.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_RtStdinStdio" bpmnElement="Lane_RtStdinStdio" isHorizontal="true">
+        <dc:Bounds x="84.0" y="580.0" width="1750.0" height="372.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinRead" bpmnElement="Rt_StdinRead">
+        <dc:Bounds x="787.0" y="618.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinDecide" bpmnElement="Rt_StdinDecide">
+        <dc:Bounds x="992.0" y="618.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioLoop" bpmnElement="Rt_StdioLoop">
+        <dc:Bounds x="787.0" y="730.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdioBlk" bpmnElement="Rt_GwStdioBlk" isMarkerVisible="true">
+        <dc:Bounds x="1046.0" y="742.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioBlk" bpmnElement="Rt_StdioBlk">
+        <dc:Bounds x="1197.0" y="730.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioFwd" bpmnElement="Rt_StdioFwd">
+        <dc:Bounds x="1197.0" y="842.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_RtHttp" bpmnElement="Lane_RtHttp" isHorizontal="true">
+        <dc:Bounds x="84.0" y="952.0" width="1750.0" height="372.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpGate" bpmnElement="Rt_HttpGate">
+        <dc:Bounds x="787.0" y="990.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwPost" bpmnElement="Rt_GwPost" isMarkerVisible="true">
+        <dc:Bounds x="1046.0" y="1002.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpRaw" bpmnElement="Rt_HttpRaw">
+        <dc:Bounds x="1197.0" y="990.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpInspect" bpmnElement="Rt_HttpInspect">
+        <dc:Bounds x="1197.0" y="1102.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpSse" bpmnElement="Rt_HttpSse">
+        <dc:Bounds x="1197.0" y="1214.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_Merge" bpmnElement="Rt_Merge" isMarkerVisible="true">
+        <dc:Bounds x="1456.0" y="1002.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_End" bpmnElement="Rt_End">
+        <dc:Bounds x="1665.0" y="1006.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSRef_RtAudit" bpmnElement="DSRef_RtAudit">
+        <dc:Bounds x="1446.0" y="1126.8" width="64.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ann_RtNote" bpmnElement="Ann_RtNote">
+        <dc:Bounds x="378.5" y="1126.8" width="190.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_RuntimeEngine" bpmnElement="Pool_RuntimeEngine" isHorizontal="true">
+        <dc:Bounds x="40.0" y="320.0" width="1794.0" height="1004.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_SF_RtC1" bpmnElement="SF_RtC1">
+        <di:waypoint x="266.0" y="178.0" />
+        <di:waypoint x="377.0" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_RtC2" bpmnElement="SF_RtC2">
+        <di:waypoint x="529.0" y="178.0" />
+        <di:waypoint x="1299.5" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_RtC3" bpmnElement="SF_RtC3">
+        <di:waypoint x="1451.5" y="178.0" />
+        <di:waypoint x="1562.5" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt1" bpmnElement="SF_Rt1">
+        <di:waypoint x="266.0" y="392.0" />
+        <di:waypoint x="377.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt2" bpmnElement="SF_Rt2">
+        <di:waypoint x="529.0" y="392.0" />
+        <di:waypoint x="636.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt3" bpmnElement="SF_Rt3">
+        <di:waypoint x="680.0" y="387.0" />
+        <di:waypoint x="729.5" y="387.0" />
+        <di:waypoint x="729.5" y="392.0" />
+        <di:waypoint x="787.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt4" bpmnElement="SF_Rt4">
+        <di:waypoint x="658.0" y="414.0" />
+        <di:waypoint x="658.0" y="482.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt5" bpmnElement="SF_Rt5">
+        <di:waypoint x="680.0" y="494.0" />
+        <di:waypoint x="725.5" y="494.0" />
+        <di:waypoint x="725.5" y="652.0" />
+        <di:waypoint x="787.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt6" bpmnElement="SF_Rt6">
+        <di:waypoint x="680.0" y="504.0" />
+        <di:waypoint x="733.5" y="504.0" />
+        <di:waypoint x="733.5" y="764.0" />
+        <di:waypoint x="787.0" y="764.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt7" bpmnElement="SF_Rt7">
+        <di:waypoint x="680.0" y="514.0" />
+        <di:waypoint x="741.5" y="514.0" />
+        <di:waypoint x="741.5" y="1024.0" />
+        <di:waypoint x="787.0" y="1024.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt8" bpmnElement="SF_Rt8">
+        <di:waypoint x="939.0" y="392.0" />
+        <di:waypoint x="1197.5" y="392.0" />
+        <di:waypoint x="1197.5" y="999.0" />
+        <di:waypoint x="1456.0" y="999.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt9" bpmnElement="SF_Rt9">
+        <di:waypoint x="939.0" y="652.0" />
+        <di:waypoint x="992.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt10" bpmnElement="SF_Rt10">
+        <di:waypoint x="1144.0" y="652.0" />
+        <di:waypoint x="1300.0" y="652.0" />
+        <di:waypoint x="1300.0" y="1009.0" />
+        <di:waypoint x="1456.0" y="1009.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt11" bpmnElement="SF_Rt11">
+        <di:waypoint x="939.0" y="764.0" />
+        <di:waypoint x="1046.0" y="764.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt12" bpmnElement="SF_Rt12">
+        <di:waypoint x="1090.0" y="759.0" />
+        <di:waypoint x="1139.5" y="759.0" />
+        <di:waypoint x="1139.5" y="764.0" />
+        <di:waypoint x="1197.0" y="764.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt13" bpmnElement="SF_Rt13">
+        <di:waypoint x="1090.0" y="769.0" />
+        <di:waypoint x="1147.5" y="769.0" />
+        <di:waypoint x="1147.5" y="876.0" />
+        <di:waypoint x="1197.0" y="876.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt14" bpmnElement="SF_Rt14">
+        <di:waypoint x="1349.0" y="764.0" />
+        <di:waypoint x="1402.5" y="764.0" />
+        <di:waypoint x="1402.5" y="1019.0" />
+        <di:waypoint x="1456.0" y="1019.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt15" bpmnElement="SF_Rt15">
+        <di:waypoint x="1349.0" y="876.0" />
+        <di:waypoint x="1402.5" y="876.0" />
+        <di:waypoint x="1402.5" y="1029.0" />
+        <di:waypoint x="1456.0" y="1029.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt16" bpmnElement="SF_Rt16">
+        <di:waypoint x="939.0" y="1024.0" />
+        <di:waypoint x="1046.0" y="1024.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt17" bpmnElement="SF_Rt17">
+        <di:waypoint x="1090.0" y="1019.0" />
+        <di:waypoint x="1139.5" y="1019.0" />
+        <di:waypoint x="1139.5" y="1024.0" />
+        <di:waypoint x="1197.0" y="1024.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt18" bpmnElement="SF_Rt18">
+        <di:waypoint x="1090.0" y="1029.0" />
+        <di:waypoint x="1147.5" y="1029.0" />
+        <di:waypoint x="1147.5" y="1136.0" />
+        <di:waypoint x="1197.0" y="1136.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt19" bpmnElement="SF_Rt19">
+        <di:waypoint x="1273.0" y="1170.0" />
+        <di:waypoint x="1273.0" y="1214.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt20" bpmnElement="SF_Rt20">
+        <di:waypoint x="1349.0" y="1024.0" />
+        <di:waypoint x="1402.5" y="1024.0" />
+        <di:waypoint x="1402.5" y="1039.0" />
+        <di:waypoint x="1456.0" y="1039.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt21" bpmnElement="SF_Rt21">
+        <di:waypoint x="1349.0" y="1248.0" />
+        <di:waypoint x="1402.5" y="1248.0" />
+        <di:waypoint x="1402.5" y="1049.0" />
+        <di:waypoint x="1456.0" y="1049.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_Rt22" bpmnElement="SF_Rt22">
+        <di:waypoint x="1500.0" y="1024.0" />
+        <di:waypoint x="1665.0" y="1024.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_RtAud1" bpmnElement="DA_RtAud1">
+        <di:waypoint x="1144.0" y="652.0" />
+        <di:waypoint x="1446.0" y="1152.8" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_RtAud2" bpmnElement="DA_RtAud2">
+        <di:waypoint x="1349.0" y="1136.0" />
+        <di:waypoint x="1446.0" y="1152.8" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_AA_RtNote" bpmnElement="AA_RtNote">
+        <di:waypoint x="863.0" y="1058.0" />
+        <di:waypoint x="863.0" y="1152.8" />
+        <di:waypoint x="378.5" y="1152.8" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtReq" bpmnElement="MF_RtReq">
+        <di:waypoint x="453.0" y="212.0" />
+        <di:waypoint x="453.0" y="276.0" />
+        <di:waypoint x="248.0" y="276.0" />
+        <di:waypoint x="248.0" y="374.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtResp" bpmnElement="MF_RtResp">
+        <di:waypoint x="1683.0" y="1006.0" />
+        <di:waypoint x="1683.0" y="298.0" />
+        <di:waypoint x="1375.5" y="298.0" />
+        <di:waypoint x="1375.5" y="212.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

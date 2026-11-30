@@ -1,0 +1,511 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_01-static-analysis" targetNamespace="https://agentshield.dev/bpmn/to-be/01-static-analysis" exporter="AgentShield-BPMN-TO-BE" exporterVersion="2.0">
+  <bpmn:dataStore id="DS_StCoverage" name="CoverageRecorder" />
+  <bpmn:dataStore id="DS_StEgress" name="Egress Policy TOML" />
+  <bpmn:collaboration id="Collab_01-static-analysis">
+    <bpmn:participant id="Pool_StaticCaller" name="Static Analysis Caller (CLI / SDK / Action)" processRef="Proc_StaticCaller" />
+    <bpmn:participant id="Pool_StaticEngine" name="Static Engine (Policy -&gt; Inventory -&gt; Analysis -&gt; Rules &amp; Artifacts)" processRef="Proc_StaticEngine" />
+    <bpmn:messageFlow id="MF_StReq" name="scan_with_resolved_policy" sourceRef="StC_Req" targetRef="St_Start" />
+    <bpmn:messageFlow id="MF_StResp" name="ScanReport + Coverage / Attestation" sourceRef="St_End" targetRef="StC_Recv" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc_StaticCaller" name="Static Analysis Caller (CLI / SDK / Action)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_StaticCaller">
+      <bpmn:lane id="Lane_StaticCaller" name="Invocation Surface">
+        <bpmn:flowNodeRef>StC_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>StC_Req</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>StC_Recv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>StC_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="StC_Start" name="Start">
+      <bpmn:outgoing>SF_StC1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="StC_Req" name="Submit Target &amp; ScanOptions">
+      <bpmn:incoming>SF_StC1</bpmn:incoming>
+      <bpmn:outgoing>SF_StC2</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="StC_Recv" name="Receive ScanReport / Attestation">
+      <bpmn:incoming>SF_StC2</bpmn:incoming>
+      <bpmn:outgoing>SF_StC3</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="StC_End" name="Done">
+      <bpmn:incoming>SF_StC3</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_StC1" sourceRef="StC_Start" targetRef="StC_Req" />
+    <bpmn:sequenceFlow id="SF_StC2" sourceRef="StC_Req" targetRef="StC_Recv" />
+    <bpmn:sequenceFlow id="SF_StC3" sourceRef="StC_Recv" targetRef="StC_End" />
+  </bpmn:process>
+  <bpmn:process id="Proc_StaticEngine" name="Static Engine (Policy -&gt; Inventory -&gt; Analysis -&gt; Rules &amp; Artifacts)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Pool_StaticEngine">
+      <bpmn:lane id="Lane_PolicyTrust" name="Policy, Trust &amp; Rules Loading">
+        <bpmn:flowNodeRef>St_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Resolve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_GwTrust</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_IgnoreNotice</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_GwRules</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_RulesStrict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_GwRulesOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_RulesImplicit</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Inventory" name="Inventory, Parsers &amp; Analysis">
+        <bpmn:flowNodeRef>St_Inventory</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Adapters</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_GwAdapter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_NoAdapter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Parse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Taint</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_DetectOut" name="Detection, Verdict &amp; Outputs">
+        <bpmn:flowNodeRef>St_Detect</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Verdict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_GwMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_EmitReports</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Certify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_Fix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_MergeOut</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>St_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="St_Start" name="Start Scan">
+      <bpmn:outgoing>SF_St1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_St_Start" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="St_Resolve" name="Resolve Policy Once (trust.rs)">
+      <bpmn:incoming>SF_St1</bpmn:incoming>
+      <bpmn:outgoing>SF_St2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_GwTrust" name="Target Trusted?" default="SF_St4">
+      <bpmn:incoming>SF_St2</bpmn:incoming>
+      <bpmn:outgoing>SF_St3</bpmn:outgoing>
+      <bpmn:outgoing>SF_St4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="St_IgnoreNotice" name="Ignore Target Policy + Notice stderr">
+      <bpmn:incoming>SF_St3</bpmn:incoming>
+      <bpmn:outgoing>SF_St5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_GwRules" name="Explicit Rules Dir?" default="SF_St7">
+      <bpmn:incoming>SF_St4</bpmn:incoming>
+      <bpmn:incoming>SF_St5</bpmn:incoming>
+      <bpmn:outgoing>SF_St6</bpmn:outgoing>
+      <bpmn:outgoing>SF_St7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="St_RulesStrict" name="Load Strict Rules (fail-closed)">
+      <bpmn:incoming>SF_St6</bpmn:incoming>
+      <bpmn:outgoing>SF_St8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_GwRulesOk" name="Rules Valid?" default="SF_St10">
+      <bpmn:incoming>SF_St8</bpmn:incoming>
+      <bpmn:outgoing>SF_St9</bpmn:outgoing>
+      <bpmn:outgoing>SF_St10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="St_RulesImplicit" name="Load Implicit Rules (warn &amp; skip)">
+      <bpmn:incoming>SF_St7</bpmn:incoming>
+      <bpmn:outgoing>SF_St11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Inventory" name="FileInventory + walk.rs (8 MiB cap)">
+      <bpmn:incoming>SF_St10</bpmn:incoming>
+      <bpmn:incoming>SF_St11</bpmn:incoming>
+      <bpmn:outgoing>SF_St12</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_StCov">
+        <bpmn:sourceRef>St_Inventory</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_StCoverage</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Adapters" name="Detect &amp; Load 11 Unified Adapters">
+      <bpmn:incoming>SF_St12</bpmn:incoming>
+      <bpmn:outgoing>SF_St13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_GwAdapter" name="Targets Found?" default="SF_St15">
+      <bpmn:incoming>SF_St13</bpmn:incoming>
+      <bpmn:outgoing>SF_St14</bpmn:outgoing>
+      <bpmn:outgoing>SF_St15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="St_NoAdapter" name="Return NoAdapter (pre-baseline)">
+      <bpmn:incoming>SF_St14</bpmn:incoming>
+      <bpmn:outgoing>SF_St16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Parse" name="Parse + Entry Points + Cross-File Sanitize">
+      <bpmn:incoming>SF_St15</bpmn:incoming>
+      <bpmn:outgoing>SF_St17</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Taint" name="Interprocedural Taint &amp; Composite Flow">
+      <bpmn:incoming>SF_St17</bpmn:incoming>
+      <bpmn:outgoing>SF_St18</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:dataStoreReference id="DSRef_StCoverage" name="CoverageRecorder" dataStoreRef="DS_StCoverage" />
+    <bpmn:serviceTask id="St_Detect" name="Run Detectors (001..037) &amp; Overlap">
+      <bpmn:incoming>SF_St18</bpmn:incoming>
+      <bpmn:outgoing>SF_St19</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Verdict" name="Fingerprint v2, Baseline &amp; Verdict">
+      <bpmn:incoming>SF_St19</bpmn:incoming>
+      <bpmn:outgoing>SF_St20</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_GwMode" name="Output Mode?" default="SF_St21">
+      <bpmn:incoming>SF_St20</bpmn:incoming>
+      <bpmn:outgoing>SF_St21</bpmn:outgoing>
+      <bpmn:outgoing>SF_St22</bpmn:outgoing>
+      <bpmn:outgoing>SF_St23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="St_EmitReports" name="Render SARIF/JSON/HTML + Egress TOML">
+      <bpmn:incoming>SF_St21</bpmn:incoming>
+      <bpmn:outgoing>SF_St24</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DA_StEg">
+        <bpmn:sourceRef>St_EmitReports</bpmn:sourceRef>
+        <bpmn:targetRef>DSRef_StEgress</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Certify" name="Sign DSSE v2 Attestation">
+      <bpmn:incoming>SF_St22</bpmn:incoming>
+      <bpmn:outgoing>SF_St25</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="St_Fix" name="Apply / Preview Fix &amp; Rescan">
+      <bpmn:incoming>SF_St23</bpmn:incoming>
+      <bpmn:outgoing>SF_St26</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="St_MergeOut" name="Merge Outcome">
+      <bpmn:incoming>SF_St9</bpmn:incoming>
+      <bpmn:incoming>SF_St16</bpmn:incoming>
+      <bpmn:incoming>SF_St24</bpmn:incoming>
+      <bpmn:incoming>SF_St25</bpmn:incoming>
+      <bpmn:incoming>SF_St26</bpmn:incoming>
+      <bpmn:outgoing>SF_St27</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="St_End" name="Return Outcome">
+      <bpmn:incoming>SF_St27</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_St_End" />
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSRef_StEgress" name="Egress Policy TOML" dataStoreRef="DS_StEgress" />
+    <bpmn:textAnnotation id="Ann_StNote">
+      <bpmn:text>Zero multi-node SCCs; 8 MiB cap shared with Cursor/GPT Actions</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:sequenceFlow id="SF_St1" sourceRef="St_Start" targetRef="St_Resolve" />
+    <bpmn:sequenceFlow id="SF_St2" sourceRef="St_Resolve" targetRef="St_GwTrust" />
+    <bpmn:sequenceFlow id="SF_St3" sourceRef="St_GwTrust" targetRef="St_IgnoreNotice" name="untrusted">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">untrusted</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St4" sourceRef="St_GwTrust" targetRef="St_GwRules" name="trusted" />
+    <bpmn:sequenceFlow id="SF_St5" sourceRef="St_IgnoreNotice" targetRef="St_GwRules" />
+    <bpmn:sequenceFlow id="SF_St6" sourceRef="St_GwRules" targetRef="St_RulesStrict" name="explicit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">explicit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St7" sourceRef="St_GwRules" targetRef="St_RulesImplicit" name="implicit/none" />
+    <bpmn:sequenceFlow id="SF_St8" sourceRef="St_RulesStrict" targetRef="St_GwRulesOk" />
+    <bpmn:sequenceFlow id="SF_St9" sourceRef="St_GwRulesOk" targetRef="St_MergeOut" name="invalid (exit 2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">invalid (exit 2)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St10" sourceRef="St_GwRulesOk" targetRef="St_Inventory" name="valid" />
+    <bpmn:sequenceFlow id="SF_St11" sourceRef="St_RulesImplicit" targetRef="St_Inventory" />
+    <bpmn:sequenceFlow id="SF_St12" sourceRef="St_Inventory" targetRef="St_Adapters" />
+    <bpmn:sequenceFlow id="SF_St13" sourceRef="St_Adapters" targetRef="St_GwAdapter" />
+    <bpmn:sequenceFlow id="SF_St14" sourceRef="St_GwAdapter" targetRef="St_NoAdapter" name="empty">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">empty</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St15" sourceRef="St_GwAdapter" targetRef="St_Parse" name="loaded" />
+    <bpmn:sequenceFlow id="SF_St16" sourceRef="St_NoAdapter" targetRef="St_MergeOut" />
+    <bpmn:sequenceFlow id="SF_St17" sourceRef="St_Parse" targetRef="St_Taint" />
+    <bpmn:sequenceFlow id="SF_St18" sourceRef="St_Taint" targetRef="St_Detect" />
+    <bpmn:sequenceFlow id="SF_St19" sourceRef="St_Detect" targetRef="St_Verdict" />
+    <bpmn:sequenceFlow id="SF_St20" sourceRef="St_Verdict" targetRef="St_GwMode" />
+    <bpmn:sequenceFlow id="SF_St21" sourceRef="St_GwMode" targetRef="St_EmitReports" name="scan" />
+    <bpmn:sequenceFlow id="SF_St22" sourceRef="St_GwMode" targetRef="St_Certify" name="certify">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">certify</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St23" sourceRef="St_GwMode" targetRef="St_Fix" name="fix">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">fix</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_St24" sourceRef="St_EmitReports" targetRef="St_MergeOut" />
+    <bpmn:sequenceFlow id="SF_St25" sourceRef="St_Certify" targetRef="St_MergeOut" />
+    <bpmn:sequenceFlow id="SF_St26" sourceRef="St_Fix" targetRef="St_MergeOut" />
+    <bpmn:sequenceFlow id="SF_St27" sourceRef="St_MergeOut" targetRef="St_End" />
+    <bpmn:association id="AA_StNote" sourceRef="St_Detect" targetRef="Ann_StNote" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_01-static-analysis">
+    <bpmndi:BPMNPlane id="BPMNPlane_01-static-analysis" bpmnElement="Collab_01-static-analysis">
+      <bpmndi:BPMNShape id="Shape_Lane_StaticCaller" bpmnElement="Lane_StaticCaller" isHorizontal="true">
+        <dc:Bounds x="84.0" y="106.0" width="1647.5" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_StC_Start" bpmnElement="StC_Start">
+        <dc:Bounds x="230.0" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_StC_Req" bpmnElement="StC_Req">
+        <dc:Bounds x="377.0" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_StC_Recv" bpmnElement="StC_Recv">
+        <dc:Bounds x="1299.5" y="144.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_StC_End" bpmnElement="StC_End">
+        <dc:Bounds x="1562.5" y="160.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_StaticCaller" bpmnElement="Pool_StaticCaller" isHorizontal="true">
+        <dc:Bounds x="40.0" y="106.0" width="1691.5" height="148.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_PolicyTrust" bpmnElement="Lane_PolicyTrust" isHorizontal="true">
+        <dc:Bounds x="84.0" y="320.0" width="1647.5" height="260.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Start" bpmnElement="St_Start">
+        <dc:Bounds x="230.0" y="374.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Resolve" bpmnElement="St_Resolve">
+        <dc:Bounds x="377.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_GwTrust" bpmnElement="St_GwTrust" isMarkerVisible="true">
+        <dc:Bounds x="636.0" y="370.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_IgnoreNotice" bpmnElement="St_IgnoreNotice">
+        <dc:Bounds x="787.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_GwRules" bpmnElement="St_GwRules" isMarkerVisible="true">
+        <dc:Bounds x="1046.0" y="370.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_RulesStrict" bpmnElement="St_RulesStrict">
+        <dc:Bounds x="1197.0" y="358.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_GwRulesOk" bpmnElement="St_GwRulesOk" isMarkerVisible="true">
+        <dc:Bounds x="1456.0" y="370.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_RulesImplicit" bpmnElement="St_RulesImplicit">
+        <dc:Bounds x="1197.0" y="470.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Inventory" bpmnElement="Lane_Inventory" isHorizontal="true">
+        <dc:Bounds x="84.0" y="580.0" width="1647.5" height="265.6" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Inventory" bpmnElement="St_Inventory">
+        <dc:Bounds x="377.0" y="618.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Adapters" bpmnElement="St_Adapters">
+        <dc:Bounds x="582.0" y="618.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_GwAdapter" bpmnElement="St_GwAdapter" isMarkerVisible="true">
+        <dc:Bounds x="841.0" y="630.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_NoAdapter" bpmnElement="St_NoAdapter">
+        <dc:Bounds x="992.0" y="618.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Parse" bpmnElement="St_Parse">
+        <dc:Bounds x="992.0" y="730.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Taint" bpmnElement="St_Taint">
+        <dc:Bounds x="1197.0" y="730.0" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSRef_StCoverage" bpmnElement="DSRef_StCoverage">
+        <dc:Bounds x="400.5" y="743.6" width="64.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_DetectOut" bpmnElement="Lane_DetectOut" isHorizontal="true">
+        <dc:Bounds x="84.0" y="845.6" width="1647.5" height="377.6" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Detect" bpmnElement="St_Detect">
+        <dc:Bounds x="377.0" y="883.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Verdict" bpmnElement="St_Verdict">
+        <dc:Bounds x="582.0" y="883.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_GwMode" bpmnElement="St_GwMode" isMarkerVisible="true">
+        <dc:Bounds x="841.0" y="895.6" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_EmitReports" bpmnElement="St_EmitReports">
+        <dc:Bounds x="992.0" y="883.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Certify" bpmnElement="St_Certify">
+        <dc:Bounds x="992.0" y="995.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_Fix" bpmnElement="St_Fix">
+        <dc:Bounds x="992.0" y="1107.6" width="152.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_MergeOut" bpmnElement="St_MergeOut" isMarkerVisible="true">
+        <dc:Bounds x="1353.5" y="895.6" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_St_End" bpmnElement="St_End">
+        <dc:Bounds x="1562.5" y="899.6" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSRef_StEgress" bpmnElement="DSRef_StEgress">
+        <dc:Bounds x="1323.0" y="1014.8" width="64.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ann_StNote" bpmnElement="Ann_StNote">
+        <dc:Bounds x="1260.0" y="1121.2" width="190.0" height="52.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_StaticEngine" bpmnElement="Pool_StaticEngine" isHorizontal="true">
+        <dc:Bounds x="40.0" y="320.0" width="1691.5" height="903.2" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_SF_StC1" bpmnElement="SF_StC1">
+        <di:waypoint x="266.0" y="178.0" />
+        <di:waypoint x="377.0" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_StC2" bpmnElement="SF_StC2">
+        <di:waypoint x="529.0" y="178.0" />
+        <di:waypoint x="1299.5" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_StC3" bpmnElement="SF_StC3">
+        <di:waypoint x="1451.5" y="178.0" />
+        <di:waypoint x="1562.5" y="178.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St1" bpmnElement="SF_St1">
+        <di:waypoint x="266.0" y="392.0" />
+        <di:waypoint x="377.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St2" bpmnElement="SF_St2">
+        <di:waypoint x="529.0" y="392.0" />
+        <di:waypoint x="636.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St3" bpmnElement="SF_St3">
+        <di:waypoint x="680.0" y="387.0" />
+        <di:waypoint x="729.5" y="387.0" />
+        <di:waypoint x="729.5" y="392.0" />
+        <di:waypoint x="787.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St4" bpmnElement="SF_St4">
+        <di:waypoint x="680.0" y="397.0" />
+        <di:waypoint x="867.0" y="397.0" />
+        <di:waypoint x="867.0" y="387.0" />
+        <di:waypoint x="1046.0" y="387.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St5" bpmnElement="SF_St5">
+        <di:waypoint x="939.0" y="392.0" />
+        <di:waypoint x="992.5" y="392.0" />
+        <di:waypoint x="992.5" y="397.0" />
+        <di:waypoint x="1046.0" y="397.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St6" bpmnElement="SF_St6">
+        <di:waypoint x="1090.0" y="387.0" />
+        <di:waypoint x="1139.5" y="387.0" />
+        <di:waypoint x="1139.5" y="392.0" />
+        <di:waypoint x="1197.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St7" bpmnElement="SF_St7">
+        <di:waypoint x="1090.0" y="397.0" />
+        <di:waypoint x="1147.5" y="397.0" />
+        <di:waypoint x="1147.5" y="504.0" />
+        <di:waypoint x="1197.0" y="504.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St8" bpmnElement="SF_St8">
+        <di:waypoint x="1349.0" y="392.0" />
+        <di:waypoint x="1456.0" y="392.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St9" bpmnElement="SF_St9">
+        <di:waypoint x="1456.0" y="392.0" />
+        <di:waypoint x="1426.8" y="392.0" />
+        <di:waypoint x="1426.8" y="917.6" />
+        <di:waypoint x="1397.5" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St10" bpmnElement="SF_St10">
+        <di:waypoint x="1456.0" y="392.0" />
+        <di:waypoint x="992.5" y="392.0" />
+        <di:waypoint x="992.5" y="652.0" />
+        <di:waypoint x="529.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St11" bpmnElement="SF_St11">
+        <di:waypoint x="1197.0" y="504.0" />
+        <di:waypoint x="863.0" y="504.0" />
+        <di:waypoint x="863.0" y="652.0" />
+        <di:waypoint x="529.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St12" bpmnElement="SF_St12">
+        <di:waypoint x="529.0" y="652.0" />
+        <di:waypoint x="582.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St13" bpmnElement="SF_St13">
+        <di:waypoint x="734.0" y="652.0" />
+        <di:waypoint x="841.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St14" bpmnElement="SF_St14">
+        <di:waypoint x="885.0" y="647.0" />
+        <di:waypoint x="934.5" y="647.0" />
+        <di:waypoint x="934.5" y="652.0" />
+        <di:waypoint x="992.0" y="652.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St15" bpmnElement="SF_St15">
+        <di:waypoint x="885.0" y="657.0" />
+        <di:waypoint x="942.5" y="657.0" />
+        <di:waypoint x="942.5" y="764.0" />
+        <di:waypoint x="992.0" y="764.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St16" bpmnElement="SF_St16">
+        <di:waypoint x="1144.0" y="652.0" />
+        <di:waypoint x="1248.8" y="652.0" />
+        <di:waypoint x="1248.8" y="907.6" />
+        <di:waypoint x="1353.5" y="907.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St17" bpmnElement="SF_St17">
+        <di:waypoint x="1144.0" y="764.0" />
+        <di:waypoint x="1197.0" y="764.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St18" bpmnElement="SF_St18">
+        <di:waypoint x="1197.0" y="764.0" />
+        <di:waypoint x="863.0" y="764.0" />
+        <di:waypoint x="863.0" y="917.6" />
+        <di:waypoint x="529.0" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St19" bpmnElement="SF_St19">
+        <di:waypoint x="529.0" y="917.6" />
+        <di:waypoint x="582.0" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St20" bpmnElement="SF_St20">
+        <di:waypoint x="734.0" y="917.6" />
+        <di:waypoint x="841.0" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St21" bpmnElement="SF_St21">
+        <di:waypoint x="885.0" y="907.6" />
+        <di:waypoint x="930.5" y="907.6" />
+        <di:waypoint x="930.5" y="917.6" />
+        <di:waypoint x="992.0" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St22" bpmnElement="SF_St22">
+        <di:waypoint x="885.0" y="917.6" />
+        <di:waypoint x="938.5" y="917.6" />
+        <di:waypoint x="938.5" y="1029.6" />
+        <di:waypoint x="992.0" y="1029.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St23" bpmnElement="SF_St23">
+        <di:waypoint x="885.0" y="927.6" />
+        <di:waypoint x="946.5" y="927.6" />
+        <di:waypoint x="946.5" y="1141.6" />
+        <di:waypoint x="992.0" y="1141.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St24" bpmnElement="SF_St24">
+        <di:waypoint x="1144.0" y="917.6" />
+        <di:waypoint x="1353.5" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St25" bpmnElement="SF_St25">
+        <di:waypoint x="1144.0" y="1029.6" />
+        <di:waypoint x="1248.8" y="1029.6" />
+        <di:waypoint x="1248.8" y="927.6" />
+        <di:waypoint x="1353.5" y="927.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St26" bpmnElement="SF_St26">
+        <di:waypoint x="1144.0" y="1141.6" />
+        <di:waypoint x="1248.8" y="1141.6" />
+        <di:waypoint x="1248.8" y="937.6" />
+        <di:waypoint x="1353.5" y="937.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_St27" bpmnElement="SF_St27">
+        <di:waypoint x="1397.5" y="917.6" />
+        <di:waypoint x="1562.5" y="917.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_StCov" bpmnElement="DA_StCov">
+        <di:waypoint x="529.0" y="652.0" />
+        <di:waypoint x="400.5" y="769.6" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DA_StEg" bpmnElement="DA_StEg">
+        <di:waypoint x="1144.0" y="917.6" />
+        <di:waypoint x="1323.0" y="1040.8" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_AA_StNote" bpmnElement="AA_StNote">
+        <di:waypoint x="453.0" y="951.6" />
+        <di:waypoint x="453.0" y="1147.2" />
+        <di:waypoint x="1260.0" y="1147.2" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_StReq" bpmnElement="MF_StReq">
+        <di:waypoint x="453.0" y="212.0" />
+        <di:waypoint x="453.0" y="276.0" />
+        <di:waypoint x="248.0" y="276.0" />
+        <di:waypoint x="248.0" y="374.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_StResp" bpmnElement="MF_StResp">
+        <di:waypoint x="1580.5" y="899.6" />
+        <di:waypoint x="1580.5" y="298.0" />
+        <di:waypoint x="1375.5" y="298.0" />
+        <di:waypoint x="1375.5" y="212.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

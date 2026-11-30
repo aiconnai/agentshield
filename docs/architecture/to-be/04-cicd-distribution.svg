@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1874" height="1001" viewBox="0 0 1874 1001" role="img" aria-label="AgentShield TO-BE · 04. CI/CD Quality &amp; 7-Channel Distribution">
+<defs>
+<marker id="arrow-seq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#334155"/></marker>
+<marker id="arrow-msg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#2563eb"/></marker>
+<marker id="arrow-assoc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 2 L 9 5 L 1 8" fill="none" stroke="#64748b" stroke-width="1.4"/></marker>
+<filter id="card-shadow" x="-6%" y="-6%" width="114%" height="118%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<style>
+text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.banner-title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+.banner-sub { font-size: 12px; fill: #475569; }
+.pool-hdr { font-size: 13px; font-weight: 700; letter-spacing: 0.4px; }
+.lane-hdr { font-size: 11px; font-weight: 600; fill: #1e293b; }
+.node-lbl { font-size: 11px; font-weight: 600; fill: #0f172a; text-anchor: middle; }
+.ev-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.edge-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+.msg-lbl { font-size: 10px; font-weight: 600; fill: #1d4ed8; text-anchor: middle; }
+.ann-lbl { font-size: 10px; fill: #475569; }
+.ds-lbl { font-size: 10px; font-weight: 600; fill: #334155; text-anchor: middle; }
+</style>
+<rect width="1874" height="1001" fill="#f8fafc"/>
+<rect x="40.0" y="14" width="1794.0" height="58" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="58.0" y="38" class="banner-title">AgentShield TO-BE · 04. CI/CD Quality &amp; 7-Channel Distribution</text>
+<text x="58.0" y="57" class="banner-sub">6-entry Cargo feature matrix (incl. isolated runtime-guard), Node 24 Actions, CodeQL v4 &amp; tag release</text>
+<g transform="translate(1414.0, 26)"><rect x="0" y="0" width="22" height="14" rx="3" fill="#ffffff" stroke="#0d9488" stroke-width="2.4"/><text x="28" y="11" font-size="10.5" fill="#334155">callActivity [+]</text><line x1="115" y1="7" x2="145" y2="7" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow-seq)"/><text x="152" y="11" font-size="10.5" fill="#334155">Sequence</text><line x1="215" y1="7" x2="245" y2="7" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-msg)"/><text x="252" y="11" font-size="10.5" fill="#1d4ed8">Message</text><line x1="312" y1="7" x2="342" y2="7" stroke="#64748b" stroke-width="1.3" stroke-dasharray="2 3"/><text x="348" y="11" font-size="10.5" fill="#64748b">Data/Note</text></g>
+<rect x="40.0" y="106.0" width="1794.0" height="148.0" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.8"/>
+<rect x="40.0" y="106.0" width="44.0" height="148.0" rx="6" fill="#1d4ed8"/>
+<text x="66.0" y="180.0" transform="rotate(-90 66.0 180.0)" text-anchor="middle" fill="#ffffff" class="pool-hdr">Maintainer &amp; GitHub Triggers</text>
+<rect x="40.0" y="320.0" width="1794.0" height="637.6" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.8"/>
+<rect x="40.0" y="320.0" width="44.0" height="637.6" rx="6" fill="#334155"/>
+<text x="66.0" y="638.8" transform="rotate(-90 66.0 638.8)" text-anchor="middle" fill="#ffffff" class="pool-hdr">GitHub Actions Quality &amp; Release Pipeline</text>
+<rect x="84.0" y="106.0" width="1750.0" height="148.0" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+<rect x="84.0" y="106.0" width="42.0" height="148.0" fill="#dbeafe" stroke="#93c5fd" stroke-width="1"/>
+<text x="109.0" y="180.0" transform="rotate(-90 109.0 180.0)" text-anchor="middle" class="lane-hdr">Repository Events</text>
+<rect x="84.0" y="320.0" width="1750.0" height="372.0" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<rect x="84.0" y="320.0" width="42.0" height="372.0" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+<text x="109.0" y="506.0" transform="rotate(-90 109.0 506.0)" text-anchor="middle" class="lane-hdr">PR &amp; main Quality Gates</text>
+<rect x="84.0" y="692.0" width="1750.0" height="265.6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1"/>
+<rect x="84.0" y="692.0" width="42.0" height="265.6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+<text x="109.0" y="824.8" transform="rotate(-90 109.0 824.8)" text-anchor="middle" class="lane-hdr">Release Invariants &amp; 7 Channels</text>
+<polyline points="266.0,178.0 377.0,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="529.0,178.0 1299.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1451.5,178.0 1562.5,178.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="266.0,392.0 431.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="475.0,382.0 520.5,382.0 520.5,392.0 582.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="475.0,392.0 528.5,392.0 528.5,504.0 582.0,504.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="475.0,402.0 536.5,402.0 536.5,616.0 582.0,616.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="734.0,392.0 808.0,392.0 808.0,382.0 882.0,382.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="734.0,504.0 808.0,504.0 808.0,392.0 882.0,392.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="734.0,616.0 808.0,616.0 808.0,402.0 882.0,402.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="926.0,392.0 986.0,392.0 986.0,764.0 1046.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1068.0,786.0 1068.0,858.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1090.0,769.0 1147.5,769.0 1147.5,764.0 1197.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<line x1="1098.0" y1="774.0" x2="1106.0" y2="764.0" stroke="#334155" stroke-width="1.8"/>
+<polyline points="1273.0,798.0 1273.0,842.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1349.0,876.0 1375.5,876.0 1375.5,764.0 1402.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1478.0,798.0 1478.0,842.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1554.0,876.0 1609.5,876.0 1609.5,764.0 1665.0,764.0" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round" marker-end="url(#arrow-seq)"/>
+<polyline points="1273.0,798.0 1273.0,881.6 317.0,881.6" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round" marker-end="url(#arrow-assoc)"/>
+<polyline points="453.0,212.0 453.0,270.5 248.0,270.5 248.0,374.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<polyline points="1068.0,858.0 1068.0,287.0 1375.5,287.0 1375.5,212.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<polyline points="1683.0,746.0 1683.0,303.5 1375.5,303.5 1375.5,212.0" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" marker-end="url(#arrow-msg)"/>
+<rect x="1042.0" y="806.0" width="52.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1068.0" y="816.5" class="edge-lbl">PR/main</text>
+<rect x="1124.5" y="751.5" width="46.0" height="14" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+<text x="1147.5" y="762.0" class="edge-lbl">v* tag</text>
+<rect x="294.5" y="255.5" width="112.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="350.5" y="266.0" class="msg-lbl">Git Push / Tag v*</text>
+<rect x="1180.8" y="272.0" width="82.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="1221.8" y="282.5" class="msg-lbl">Check Status</text>
+<rect x="1452.2" y="288.5" width="154.0" height="14" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="0.9"/>
+<text x="1529.2" y="299.0" class="msg-lbl">7-Channel Release Status</text>
+<circle cx="248.0" cy="178.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<text x="248.0" y="209.0" class="ev-lbl">Code Change</text>
+<rect x="377.0" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="384.0" y="150.0" width="13" height="9" fill="#2563eb" rx="1"/><polyline points="384.0,150.0 390.5,155.5 397.0,150.0" fill="none" stroke="#ffffff" stroke-width="1.2"/>
+<text x="453.0" y="175.0" class="node-lbl">Push PR / main / Tag</text>
+<text x="453.0" y="188.0" class="node-lbl">v*</text>
+<rect x="1299.5" y="144.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6" filter="url(#card-shadow)"/>
+<rect x="1306.5" y="150.0" width="13" height="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.2" rx="1"/><polyline points="1306.5,150.0 1313.0,155.5 1319.5,150.0" fill="none" stroke="#2563eb" stroke-width="1.2"/>
+<text x="1375.5" y="175.0" class="node-lbl">Receive CI Checks &amp;</text>
+<text x="1375.5" y="188.0" class="node-lbl">Release Status</text>
+<circle cx="1580.5" cy="178.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<text x="1580.5" y="209.0" class="ev-lbl">Done</text>
+<circle cx="248.0" cy="392.0" r="18.0" fill="#ffffff" stroke="#16a34a" stroke-width="2.2" filter="url(#card-shadow)"/>
+<rect x="240.0" y="386.5" width="16" height="11" fill="none" stroke="#16a34a" stroke-width="1.3"/><polyline points="240.0,386.5 248.0,393.0 256.0,386.5" fill="none" stroke="#16a34a" stroke-width="1.3"/>
+<text x="248.0" y="423.0" class="ev-lbl">Workflow Triggered</text>
+<polygon points="453.0,370.0 475.0,392.0 453.0,414.0 431.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 453.0 384.0 L 453.0 400.0 M 445.0 392.0 L 461.0 392.0" stroke="#b45309" stroke-width="2.4"/>
+<text x="453.0" y="427.0" class="ev-lbl">Fan-Out</text>
+<rect x="582.0" y="358.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="595.0" cy="369.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="658.0" y="389.0" class="node-lbl">Fmt, Clippy -D</text>
+<text x="658.0" y="402.0" class="node-lbl">warnings &amp; Full Tests</text>
+<rect x="582.0" y="470.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="595.0" cy="481.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="658.0" y="494.5" class="node-lbl">6-Feature Matrix</text>
+<text x="658.0" y="507.5" class="node-lbl">(incl. isolated</text>
+<text x="658.0" y="520.5" class="node-lbl">runtime-guard)</text>
+<rect x="582.0" y="582.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="595.0" cy="593.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="658.0" y="613.0" class="node-lbl">CodeQL v4 &amp; Cargo</text>
+<text x="658.0" y="626.0" class="node-lbl">Audit (Node 24)</text>
+<polygon points="904.0,370.0 926.0,392.0 904.0,414.0 882.0,392.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 904.0 384.0 L 904.0 400.0 M 896.0 392.0 L 912.0 392.0" stroke="#b45309" stroke-width="2.4"/>
+<text x="904.0" y="427.0" class="ev-lbl">Join Gates</text>
+<polygon points="1068.0,742.0 1090.0,764.0 1068.0,786.0 1046.0,764.0" fill="#fffbeb" stroke="#d97706" stroke-width="2" filter="url(#card-shadow)"/>
+<path d="M 1062.0 758.0 L 1074.0 770.0 M 1074.0 758.0 L 1062.0 770.0" stroke="#b45309" stroke-width="2.2"/>
+<text x="1068.0" y="799.0" class="ev-lbl">Tag v*?</text>
+<circle cx="1068.0" cy="876.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<rect x="1060.0" y="870.5" width="16" height="11" fill="#dc2626" stroke="#dc2626" stroke-width="1.2"/><polyline points="1060.0,870.5 1068.0,877.0 1076.0,870.5" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+<text x="1068.0" y="907.0" class="ev-lbl">PR Checks Green</text>
+<rect x="1197.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="741.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="1273.0" y="761.0" class="node-lbl">Run check-release-</text>
+<text x="1273.0" y="774.0" class="node-lbl">invariants.sh</text>
+<rect x="1197.0" y="842.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1210.0" cy="853.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="1273.0" y="873.0" class="node-lbl">Build Multi-OS Targets</text>
+<text x="1273.0" y="886.0" class="node-lbl">&amp; SHA-256</text>
+<rect x="1402.0" y="730.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1415.0" cy="741.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="1478.0" y="754.5" class="node-lbl">Publish 7 Channels</text>
+<text x="1478.0" y="767.5" class="node-lbl">(GH, Crates, Brew,</text>
+<text x="1478.0" y="780.5" class="node-lbl">Action, Docker, VSCE,…</text>
+<rect x="1402.0" y="842.0" width="152.0" height="68.0" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.6" filter="url(#card-shadow)"/>
+<circle cx="1415.0" cy="853.0" r="4.2" fill="none" stroke="#475569" stroke-width="1.4"/>
+<text x="1478.0" y="873.0" class="node-lbl">Post-Release Smoke &amp;</text>
+<text x="1478.0" y="886.0" class="node-lbl">Checksums</text>
+<circle cx="1683.0" cy="764.0" r="18.0" fill="#ffffff" stroke="#dc2626" stroke-width="3.4" filter="url(#card-shadow)"/>
+<rect x="1675.0" y="758.5" width="16" height="11" fill="#dc2626" stroke="#dc2626" stroke-width="1.2"/><polyline points="1675.0,758.5 1683.0,765.0 1691.0,758.5" fill="none" stroke="#ffffff" stroke-width="1.3"/>
+<text x="1683.0" y="795.0" class="ev-lbl">Release Live</text>
+<path d="M 331.0 855.6 L 317.0 855.6 L 317.0 907.6 L 331.0 907.6" fill="none" stroke="#64748b" stroke-width="1.6"/>
+<text x="325.0" y="873.6" class="ann-lbl">Decoupled from runtime scan</text>
+<text x="325.0" y="886.6" class="ann-lbl">diagrams; Node 24 SHA-pinned</text>
+</svg>
