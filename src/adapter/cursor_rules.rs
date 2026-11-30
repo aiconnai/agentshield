@@ -50,22 +50,25 @@ impl super::Adapter for CursorRulesAdapter {
         // Load .cursorrules as a plain-text source file (no structured parsing needed)
         let cursorrules_path = root.join(".cursorrules");
         if cursorrules_path.exists() && filter.allows_path(root, &cursorrules_path) {
-            if let Some(sf) = read_as_source_file(&cursorrules_path) {
+            if let Some(sf) = super::walk::read_source_file(
+                &cursorrules_path,
+                Language::Markdown,
+                filter.coverage(),
+            ) {
                 source_files.push(sf);
             }
         }
 
-        // Load .cursor/mcp.json — MCP server definitions
+        // Load .cursor/mcp.json — MCP server definitions (read once for IR + source_files)
         let mcp_json_path = root.join(".cursor").join("mcp.json");
         if mcp_json_path.exists() && filter.allows_path(root, &mcp_json_path) {
-            if let Some(sf) = read_as_source_file(&mcp_json_path) {
-                source_files.push(sf);
-            }
-
-            if let Some(content) = super::read_file_capped(&mcp_json_path) {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(sf) =
+                super::walk::read_source_file(&mcp_json_path, Language::Json, filter.coverage())
+            {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&sf.content) {
                     parse_mcp_servers(&value, &mcp_json_path, &mut tools, &mut execution);
                 }
+                source_files.push(sf);
             }
         }
 
@@ -176,35 +179,6 @@ fn parse_mcp_servers(
         }
     }
 }
-
-/// Read a file as a `SourceFile` entry. Returns `None` if the file cannot be read.
-fn read_as_source_file(path: &Path) -> Option<SourceFile> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() > 1_048_576 {
-        return None;
-    }
-    let content = std::fs::read_to_string(path).ok()?;
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let lang = if ext.is_empty() {
-        // .cursorrules has no extension — treat as Markdown (plain text)
-        Language::Markdown
-    } else {
-        Language::from_extension(&ext)
-    };
-    let hash = hex::encode(sha2::Sha256::digest(content.as_bytes()));
-    Some(SourceFile {
-        path: path.to_path_buf(),
-        language: lang,
-        size_bytes: metadata.len(),
-        content_hash: hash,
-        content,
-    })
-}
-
-use sha2::Digest;
 
 #[cfg(test)]
 mod tests {
@@ -353,5 +327,51 @@ mod tests {
             file_names.contains(&"mcp.json".to_string()),
             "expected mcp.json in source files"
         );
+    }
+
+    #[test]
+    fn loads_cursorrules_above_one_mib_into_source_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = 1_200_000usize;
+        let payload = "a".repeat(size);
+        std::fs::write(dir.path().join(".cursorrules"), payload).unwrap();
+
+        let filter = ScanPathFilter::for_ignore_tests(false);
+        let targets = CursorRulesAdapter
+            .load_with_filter(dir.path(), &filter)
+            .unwrap();
+        let source_files = &targets[0].source_files;
+        assert_eq!(source_files.len(), 1);
+        assert!(source_files[0].path.ends_with(".cursorrules"));
+        assert_eq!(source_files[0].size_bytes, size as u64);
+        assert!(filter.coverage().snapshot(dir.path()).skipped.is_empty());
+    }
+
+    #[test]
+    fn records_truncation_for_oversized_cursor_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let oversized_len = crate::adapter::walk::MAX_SOURCE_FILE_BYTES as usize + 64;
+        std::fs::write(dir.path().join(".cursorrules"), "x".repeat(oversized_len)).unwrap();
+        std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
+        let mcp_prefix = r#"{"mcpServers":{"fs":{"command":"npx","args":["fs"]}}}"#;
+        let mut mcp_bytes = mcp_prefix.to_string();
+        mcp_bytes.push_str(&" ".repeat(oversized_len - mcp_prefix.len()));
+        std::fs::write(dir.path().join(".cursor/mcp.json"), mcp_bytes).unwrap();
+
+        let filter = ScanPathFilter::for_ignore_tests(false);
+        let targets = CursorRulesAdapter
+            .load_with_filter(dir.path(), &filter)
+            .unwrap();
+        assert_eq!(targets[0].source_files.len(), 2);
+
+        let coverage = filter.coverage().snapshot(dir.path());
+        let truncated_paths: Vec<&str> = coverage
+            .skipped
+            .iter()
+            .filter(|entry| entry.reason == crate::coverage::CoverageReason::Truncated)
+            .map(|entry| entry.path.as_str())
+            .collect();
+        assert!(truncated_paths.contains(&".cursorrules"));
+        assert!(truncated_paths.contains(&".cursor/mcp.json"));
     }
 }

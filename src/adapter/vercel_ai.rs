@@ -33,7 +33,7 @@ impl super::Adapter for VercelAiAdapter {
     fn detect(&self, root: &Path) -> bool {
         let package_json = root.join("package.json");
         if package_json.exists() {
-            if let Some(content) = super::read_file_capped(&package_json) {
+            if let Some(content) = super::read_file_capped_for_detect(&package_json) {
                 if content.contains("\"ai\"")
                     || content.contains("@ai-sdk/")
                     || content.contains("\"@ai-sdk/openai\"")
@@ -62,7 +62,7 @@ impl super::Adapter for VercelAiAdapter {
                 continue;
             }
 
-            if let Some(content) = super::read_file_capped(path) {
+            if let Some(content) = super::read_file_capped_for_detect(path) {
                 if content.contains("from 'ai'")
                     || content.contains("from \"ai\"")
                     || content.contains("from '@ai-sdk/")

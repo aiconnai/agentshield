@@ -27,7 +27,7 @@ impl super::Adapter for LangChainAdapter {
         // Check package.json for @langchain dependencies
         let package_json = root.join("package.json");
         if package_json.exists() {
-            if let Some(content) = super::read_file_capped(&package_json) {
+            if let Some(content) = super::read_file_capped_for_detect(&package_json) {
                 if content.contains("@langchain/")
                     || content.contains("\"langchain\"")
                     || content.contains("@langchain/core")

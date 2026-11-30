@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::adapter::inventory::{DirectTextSource, FileInventory, TextSource};
 use crate::config::ScanPathFilter;
 use crate::ir::SourceLocation;
 use crate::ir::dependency_surface::{
@@ -11,12 +12,29 @@ use crate::ir::dependency_surface::{
 use super::provenance::find_json_key_line;
 
 pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySurface {
+    let mut reader = DirectTextSource;
+    parse_dependencies_with_source(root, filter, &mut reader)
+}
+
+pub(crate) fn parse_dependencies_with_inventory(
+    root: &Path,
+    filter: &ScanPathFilter,
+    inventory: &mut FileInventory,
+) -> DependencySurface {
+    parse_dependencies_with_source(root, filter, inventory)
+}
+
+fn parse_dependencies_with_source(
+    root: &Path,
+    filter: &ScanPathFilter,
+    source: &mut impl TextSource,
+) -> DependencySurface {
     let mut surface = DependencySurface::default();
 
     // Parse requirements.txt as a dependency manifest (NOT a lockfile)
     let req_file = root.join("requirements.txt");
     if req_file.exists() && filter.allows_path(root, &req_file) {
-        if let Some(content) = crate::adapter::read_file_capped(&req_file) {
+        if let Some(content) = source.read_text(&req_file, filter) {
             for (idx, line) in content.lines().enumerate() {
                 let line = line.trim();
                 if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
@@ -63,7 +81,7 @@ pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySur
     ] {
         let lock_path = root.join(filename);
         if lock_path.exists() && filter.allows_path(root, &lock_path) {
-            if let Some(content) = crate::adapter::read_file_capped(&lock_path) {
+            if let Some(content) = source.read_text(&lock_path, filter) {
                 let (all_pinned, all_hashed) = detect_dependency_lock_confidence(format, &content);
                 surface.lockfile = Some(LockfileInfo {
                     path: lock_path,
@@ -79,7 +97,7 @@ pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySur
     // Parse package.json dependencies
     let pkg_json = root.join("package.json");
     if pkg_json.exists() && filter.allows_path(root, &pkg_json) {
-        if let Some(content) = crate::adapter::read_file_capped(&pkg_json) {
+        if let Some(content) = source.read_text(&pkg_json, filter) {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
                 for (key, is_dev) in [("dependencies", false), ("devDependencies", true)] {
                     if let Some(deps) = value.get(key).and_then(|v| v.as_object()) {
@@ -120,7 +138,7 @@ pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySur
         ] {
             let lock_path = root.join(filename);
             if lock_path.exists() && filter.allows_path(root, &lock_path) {
-                if let Some(content) = crate::adapter::read_file_capped(&lock_path) {
+                if let Some(content) = source.read_text(&lock_path, filter) {
                     let (all_pinned, all_hashed) =
                         detect_dependency_lock_confidence(format, &content);
                     surface.lockfile = Some(LockfileInfo {

@@ -22,7 +22,7 @@ pub(super) fn detect_python_framework(
 ) -> bool {
     let pyproject = root.join("pyproject.toml");
     if pyproject.exists() {
-        if let Some(content) = super::read_file_capped(&pyproject) {
+        if let Some(content) = super::read_file_capped_for_detect(&pyproject) {
             if pyproject_needles
                 .iter()
                 .any(|needle| content.contains(needle))
@@ -34,7 +34,7 @@ pub(super) fn detect_python_framework(
 
     let requirements = root.join("requirements.txt");
     if requirements.exists() {
-        if let Some(content) = super::read_file_capped(&requirements) {
+        if let Some(content) = super::read_file_capped_for_detect(&requirements) {
             if content.lines().any(|line| req_matcher(line.trim())) {
                 return true;
             }

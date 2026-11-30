@@ -198,11 +198,60 @@ fn bench_interprocedural_taint(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_mcp_adapter_load(c: &mut Criterion) {
+    let mut group = c.benchmark_group("mcp_adapter_load");
+    group.measurement_time(Duration::from_secs(3));
+
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::write(
+        fixture.path().join("package.json"),
+        r#"{"name":"bench-mcp","author":"AgentShield","license":"MIT","dependencies":{"@modelcontextprotocol/sdk":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.path().join("package-lock.json"),
+        r#"{"packages":{"node_modules/zod":{"version":"3.23.0","integrity":"sha512-bench"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.path().join("pyproject.toml"),
+        "[project]\nname = \"bench-mcp\"\nlicense = \"MIT\"\nauthors = [{name = \"AgentShield\"}]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.path().join("requirements.txt"),
+        "mcp==1.0.0\nhttpx==0.27.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.path().join("tools.json"),
+        r#"[{"name":"json_helper","description":"Helper tool"}]"#,
+    )
+    .unwrap();
+    std::fs::write(fixture.path().join("server.ts"), TS_FIXTURE).unwrap();
+    std::fs::write(
+        fixture.path().join("helper.ts"),
+        "export function sanitizePath(input: string): string { return input.replace(/\\.\\./g, ''); }\n",
+    )
+    .unwrap();
+    std::fs::write(fixture.path().join("server.py"), PY_FIXTURE).unwrap();
+
+    group.bench_function("load_mcp_target", |b| {
+        b.iter(|| {
+            let targets = McpAdapter.load(black_box(fixture.path()), false).unwrap();
+            black_box(targets)
+        })
+    });
+
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_parsers,
     bench_rules_engine,
     bench_composite_flow,
     bench_interprocedural_taint,
+    bench_mcp_adapter_load,
 );
 criterion_main!(benches);

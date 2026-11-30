@@ -19,8 +19,8 @@ use crate::ir::*;
 
 pub(crate) use endpoints::{extract_openai_tools_json, extract_path_tools, extract_server_urls};
 pub(crate) use openapi::{
-    OPENAI_TOOL_FILENAMES, OPENAPI_FILENAMES, collect_spec_source_files, find_openapi_spec,
-    has_plugin_manifest, parse_openapi_spec,
+    OPENAI_TOOL_FILENAMES, OPENAPI_FILENAMES, collect_spec_source_files, has_plugin_manifest,
+    parse_openapi_content,
 };
 
 /// GPT Actions and OpenAI Tools adapter.
@@ -48,7 +48,7 @@ impl super::Adapter for GptActionsAdapter {
         for filename in OPENAPI_FILENAMES {
             let path = root.join(filename);
             if path.exists() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Some(content) = super::read_file_capped_for_detect(&path) {
                     if content.contains("x-openai-")
                         || content.contains("x-openai")
                         || content.contains("\"openapi\"")
@@ -66,7 +66,7 @@ impl super::Adapter for GptActionsAdapter {
         for filename in OPENAI_TOOL_FILENAMES {
             let path = root.join(filename);
             if path.exists() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Some(content) = super::read_file_capped_for_detect(&path) {
                     if content.contains("\"function\"")
                         || content.contains("\"parameters\"")
                         || content.contains("parameters:")
@@ -94,37 +94,38 @@ impl super::Adapter for GptActionsAdapter {
         let mut tools: Vec<ToolSurface> = Vec::new();
         let mut execution = ExecutionSurface::default();
 
-        // Find the OpenAPI spec (prefer openapi.json, then others)
-        let spec_path = find_openapi_spec(root, filter);
+        let source_files = collect_spec_source_files(root, filter);
 
-        if let Some(spec_path) = spec_path {
-            if let Ok(spec) = parse_openapi_spec(&spec_path) {
+        // Find the OpenAPI spec (prefer openapi.json, then others) from already-collected source files
+        let spec_file = OPENAPI_FILENAMES.iter().find_map(|filename| {
+            let candidate = root.join(filename);
+            source_files.iter().find(|sf| sf.path == candidate)
+        });
+
+        if let Some(sf) = spec_file {
+            if let Ok(spec) = parse_openapi_content(&sf.path, &sf.content) {
                 // Extract server URLs as network operations
-                extract_server_urls(&spec, &spec_path, &mut execution);
+                extract_server_urls(&spec, &sf.path, &mut execution);
 
                 // Extract paths as tool surfaces
-                extract_path_tools(&spec, &spec_path, &mut tools);
+                extract_path_tools(&spec, &sf.path, &mut tools);
 
                 // Extract security schemes
-                auth::extract_security_schemes(&spec, &spec_path, &mut execution);
+                auth::extract_security_schemes(&spec, &sf.path, &mut execution);
             }
         }
 
-        // Extract OpenAI function/tool definitions
+        // Extract OpenAI function/tool definitions from already-collected source files
         for filename in OPENAI_TOOL_FILENAMES {
             let tool_path = root.join(filename);
-            if tool_path.exists() && filter.allows_path(root, &tool_path) {
-                if let Ok(content) = std::fs::read_to_string(&tool_path) {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                        extract_openai_tools_json(&val, &tool_path, &mut tools);
-                    } else if let Ok(val) = serde_saphyr::from_str::<serde_json::Value>(&content) {
-                        extract_openai_tools_json(&val, &tool_path, &mut tools);
-                    }
+            if let Some(sf) = source_files.iter().find(|sf| sf.path == tool_path) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sf.content) {
+                    extract_openai_tools_json(&val, &sf.path, &mut tools);
+                } else if let Ok(val) = serde_saphyr::from_str::<serde_json::Value>(&sf.content) {
+                    extract_openai_tools_json(&val, &sf.path, &mut tools);
                 }
             }
         }
-
-        let source_files = collect_spec_source_files(root, filter);
         let dependencies = super::mcp::parse_dependencies(root, filter);
         let provenance = super::mcp::parse_provenance(root, filter);
         let data = build_data_surface(&tools, &execution);
@@ -315,5 +316,69 @@ mod tests {
             file_names.contains(&"openapi.json".to_string()),
             "expected openapi.json in source files"
         );
+    }
+
+    #[test]
+    fn loads_openapi_spec_above_one_mib_into_tools_and_source_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let padding = "p".repeat(1_200_000);
+        let spec = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": { "title": "Large Spec", "version": "1.0.0", "description": padding },
+            "servers": [{ "url": "https://api.example.com" }],
+            "paths": {
+                "/status": {
+                    "get": { "description": "Check status" }
+                }
+            }
+        });
+        std::fs::write(
+            dir.path().join("openapi.json"),
+            serde_json::to_string(&spec).unwrap(),
+        )
+        .unwrap();
+
+        let filter = ScanPathFilter::for_ignore_tests(false);
+        let targets = GptActionsAdapter
+            .load_with_filter(dir.path(), &filter)
+            .unwrap();
+        let target = &targets[0];
+        assert!(target.tools.iter().any(|tool| tool.name == "get_/status"));
+        assert!(
+            target
+                .source_files
+                .iter()
+                .any(|sf| sf.path.ends_with("openapi.json"))
+        );
+        assert!(filter.coverage().snapshot(dir.path()).skipped.is_empty());
+    }
+
+    #[test]
+    fn records_truncation_when_openapi_spec_exceeds_eight_mib_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let padding = "p".repeat(crate::adapter::walk::MAX_SOURCE_FILE_BYTES as usize + 64);
+        let spec_prefix =
+            r#"{"openapi":"3.0.0","info":{"title":"Huge","version":"1.0.0","description":""#;
+        let mut raw = String::from(spec_prefix);
+        raw.push_str(&padding);
+        raw.push_str(r#""},"paths":{}}"#);
+        std::fs::write(dir.path().join("openapi.json"), raw).unwrap();
+
+        let filter = ScanPathFilter::for_ignore_tests(false);
+        let targets = GptActionsAdapter
+            .load_with_filter(dir.path(), &filter)
+            .unwrap();
+        assert!(
+            targets[0]
+                .source_files
+                .iter()
+                .any(|sf| sf.path.ends_with("openapi.json"))
+        );
+
+        let coverage = filter.coverage().snapshot(dir.path());
+        assert!(coverage.skipped.iter().any(|entry| {
+            entry.path == "openapi.json"
+                && entry.reason == crate::coverage::CoverageReason::Truncated
+        }));
     }
 }

@@ -4,6 +4,7 @@ pub mod cursor_rules;
 pub(crate) mod entry_points;
 pub mod gpt_actions;
 pub mod hermes;
+pub(crate) mod inventory;
 pub mod langchain;
 pub mod llama_index;
 pub mod mcp;
@@ -21,14 +22,32 @@ use crate::config::ScanPathFilter;
 use crate::error::{Result, ShieldError};
 use crate::ir::{Framework, ScanTarget};
 
-/// Read the head of a text file, up to [`walk::MAX_SOURCE_FILE_BYTES`] (8 MiB).
+/// Read the head of a text file, up to [`walk::MAX_SOURCE_FILE_BYTES`] (8 MiB),
+/// recording truncation or unreadability into `coverage`.
 ///
 /// A larger file is read up to the cap rather than dropped, so padding a file
 /// cannot hide it from detection or manifest parsing. Returns None only when
 /// the file cannot be read. Decodes lossily so one non-UTF-8 byte cannot hide a
 /// file either.
-pub(crate) fn read_file_capped(path: &Path) -> Option<String> {
-    let (bytes, _) = walk::read_capped_bytes(path, &crate::coverage::CoverageRecorder::default())?;
+pub(crate) fn read_file_capped_with_coverage(
+    path: &Path,
+    coverage: &crate::coverage::CoverageRecorder,
+) -> Option<String> {
+    let (bytes, _) = walk::read_capped_bytes(path, coverage)?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Read up to [`walk::MAX_SOURCE_FILE_BYTES`] (8 MiB) without touching any
+/// [`CoverageRecorder`]. Intended for speculative probes during `detect()`,
+/// where absent optional manifests must not emit false `Unreadable` gaps.
+pub(crate) fn read_file_capped_for_detect(path: &Path) -> Option<String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(walk::MAX_SOURCE_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 

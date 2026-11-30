@@ -38,23 +38,25 @@ fn has_mcp_metadata(root: &Path) -> bool {
 
 fn package_json_declares_mcp(root: &Path) -> bool {
     let path = root.join("package.json");
-    crate::adapter::read_file_capped(&path).is_some_and(|content| {
+    crate::adapter::read_file_capped_for_detect(&path).is_some_and(|content| {
         content.contains("@modelcontextprotocol/sdk") || content.contains("mcp-server")
     })
 }
 
 fn pyproject_declares_mcp(root: &Path) -> bool {
-    crate::adapter::read_file_capped(&root.join("pyproject.toml"))
+    crate::adapter::read_file_capped_for_detect(&root.join("pyproject.toml"))
         .is_some_and(|content| content.contains("mcp"))
 }
 
 fn requirements_declare_mcp(root: &Path) -> bool {
-    crate::adapter::read_file_capped(&root.join("requirements.txt")).is_some_and(|content| {
-        content
-            .lines()
-            .map(str::trim)
-            .any(|line| line.starts_with("mcp"))
-    })
+    crate::adapter::read_file_capped_for_detect(&root.join("requirements.txt")).is_some_and(
+        |content| {
+            content
+                .lines()
+                .map(str::trim)
+                .any(|line| line.starts_with("mcp"))
+        },
+    )
 }
 
 fn contains_mcp_tool_source(root: &Path) -> bool {
@@ -80,7 +82,7 @@ fn contains_mcp_source(root: &Path, mode: SourceDetectionMode) -> bool {
         if !is_mcp_source_candidate(path) {
             continue;
         }
-        if crate::adapter::read_file_capped(path)
+        if crate::adapter::read_file_capped_for_detect(path)
             .is_some_and(|content| source_mentions_mcp(path, &content, mode))
         {
             return true;

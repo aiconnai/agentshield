@@ -38,7 +38,7 @@ pub(crate) fn classify_config_value(value: &str) -> ArgumentSource {
 /// by the caller — i.e. the path itself is Hermes-specific (`.hermes/`,
 /// `profiles/*/`) or another Hermes artifact was already found.
 pub(crate) fn looks_like_hermes_config(path: &Path, trust_model_alone: bool) -> bool {
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Some(content) = crate::adapter::read_file_capped_for_detect(path) else {
         return false;
     };
 
