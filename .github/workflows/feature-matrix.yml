@@ -27,7 +27,9 @@ jobs:
             command: cargo check --no-default-features --features typescript --locked
           - name: Runtime
             command: cargo check --no-default-features --features runtime --locked
-          - name: Runtime guard
+          - name: Runtime guard only
+            command: cargo check --no-default-features --features runtime-guard --locked
+          - name: Runtime + Runtime guard
             command: cargo check --no-default-features --features runtime,runtime-guard --locked
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
