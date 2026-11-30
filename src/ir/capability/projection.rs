@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use crate::analysis::runtime_install::is_runtime_install_command;
 use crate::ir::execution_surface::{ExecutionSurface, FileOpType};
 use crate::ir::tool_surface::{
     Capability, CapabilityDeclaration, CapabilityDeclarationSource, CapabilityEvidence,
     PermissionType, ToolSurface,
 };
+use crate::semantics::is_runtime_install_command;
 
 pub(crate) fn project_declared_permissions(tool: &mut ToolSurface) {
     for permission in &tool.declared_permissions {

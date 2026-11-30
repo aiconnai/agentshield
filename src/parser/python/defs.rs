@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::analysis::cross_file::assignment_sanitizer_label;
 use crate::parser::common::ScopedSanitizers;
 use crate::parser::{FunctionDef, FunctionParam, ParsedFile};
+use crate::semantics::assignment_sanitizer_label;
 
 use super::classify::loc;
 use super::patterns::{FUNC_DEF_RE, HTTP_CLIENT_CTX_RE, SANITIZER_ASSIGN_RE};

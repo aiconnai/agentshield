@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::analysis::cross_file::SanitizerCategory;
+use crate::semantics::SanitizerCategory;
 
 /// Sanitized variables recorded per function scope. A name sanitized in one
 /// function must not read as sanitized in a sibling function that merely

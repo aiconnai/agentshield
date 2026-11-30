@@ -4,8 +4,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(feature = "typescript"))]
-use crate::analysis::sensitivity::looks_sensitive_name;
-#[cfg(not(feature = "typescript"))]
 use crate::error::Result;
 #[cfg(not(feature = "typescript"))]
 use crate::ir::execution_surface::*;
@@ -13,6 +11,8 @@ use crate::ir::execution_surface::*;
 use crate::ir::{ArgumentSource, SourceLocation};
 #[cfg(not(feature = "typescript"))]
 use crate::parser::{CallSite, FunctionDef, FunctionParam, ParsedFile};
+#[cfg(not(feature = "typescript"))]
+use crate::semantics::looks_sensitive_name;
 
 #[cfg(not(feature = "typescript"))]
 use super::child_process::{ChildProcessBindings, INLINE_EXEC_CALL_RE};

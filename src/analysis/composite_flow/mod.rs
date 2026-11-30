@@ -37,3 +37,35 @@ pub fn build_composite_flow_candidates(
 ) -> Vec<CompositeFlowCandidate> {
     Vec::new()
 }
+
+pub(crate) fn compute_composite_flows_for_target(
+    target: &crate::ir::ScanTarget,
+) -> Vec<CompositeFlowCandidate> {
+    let source_for_composite = target
+        .source_files
+        .iter()
+        .filter_map(|source_file| match source_file.language {
+            crate::ir::Language::TypeScript | crate::ir::Language::JavaScript => Some(SourceUnit {
+                path: &source_file.path,
+                content: &source_file.content,
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    if source_for_composite.is_empty() {
+        return Vec::new();
+    }
+
+    let mut tool_flow_inputs = Vec::new();
+    for tool in &target.tools {
+        if let Some(location) = &tool.defined_at {
+            tool_flow_inputs.push(ToolFlowInput {
+                tool_name: tool.name.clone(),
+                handler: location.clone(),
+            });
+        }
+    }
+
+    build_composite_flow_candidates(&tool_flow_inputs, &source_for_composite)
+}

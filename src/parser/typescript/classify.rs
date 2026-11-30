@@ -1,9 +1,9 @@
 use super::patterns::TEMPLATE_LITERAL_RE;
 #[cfg(not(feature = "typescript"))]
 use super::patterns::{SANITIZER_ASSIGN_RE, SANITIZER_GUARD_RE};
-#[cfg(not(feature = "typescript"))]
-use crate::analysis::cross_file::{assignment_sanitizer_label, guard_sanitizer_label};
 use crate::ir::ArgumentSource;
+#[cfg(not(feature = "typescript"))]
+use crate::semantics::{assignment_sanitizer_label, guard_sanitizer_label};
 use std::collections::HashSet;
 
 /// Classify all arguments in a call expression (tree-sitter path).

@@ -163,7 +163,8 @@ impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
         Ok(targets
             .into_iter()
             .map(|target| {
-                let composite_flows = mcp::loader::compute_composite_flows_for_target(&target);
+                let composite_flows =
+                    crate::analysis::composite_flow::compute_composite_flows_for_target(&target);
                 AnalysisBundle {
                     target,
                     composite_flows,

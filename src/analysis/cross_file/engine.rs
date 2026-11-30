@@ -101,7 +101,7 @@ pub fn apply_cross_file_sanitization(
     let scan_root = common_parent(parsed_files);
     let mut call_sites: HashMap<String, Vec<Vec<ArgumentSource>>> = HashMap::new();
     for (path, parsed) in parsed_files.iter() {
-        if crate::adapter::mcp::is_test_file_in(&scan_root, path) {
+        if crate::semantics::is_test_file_in(&scan_root, path) {
             continue;
         }
         for cs in &parsed.call_sites {

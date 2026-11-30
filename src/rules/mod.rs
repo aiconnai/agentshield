@@ -64,7 +64,7 @@ impl RuleEngine {
     /// Run all detectors against a scan target.
     pub fn run(&self, target: &ScanTarget) -> Vec<Finding> {
         let composite_flows =
-            crate::adapter::mcp::loader::compute_composite_flows_for_target(target);
+            crate::analysis::composite_flow::compute_composite_flows_for_target(target);
         let input = DetectionInput {
             target,
             composite_flows: &composite_flows,

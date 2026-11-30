@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use crate::analysis::cross_file::{assignment_sanitizer_label, guard_sanitizer_label};
 use crate::parser::common::{ScopedSanitizers, scope_matches};
+use crate::semantics::{assignment_sanitizer_label, guard_sanitizer_label};
 
 use super::ast::node_text;
 

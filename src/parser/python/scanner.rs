@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::ir::ArgumentSource;
 use crate::ir::execution_surface::*;
 use crate::parser::ParsedFile;
 use crate::parser::common::ScopedSanitizers;
+use crate::semantics::looks_sensitive_name;
 
 use super::calls::{
     CALL_NAME_BEFORE_PAREN_RE, CallContext, first_unclosed_paren, is_definition_header,

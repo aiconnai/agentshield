@@ -31,6 +31,7 @@ mod risk;
 pub mod rules;
 #[cfg(feature = "runtime-guard")]
 pub mod runtime;
+pub(crate) mod semantics;
 pub mod ux;
 
 use std::path::Path;

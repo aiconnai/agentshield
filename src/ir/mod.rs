@@ -8,6 +8,7 @@ pub mod data_surface;
 pub mod dependency_surface;
 pub mod execution_surface;
 pub mod provenance_surface;
+pub(crate) mod sanitizer_policy;
 pub mod taint_builder;
 pub mod tool_surface;
 
@@ -197,7 +198,7 @@ impl ArgumentSource {
         match self {
             Self::Literal(_) => false,
             Self::Sanitized { sanitizer } => {
-                !crate::analysis::cross_file::sanitizer_allows_sink(sanitizer, sink)
+                !crate::ir::sanitizer_policy::sanitizer_allows_sink(sanitizer, sink)
             }
             _ => true,
         }
