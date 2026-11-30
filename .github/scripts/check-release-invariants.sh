@@ -143,8 +143,11 @@ if ! grep -Fq "| Current version in \`Cargo.toml\` | \`${version}\` |" docs/harn
   exit 1
 fi
 
-if ! grep -Fq "v${version}</sub>" action.yml; then
-  echo "action.yml PR comment footer does not match v${version}"
+# shellcheck disable=SC2016 # Match the literal GitHub Actions expression.
+if ! grep -Fq 'VERSION: ${{ steps.version.outputs.version }}' action.yml \
+  || ! grep -Fq 'footer_version = f" {version}" if version else ""' action.yml \
+  || ! grep -Fq '{footer_version}</sub>' action.yml; then
+  echo "action.yml PR comment footer must derive version dynamically from steps.version.outputs.version"
   exit 1
 fi
 
