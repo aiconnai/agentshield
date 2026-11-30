@@ -9,11 +9,15 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+const MAX_HEADER_BYTES: usize = 8192;
+const MAX_HTTP_BODY_BYTES: usize = 10 * 1024 * 1024;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 use super::policy::{EgressPolicy, normalize_host};
 
@@ -93,6 +97,10 @@ pub struct AuditEntry {
     pub decision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
 }
 
 /// Outcome of resolving and verifying an upstream host.
@@ -181,28 +189,64 @@ impl EgressProxy {
 
     /// Handle a single inbound proxy connection.
     async fn handle_connection(&self, mut stream: TcpStream) {
-        let mut buf = vec![0u8; 8192];
-        let n = match stream.read(&mut buf).await {
-            Ok(0) => return,
-            Ok(n) => n,
-            Err(_) => return,
+        let (buf, header_end) = match read_http_head(&mut stream).await {
+            Ok(parsed) => parsed,
+            Err(HeadReadError::Eof) => return,
+            Err(HeadReadError::Timeout) => {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            }
+            Err(HeadReadError::TooLarge) => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            Err(HeadReadError::Malformed) => {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            }
         };
 
-        let request = String::from_utf8_lossy(&buf[..n]);
+        let head_bytes = &buf[..header_end];
+        let trailing = &buf[header_end..];
+        let head_str = String::from_utf8_lossy(head_bytes);
 
-        if let Some((host, port)) = parse_connect_request(&request) {
-            self.handle_connect(stream, &host, port).await;
-        } else if let Some((host, port, _path)) = parse_http_request(&request) {
-            self.handle_http_forward(stream, &host, port, &buf[..n])
-                .await;
+        if let Some((host, port)) = parse_connect_request(&head_str) {
+            self.handle_connect(stream, &host, port, trailing).await;
+        } else if let Some((host, port, _path)) = parse_http_request(&head_str) {
+            match validate_plain_http_framing(&head_str) {
+                Ok(content_length) => {
+                    self.handle_http_forward(
+                        stream,
+                        &host,
+                        port,
+                        head_bytes,
+                        trailing,
+                        content_length,
+                    )
+                    .await;
+                }
+                Err(status_line) => {
+                    let _ = stream.write_all(status_line.as_bytes()).await;
+                }
+            }
         } else {
-            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                .await;
         }
     }
 
     /// Handle an HTTP CONNECT tunnel request (used for HTTPS).
-    async fn handle_connect(&self, mut client: TcpStream, host: &str, port: u16) {
-        let Some(addrs) = self.authorize(&mut client, host, port).await else {
+    async fn handle_connect(&self, mut client: TcpStream, host: &str, port: u16, trailing: &[u8]) {
+        let Some((addrs, decision)) = self.authorize(&mut client, host, port).await else {
             return;
         };
 
@@ -210,27 +254,40 @@ impl EgressProxy {
         // unverified DNS resolution can steer us to a blocked IP.
         match TcpStream::connect(&addrs[..]).await {
             Ok(mut upstream) => {
-                let _ = client
+                self.write_audit(host, port, &decision, "connected", 200);
+                if client
                     .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                    .await;
-                // Bidirectional copy
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                if !trailing.is_empty() && upstream.write_all(trailing).await.is_err() {
+                    return;
+                }
+                // Bidirectional copy for established CONNECT tunnel
                 let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
             }
             Err(_) => {
-                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+                self.write_audit(host, port, &decision, "connect_failed", 502);
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                    .await;
             }
         }
     }
 
-    /// Handle a plain HTTP request by forwarding to the upstream.
+    /// Handle a single plain HTTP request with bounded header/body framing.
     async fn handle_http_forward(
         &self,
         mut client: TcpStream,
         host: &str,
         port: u16,
-        original_request: &[u8],
+        head_bytes: &[u8],
+        trailing: &[u8],
+        content_length: usize,
     ) {
-        let Some(addrs) = self.authorize(&mut client, host, port).await else {
+        let Some((addrs, decision)) = self.authorize(&mut client, host, port).await else {
             return;
         };
 
@@ -238,11 +295,44 @@ impl EgressProxy {
         // unverified DNS resolution can steer us to a blocked IP.
         match TcpStream::connect(&addrs[..]).await {
             Ok(mut upstream) => {
-                let _ = upstream.write_all(original_request).await;
-                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                let rewritten_head = rewrite_plain_http_head(head_bytes);
+                if upstream.write_all(&rewritten_head).await.is_err() {
+                    let _ = client
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                        .await;
+                    self.write_audit(host, port, &decision, "connect_failed", 502);
+                    return;
+                }
+
+                // Forward exact Content-Length body bytes (buffered trailing + remaining socket bytes)
+                // and close after one request so a second host cannot be smuggled on this socket.
+                let already_buffered = trailing.len().min(content_length);
+                if already_buffered > 0
+                    && upstream
+                        .write_all(&trailing[..already_buffered])
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+                let remaining = content_length.saturating_sub(already_buffered) as u64;
+                if remaining > 0 {
+                    let mut limited = (&mut client).take(remaining);
+                    match tokio::io::copy(&mut limited, &mut upstream).await {
+                        Ok(copied) if copied == remaining => {}
+                        _ => return,
+                    }
+                }
+                let _ = upstream.flush().await;
+                self.write_audit(host, port, &decision, "connected", 200);
+                let _ = tokio::io::copy(&mut upstream, &mut client).await;
+                let _ = client.shutdown().await;
             }
             Err(_) => {
-                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+                self.write_audit(host, port, &decision, "connect_failed", 502);
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                    .await;
             }
         }
     }
@@ -250,17 +340,17 @@ impl EgressProxy {
     /// Run the policy for `host:port` and, if it passes, resolve the host to
     /// addresses that were each verified against the network policy.
     ///
-    /// On any refusal the audit entry is written and the matching response
-    /// (403 or 502) is sent to `client`, and `None` is returned.
+    /// On any refusal the audit entry is written with the refusal outcome and
+    /// matching status (403 or 502), sent to `client`, and `None` is returned.
     async fn authorize(
         &self,
         client: &mut TcpStream,
         host: &str,
         port: u16,
-    ) -> Option<Vec<SocketAddr>> {
+    ) -> Option<(Vec<SocketAddr>, ProxyDecision)> {
         let decision = self.check_request(host, port);
         if !matches!(decision, ProxyDecision::Allow) {
-            self.write_audit(host, port, &decision);
+            self.write_audit(host, port, &decision, "blocked", 403);
             self.send_forbidden(client, host, port, &decision).await;
             return None;
         }
@@ -268,18 +358,17 @@ impl EgressProxy {
         // decision and the connection are about the same host.
         let canonical = normalize_host(host)?;
         match self.resolve_upstream(&canonical, port).await {
-            Upstream::Verified(addrs) => {
-                self.write_audit(host, port, &decision);
-                Some(addrs)
-            }
+            Upstream::Verified(addrs) => Some((addrs, decision)),
             Upstream::Blocked(blocked) => {
-                self.write_audit(host, port, &blocked);
+                self.write_audit(host, port, &blocked, "blocked", 403);
                 self.send_forbidden(client, host, port, &blocked).await;
                 None
             }
             Upstream::Unresolvable => {
-                self.write_audit(host, port, &decision);
-                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+                self.write_audit(host, port, &decision, "dns_unresolvable", 502);
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                    .await;
                 None
             }
         }
@@ -375,14 +464,22 @@ impl EgressProxy {
     }
 
     /// Write an audit entry to the log file (if configured).
-    fn write_audit(&self, host: &str, port: u16, decision: &ProxyDecision) {
+    fn write_audit(
+        &self,
+        host: &str,
+        port: u16,
+        decision: &ProxyDecision,
+        outcome: &'static str,
+        http_status: u16,
+    ) {
         let writer = match &self.audit_writer {
             Some(w) => w,
             None => return,
         };
 
-        // Skip allowed requests unless log_allowed is set
-        if matches!(decision, ProxyDecision::Allow) && !self.log_allowed {
+        // Skip successful allowed tunnels/requests unless log_allowed is set,
+        // while always recording blocks and 502 failures when auditing is enabled.
+        if matches!(decision, ProxyDecision::Allow) && outcome == "connected" && !self.log_allowed {
             return;
         }
 
@@ -392,6 +489,8 @@ impl EgressProxy {
             port,
             decision: decision.label().to_string(),
             reason: decision.reason(),
+            outcome: Some(outcome.to_string()),
+            http_status: Some(http_status),
         };
 
         if let Ok(line) = serde_json::to_string(&entry) {
@@ -401,9 +500,119 @@ impl EgressProxy {
                 if let Err(e) = writeln!(file, "{}", line) {
                     eprintln!("agentshield egress audit log write failed: {e}");
                 }
+                let _ = file.flush();
             });
         }
     }
+}
+
+enum HeadReadError {
+    Eof,
+    Timeout,
+    TooLarge,
+    Malformed,
+}
+
+/// Read HTTP headers incrementally until `\r\n\r\n`, enforcing bounded size and timeout.
+async fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, usize), HeadReadError> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 2048];
+    let read_fut = async {
+        loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok((buf, pos + 4));
+            }
+            if buf.len() >= MAX_HEADER_BYTES {
+                return Err(HeadReadError::TooLarge);
+            }
+            let remaining = MAX_HEADER_BYTES - buf.len();
+            let to_read = remaining.min(chunk.len());
+            match stream.read(&mut chunk[..to_read]).await {
+                Ok(0) => {
+                    return if buf.is_empty() {
+                        Err(HeadReadError::Eof)
+                    } else {
+                        Err(HeadReadError::Malformed)
+                    };
+                }
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(_) => {
+                    return if buf.is_empty() {
+                        Err(HeadReadError::Eof)
+                    } else {
+                        Err(HeadReadError::Malformed)
+                    };
+                }
+            }
+        }
+    };
+    tokio::time::timeout(HEADER_READ_TIMEOUT, read_fut)
+        .await
+        .unwrap_or(Err(HeadReadError::Timeout))
+}
+
+/// Validate Transfer-Encoding and Content-Length headers for a single plain HTTP request.
+fn validate_plain_http_framing(head: &str) -> Result<usize, &'static str> {
+    let mut content_length: Option<usize> = None;
+    for line in head.split("\r\n").skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let Some((name, val)) = line.split_once(':') else {
+            return Err("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        };
+        if name.trim().eq_ignore_ascii_case("transfer-encoding") {
+            return Err("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n");
+        }
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            let trimmed = val.trim();
+            if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+            }
+            let parsed = trimmed
+                .parse::<usize>()
+                .map_err(|_| "HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n")?;
+            if parsed > MAX_HTTP_BODY_BYTES {
+                return Err("HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n");
+            }
+            if let Some(prev) = content_length {
+                if prev != parsed {
+                    return Err("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+                }
+            } else {
+                content_length = Some(parsed);
+            }
+        }
+    }
+    Ok(content_length.unwrap_or(0))
+}
+
+/// Force `Connection: close` and strip `Proxy-Connection` on forwarded plain HTTP headers.
+fn rewrite_plain_http_head(head_bytes: &[u8]) -> Vec<u8> {
+    let head = String::from_utf8_lossy(head_bytes);
+    let mut out = String::with_capacity(head_bytes.len() + 32);
+    let mut lines = head.split("\r\n");
+    if let Some(req_line) = lines.next() {
+        out.push_str(req_line);
+        out.push_str("\r\n");
+    }
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, _)) = line.split_once(':') {
+            let trimmed = name.trim();
+            if trimmed.eq_ignore_ascii_case("connection")
+                || trimmed.eq_ignore_ascii_case("proxy-connection")
+            {
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("Connection: close\r\n\r\n");
+    out.into_bytes()
 }
 
 /// Parse an HTTP CONNECT request, returning `(host, port)`.
@@ -713,11 +922,15 @@ mod tests {
             port: 443,
             decision: "allowed".to_string(),
             reason: None,
+            outcome: Some("connected".to_string()),
+            http_status: Some(200),
         };
         let json = serde_json::to_string(&entry).unwrap();
         assert!(json.contains("api.github.com"));
         assert!(json.contains("443"));
         assert!(json.contains("allowed"));
+        assert!(json.contains("\"outcome\":\"connected\""));
+        assert!(json.contains("\"http_status\":200"));
         // reason should be absent (skip_serializing_if)
         assert!(!json.contains("reason"));
 
@@ -727,10 +940,162 @@ mod tests {
             port: 80,
             decision: "blocked_domain".to_string(),
             reason: Some("domain not allowed: evil.com".to_string()),
+            outcome: Some("blocked".to_string()),
+            http_status: Some(403),
         };
         let json2 = serde_json::to_string(&blocked_entry).unwrap();
         assert!(json2.contains("reason"));
         assert!(json2.contains("domain not allowed"));
+        assert!(json2.contains("\"http_status\":403"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_fragmented_connect_and_plain_http_framing() {
+        use tokio::net::TcpListener as AsyncListener;
+
+        let upstream_listener = AsyncListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = upstream_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = upstream_listener.accept().await {
+                tokio::spawn(async move {
+                    let mut req_buf = Vec::new();
+                    let mut tmp = [0u8; 512];
+                    while let Ok(n) = sock.read(&mut tmp).await {
+                        if n == 0 {
+                            break;
+                        }
+                        req_buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&req_buf[..pos + 4]);
+                            let cl = validate_plain_http_framing(&head).unwrap_or(0);
+                            while req_buf.len() < pos + 4 + cl {
+                                match sock.read(&mut tmp).await {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(m) => req_buf.extend_from_slice(&tmp[..m]),
+                                }
+                            }
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                                .await;
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut policy = test_policy();
+        policy.domains.allow = vec!["127.0.0.1".into()];
+        policy.networks.block_localhost = false;
+        let proxy = Arc::new(EgressProxy::new(policy).unwrap());
+        let (listener, proxy_addr) = proxy.bind().await.unwrap();
+        let p_clone = Arc::clone(&proxy);
+        tokio::spawn(async move { p_clone.run(listener).await });
+
+        // 1. Fragmented CONNECT across small writes
+        let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+        let part1 = format!("CONNECT 127.0.0.1:{} ", upstream_addr.port());
+        let part2 = format!(
+            "HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            upstream_addr.port()
+        );
+        client.write_all(part1.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        client.write_all(part2.as_bytes()).await.unwrap();
+
+        let mut reply = Vec::new();
+        let mut buf = [0u8; 256];
+        while !reply.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = client.read(&mut buf).await.unwrap();
+            assert!(n > 0);
+            reply.extend_from_slice(&buf[..n]);
+        }
+        assert!(String::from_utf8_lossy(&reply).starts_with("HTTP/1.1 200 Connection Established"));
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = Vec::new();
+        let _ = client.read_to_end(&mut resp).await;
+        assert!(String::from_utf8_lossy(&resp).ends_with("ok"));
+
+        // 2. Fragmented plain HTTP POST with Content-Length
+        let mut http_client = TcpStream::connect(proxy_addr).await.unwrap();
+        let p_head1 = format!(
+            "POST http://127.0.0.1:{}/submit HTTP/1.1\r\n",
+            upstream_addr.port()
+        );
+        let p_head2 = format!(
+            "Host: 127.0.0.1:{}\r\nConnection: keep-alive\r\nContent-Length: 5\r\n\r\nhe",
+            upstream_addr.port()
+        );
+        http_client.write_all(p_head1.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        http_client.write_all(p_head2.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        http_client.write_all(b"llo").await.unwrap();
+        let mut http_resp = Vec::new();
+        let _ = http_client.read_to_end(&mut http_resp).await;
+        assert!(String::from_utf8_lossy(&http_resp).contains("200 OK"));
+        assert!(String::from_utf8_lossy(&http_resp).ends_with("ok"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_audit_logs_502_failures_even_when_log_allowed_false() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let log_path = dir.path().join("audit.jsonl");
+
+        let mut policy = test_policy();
+        policy.domains.allow = vec!["127.0.0.1".into(), "nonexistent.invalid".into()];
+        policy.networks.block_localhost = false;
+        policy.audit.log_path = Some(log_path.clone());
+        policy.audit.log_allowed = false;
+
+        let proxy = Arc::new(EgressProxy::new(policy).unwrap());
+        let (listener, proxy_addr) = proxy.bind().await.unwrap();
+        let p_clone = Arc::clone(&proxy);
+        tokio::spawn(async move { p_clone.run(listener).await });
+
+        // Bind then drop an ephemeral port so connect fails deterministically with ECONNREFUSED
+        let dead_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let mut c1 = TcpStream::connect(proxy_addr).await.unwrap();
+        c1.write_all(format!("CONNECT 127.0.0.1:{dead_port} HTTP/1.1\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut r1 = Vec::new();
+        let _ = c1.read_to_end(&mut r1).await;
+        assert!(String::from_utf8_lossy(&r1).contains("502 Bad Gateway"));
+
+        // Unresolvable host -> dns_unresolvable 502
+        let mut c2 = TcpStream::connect(proxy_addr).await.unwrap();
+        c2.write_all(b"CONNECT nonexistent.invalid:443 HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut r2 = Vec::new();
+        let _ = c2.read_to_end(&mut r2).await;
+        assert!(String::from_utf8_lossy(&r2).contains("502 Bad Gateway"));
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let logged = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<serde_json::Value> = logged
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .any(|v| v["outcome"] == "connect_failed" && v["http_status"] == 502),
+            "expected connect_failed 502 audit entry in {logged}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|v| v["outcome"] == "dns_unresolvable" && v["http_status"] == 502),
+            "expected dns_unresolvable 502 audit entry in {logged}"
+        );
     }
 
     #[test]
