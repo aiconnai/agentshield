@@ -64,6 +64,9 @@ pub struct ResolvedPolicy {
     pub config_path: Option<PathBuf>,
     /// Custom rules directory to load, if any.
     pub rules_dir: Option<PathBuf>,
+    /// Whether `rules_dir` was explicitly configured (`--rules-dir` or
+    /// `[rules].custom_dir`) rather than auto-discovered under `.agentshield/rules`.
+    pub(crate) rules_dir_explicit: bool,
     /// Whether the target's own policy files were trusted.
     pub target_trusted: bool,
     /// Target policy files that exist on disk but were not applied.
@@ -95,24 +98,25 @@ impl ResolvedPolicy {
             None => Config::default(),
         };
 
-        let rules_dir = if let Some(dir) = sources.explicit_rules_dir {
-            Some(dir.to_path_buf())
+        let (rules_dir, rules_dir_explicit) = if let Some(dir) = sources.explicit_rules_dir {
+            (Some(dir.to_path_buf()), true)
         } else if let Some(dir) = &config.rules.custom_dir {
             // Only reachable for an explicit config or a trusted target config.
-            Some(if dir.is_absolute() {
+            let resolved_dir = if dir.is_absolute() {
                 dir.clone()
             } else {
                 scan_root.join(dir)
-            })
+            };
+            (Some(resolved_dir), true)
         } else {
             let default_dir = target_rules_dir(scan_root);
             match (default_dir.is_dir(), target_trusted) {
-                (true, true) => Some(default_dir),
+                (true, true) => (Some(default_dir), false),
                 (true, false) => {
                     ignored_target_paths.push(default_dir);
-                    None
+                    (None, false)
                 }
-                (false, _) => None,
+                (false, _) => (None, false),
             }
         };
 
@@ -120,9 +124,16 @@ impl ResolvedPolicy {
             config,
             config_path,
             rules_dir,
+            rules_dir_explicit,
             target_trusted,
             ignored_target_paths,
         })
+    }
+
+    /// True when [`ResolvedPolicy::rules_dir`] was explicitly chosen by the caller
+    /// (`--rules-dir`) or `[rules].custom_dir` in an applied config.
+    pub fn rules_dir_is_explicit(&self) -> bool {
+        self.rules_dir_explicit
     }
 
     /// One-line human notice describing ignored target policy, if any.
@@ -207,6 +218,7 @@ mod tests {
             Some(tmp.path().join(TARGET_CONFIG_FILE))
         );
         assert_eq!(resolved.rules_dir, Some(target_rules_dir(tmp.path())));
+        assert!(!resolved.rules_dir_is_explicit());
         assert!(resolved.ignored_notice().is_none());
     }
 
@@ -229,6 +241,7 @@ mod tests {
 
         assert_eq!(resolved.config_path.as_deref(), Some(config.as_path()));
         assert_eq!(resolved.rules_dir.as_deref(), Some(rules.as_path()));
+        assert!(resolved.rules_dir_is_explicit());
         assert_eq!(
             resolved.config.policy.fail_on,
             crate::rules::Severity::Critical

@@ -390,3 +390,123 @@ fn cli_scan_reports_no_adapter_before_missing_baseline() {
         "expected NoAdapter precedence over missing baseline, stderr: {stderr}"
     );
 }
+
+#[test]
+fn library_and_cli_reject_missing_explicit_rules_dir() {
+    let target = Target::new();
+    let missing = target.path().join("missing-rules-dir");
+
+    let err = scan(
+        target.path(),
+        &ScanOptions {
+            custom_rules_dir: Some(missing.clone()),
+            ..ScanOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+    assert!(
+        err.to_string().contains("missing-rules-dir"),
+        "unexpected error: {err}"
+    );
+
+    let output = run_cli(
+        target.path(),
+        &[
+            "scan",
+            &path_str(target.path()),
+            "--rules-dir",
+            &path_str(&missing),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing-rules-dir"), "stderr: {stderr}");
+}
+
+#[test]
+fn library_and_cli_reject_malformed_explicit_custom_rule() {
+    let target = Target::new();
+    let rules = TempDir::new().unwrap();
+    std::fs::write(rules.path().join("broken.yaml"), "id: [unclosed\n").unwrap();
+
+    let err = scan(
+        target.path(),
+        &ScanOptions {
+            custom_rules_dir: Some(rules.path().to_path_buf()),
+            ..ScanOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+
+    let output = run_cli(
+        target.path(),
+        &[
+            "scan",
+            &path_str(target.path()),
+            "--rules-dir",
+            &path_str(rules.path()),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn trusted_config_missing_custom_dir_returns_config_error() {
+    let target = Target::new();
+    target.write(
+        ".agentshield.toml",
+        "[rules]\ncustom_dir = \"does-not-exist\"\n",
+    );
+
+    let err = scan(
+        target.path(),
+        &ScanOptions {
+            trust_target_config: true,
+            ..ScanOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+    assert!(
+        err.to_string().contains("does-not-exist"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn cli_rules_subcommand_rejects_missing_or_invalid_rules_dir() {
+    let dir = TempDir::new().unwrap();
+    let missing = dir.path().join("nope");
+
+    let missing_out = run_cli(dir.path(), &["rules", "--rules-dir", &path_str(&missing)]);
+    assert_eq!(missing_out.status.code(), Some(2));
+
+    let bad_dir = dir.path().join("bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::write(
+        bad_dir.join("bad-regex.yaml"),
+        "id: BAD-RE\nname: Bad\ndescription: Bad\nseverity: high\nmatch:\n  regex: \"[unclosed\"\n",
+    )
+    .unwrap();
+    let bad_out = run_cli(dir.path(), &["rules", "--rules-dir", &path_str(&bad_dir)]);
+    assert_eq!(bad_out.status.code(), Some(2));
+}
+
+#[test]
+fn implicit_default_rules_dir_skips_malformed_rule_and_loads_valid_sibling() {
+    let target = Target::new();
+    target.write(".agentshield/rules/01_broken.yaml", "id: [unclosed\n");
+    target.write(".agentshield/rules/02_marker.yaml", MARKER_RULE);
+
+    let report = scan(
+        target.path(),
+        &ScanOptions {
+            trust_target_config: true,
+            ..ScanOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(has_rule(&report, "CUSTOM-TARGET-MARKER"));
+}

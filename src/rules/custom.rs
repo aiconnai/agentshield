@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use glob::Pattern;
 use regex::Regex;
@@ -284,13 +284,57 @@ pub fn load_custom_rule_file(path: &Path) -> Result<CustomRuleDetector> {
     CustomRuleDetector::from_def(def)
 }
 
-/// Load all custom rules from a directory (.yaml, .yml, .json).
+/// Load all valid custom rules from an optional implicit directory
+/// (`.yaml`, `.yml`, `.json`), returning empty when missing and skipping invalid files.
 pub fn load_custom_rules_from_dir(dir: &Path) -> Result<Vec<CustomRuleDetector>> {
     if !dir.exists() || !dir.is_dir() {
         return Ok(Vec::new());
     }
 
     let mut detectors = Vec::new();
+    for path in collect_custom_rule_paths(dir)? {
+        match load_custom_rule_file(&path) {
+            Ok(detector) => detectors.push(detector),
+            Err(err) => {
+                tracing::warn!(
+                    file = %path.display(),
+                    error = %err,
+                    "Skipping invalid custom rule file"
+                );
+            }
+        }
+    }
+
+    Ok(detectors)
+}
+
+/// Strictly load all custom rules from an explicitly configured directory.
+///
+/// Fails closed if `dir` does not exist, is not a directory, cannot be read,
+/// or contains any malformed or invalid rule definition.
+pub fn load_custom_rules_from_dir_strict(dir: &Path) -> Result<Vec<CustomRuleDetector>> {
+    if !dir.exists() {
+        return Err(ShieldError::Config(format!(
+            "Custom rules directory '{}' does not exist",
+            dir.display()
+        )));
+    }
+    if !dir.is_dir() {
+        return Err(ShieldError::Config(format!(
+            "Custom rules path '{}' is not a directory",
+            dir.display()
+        )));
+    }
+
+    let mut detectors = Vec::new();
+    for path in collect_custom_rule_paths(dir)? {
+        detectors.push(load_custom_rule_file(&path)?);
+    }
+
+    Ok(detectors)
+}
+
+fn collect_custom_rule_paths(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = std::fs::read_dir(dir).map_err(|e| {
         ShieldError::Config(format!(
             "Failed to read custom rules dir '{}': {}",
@@ -299,7 +343,15 @@ pub fn load_custom_rules_from_dir(dir: &Path) -> Result<Vec<CustomRuleDetector>>
         ))
     })?;
 
-    for entry in entries.flatten() {
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            ShieldError::Config(format!(
+                "Failed to read entry in custom rules dir '{}': {}",
+                dir.display(),
+                e
+            ))
+        })?;
         let path = entry.path();
         if path.is_file() {
             let ext = path
@@ -308,20 +360,16 @@ pub fn load_custom_rules_from_dir(dir: &Path) -> Result<Vec<CustomRuleDetector>>
                 .unwrap_or("")
                 .to_ascii_lowercase();
             if ext == "yaml" || ext == "yml" || ext == "json" {
-                if let Ok(detector) = load_custom_rule_file(&path) {
-                    detectors.push(detector);
-                }
+                paths.push(path);
             }
         }
     }
-
-    Ok(detectors)
+    paths.sort();
+    Ok(paths)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::ir::dependency_surface::{Dependency, DependencySurface};
     use crate::ir::{Language, SourceFile};
@@ -403,5 +451,72 @@ match:
         assert_eq!(findings.len(), 2);
         let rule_ids: Vec<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert_eq!(rule_ids, vec!["CUSTOM-TEST", "CUSTOM-TEST"]);
+    }
+
+    #[test]
+    fn strict_loader_rejects_missing_non_dir_malformed_and_bad_regex() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist");
+        let missing_err = load_custom_rules_from_dir_strict(&missing)
+            .err()
+            .expect("expected missing dir error");
+        assert!(matches!(missing_err, ShieldError::Config(_)));
+        assert!(missing_err.to_string().contains("does not exist"));
+
+        let file_path = dir.path().join("not-a-dir.yaml");
+        std::fs::write(&file_path, "id: X\n").unwrap();
+        let file_err = load_custom_rules_from_dir_strict(&file_path)
+            .err()
+            .expect("expected non-directory error");
+        assert!(matches!(file_err, ShieldError::Config(_)));
+        assert!(file_err.to_string().contains("not a directory"));
+
+        let bad_yaml_dir = dir.path().join("bad-yaml");
+        std::fs::create_dir_all(&bad_yaml_dir).unwrap();
+        std::fs::write(bad_yaml_dir.join("broken.yaml"), "id: [unclosed\n").unwrap();
+        let yaml_err = load_custom_rules_from_dir_strict(&bad_yaml_dir)
+            .err()
+            .expect("expected malformed YAML error");
+        assert!(matches!(yaml_err, ShieldError::Config(_)));
+
+        let bad_regex_dir = dir.path().join("bad-regex");
+        std::fs::create_dir_all(&bad_regex_dir).unwrap();
+        std::fs::write(
+            bad_regex_dir.join("bad-regex.yaml"),
+            "id: BAD-RE\nname: Bad\ndescription: Bad\nseverity: high\nmatch:\n  regex: \"[unclosed\"\n",
+        )
+        .unwrap();
+        let regex_err = load_custom_rules_from_dir_strict(&bad_regex_dir)
+            .err()
+            .expect("expected invalid regex error");
+        assert!(matches!(regex_err, ShieldError::Config(_)));
+
+        let valid_dir = dir.path().join("valid");
+        std::fs::create_dir_all(&valid_dir).unwrap();
+        std::fs::write(
+            valid_dir.join("ok.yaml"),
+            "id: OK-001\nname: Ok\ndescription: Ok\nseverity: low\nmatch:\n  regex: \"hello\"\n",
+        )
+        .unwrap();
+        let loaded = load_custom_rules_from_dir_strict(&valid_dir).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].metadata().id, "OK-001");
+    }
+
+    #[test]
+    fn best_effort_loader_returns_empty_on_missing_and_skips_malformed_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(load_custom_rules_from_dir(&missing).unwrap().is_empty());
+
+        std::fs::write(dir.path().join("01_bad.yaml"), "id: [unclosed\n").unwrap();
+        std::fs::write(
+            dir.path().join("02_good.yaml"),
+            "id: GOOD-001\nname: Good\ndescription: Good\nseverity: low\nmatch:\n  regex: \"hello\"\n",
+        )
+        .unwrap();
+        let loaded = load_custom_rules_from_dir(dir.path()).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].metadata().id, "GOOD-001");
     }
 }

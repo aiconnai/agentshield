@@ -8,7 +8,7 @@ pub(super) fn cmd_list_rules(
 ) -> Result<i32, agentshield::error::ShieldError> {
     let mut engine = RuleEngine::new();
     if let Some(ref dir) = rules_dir {
-        let _ = engine.load_custom_rules_from(dir);
+        engine.load_custom_rules_from_strict(dir)?;
     }
     let rules = engine.list_scanner_rules();
 

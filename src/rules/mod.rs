@@ -11,7 +11,10 @@ use crate::analysis::DetectionInput;
 use crate::ir::ScanTarget;
 use crate::ir::SourceLocation;
 
-pub use custom::{CustomRuleDef, CustomRuleDetector, load_custom_rules_from_dir};
+pub use custom::{
+    CustomRuleDef, CustomRuleDetector, load_custom_rules_from_dir,
+    load_custom_rules_from_dir_strict,
+};
 pub use finding::{
     AttackCategory, Confidence, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
@@ -54,9 +57,16 @@ impl RuleEngine {
         self
     }
 
-    /// Load custom rules from a directory into this engine.
+    /// Load custom rules from an optional directory (missing/invalid rules are skipped).
     pub fn load_custom_rules_from(&mut self, dir: &Path) -> crate::error::Result<()> {
         let loaded = custom::load_custom_rules_from_dir(dir)?;
+        self.custom_detectors.extend(loaded);
+        Ok(())
+    }
+
+    /// Load custom rules strictly from an explicitly configured directory.
+    pub fn load_custom_rules_from_strict(&mut self, dir: &Path) -> crate::error::Result<()> {
+        let loaded = custom::load_custom_rules_from_dir_strict(dir)?;
         self.custom_detectors.extend(loaded);
         Ok(())
     }

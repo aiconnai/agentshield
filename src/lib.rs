@@ -214,6 +214,8 @@ pub fn scan_with_resolved_policy(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<(ScanReport, coverage::ScanCoverage)> {
+    let rules_dir = policy.rules_dir;
+    let rules_dir_explicit = policy.rules_dir_explicit;
     let mut config = policy.config;
 
     // Apply CLI path-filter overrides before constructing the filter used by
@@ -242,8 +244,10 @@ pub fn scan_with_resolved_policy(
 
     // Run detectors on all targets (built-in + custom)
     let mut engine = RuleEngine::new();
-    if let Some(ref dir) = policy.rules_dir {
-        if let Err(err) = engine.load_custom_rules_from(dir) {
+    if let Some(ref dir) = rules_dir {
+        if rules_dir_explicit {
+            engine.load_custom_rules_from_strict(dir)?;
+        } else if let Err(err) = engine.load_custom_rules_from(dir) {
             tracing::warn!(dir = %dir.display(), error = %err, "Failed to load custom rules");
         }
     }
