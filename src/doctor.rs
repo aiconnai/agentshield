@@ -27,6 +27,9 @@ pub struct DoctorReport {
     pub detected_adapters: Vec<String>,
     pub available_adapters: Vec<String>,
     pub runtime_wrap_available: bool,
+    pub target_config_trusted_by_default: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_config_trust_note: Option<String>,
 }
 
 pub fn run_doctor(
@@ -34,10 +37,21 @@ pub fn run_doctor(
     config_path: Option<PathBuf>,
     ignore_tests_override: bool,
 ) -> Result<DoctorReport> {
+    let explicit_config = config_path.is_some();
     let effective_config_path = config_path.unwrap_or_else(|| target.join(".agentshield.toml"));
     let config_found = effective_config_path.exists();
     let config = Config::load(&effective_config_path)?;
     let ignore_tests = ignore_tests_override || config.scan.ignore_tests;
+    let target_config_trusted_by_default =
+        explicit_config || crate::config::trust::scan_root_is_current_dir(target);
+    let target_config_trust_note = if config_found && !target_config_trusted_by_default {
+        Some(
+            "Target .agentshield.toml is ignored by default scans unless --trust-target-config is passed or scan runs from this directory."
+                .to_string(),
+        )
+    } else {
+        None
+    };
 
     let adapters = all_adapters();
     let available_adapters = adapters
@@ -67,6 +81,8 @@ pub fn run_doctor(
         detected_adapters,
         available_adapters,
         runtime_wrap_available: cfg!(feature = "runtime"),
+        target_config_trusted_by_default,
+        target_config_trust_note,
     })
 }
 
@@ -97,6 +113,32 @@ mod tests {
         assert_eq!(report.runtime_wrap_available, cfg!(feature = "runtime"));
         assert!(!report.available_adapters.is_empty());
         assert!(report.detected_adapters.is_empty());
+        assert!(!report.target_config_trusted_by_default);
+        assert!(report.target_config_trust_note.is_none());
+    }
+
+    #[test]
+    fn reports_trust_warning_when_external_target_has_config() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join(".agentshield.toml"),
+            "[policy]\nfail_on = \"critical\"\n",
+        )
+        .unwrap();
+
+        let report = run_doctor(tmp.path(), None, false).unwrap();
+        assert!(report.config_found);
+        assert!(!report.target_config_trusted_by_default);
+        assert!(report.target_config_trust_note.is_some());
+
+        let explicit = run_doctor(
+            tmp.path(),
+            Some(tmp.path().join(".agentshield.toml")),
+            false,
+        )
+        .unwrap();
+        assert!(explicit.target_config_trusted_by_default);
+        assert!(explicit.target_config_trust_note.is_none());
     }
 
     #[test]

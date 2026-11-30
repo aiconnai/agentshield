@@ -201,6 +201,18 @@ pub fn scan_with_coverage(
     if let Some(notice) = policy.ignored_notice() {
         tracing::info!("{notice}");
     }
+    scan_with_resolved_policy(path, options, policy, include_patterns, exclude_patterns)
+}
+
+/// Like [`scan_with_coverage`], using an already-resolved [`ResolvedPolicy`] so
+/// callers that inspect policy before scanning do not re-read `.agentshield.toml`.
+pub fn scan_with_resolved_policy(
+    path: &Path,
+    options: &ScanOptions,
+    policy: ResolvedPolicy,
+    include_patterns: &[String],
+    exclude_patterns: &[String],
+) -> Result<(ScanReport, coverage::ScanCoverage)> {
     let mut config = policy.config;
 
     // Apply CLI path-filter overrides before constructing the filter used by

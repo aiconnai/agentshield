@@ -367,3 +367,26 @@ fn cli_certify_ignores_untrusted_target_suppressions() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("--trust-target-config"));
 }
+
+#[test]
+fn cli_scan_reports_no_adapter_before_missing_baseline() {
+    let empty_target = TempDir::new().unwrap();
+    let missing_baseline = empty_target.path().join("does-not-exist-baseline.json");
+
+    let output = run_cli(
+        empty_target.path(),
+        &[
+            "scan",
+            &path_str(empty_target.path()),
+            "--baseline",
+            &path_str(&missing_baseline),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("No suitable adapter found for directory:"),
+        "expected NoAdapter precedence over missing baseline, stderr: {stderr}"
+    );
+}

@@ -79,7 +79,7 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
     if let Some(notice) = policy.ignored_notice() {
         eprintln!("{notice}");
     }
-    let mut cfg = policy.config;
+    let mut cfg = policy.config.clone();
 
     let effective_ignore_tests = ignore_tests || cfg.scan.ignore_tests;
     let mut effective_scan_config = cfg.scan.clone();
@@ -92,9 +92,10 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
     let path_filter_summary =
         ScanPathFilter::from_scan_config(&effective_scan_config, effective_ignore_tests)?.summary();
 
-    let (mut report, coverage) = match agentshield::scan_with_coverage(
+    let (mut report, coverage) = match agentshield::scan_with_resolved_policy(
         &path,
         &options,
+        policy,
         &include_patterns,
         &exclude_patterns,
     ) {

@@ -204,14 +204,14 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
     if let Some(notice) = policy.ignored_notice() {
         eprintln!("{notice}");
     }
-    let report = agentshield::scan(&path, &options)?;
-    let suppressions = &policy.config.policy.suppressions;
+    let suppressions = policy.config.policy.suppressions.clone();
+    let report = agentshield::scan_with_resolved_policy(&path, &options, policy, &[], &[])?.0;
 
     let payload = build_attestation_with_fingerprints(
         &report.scan_root,
         &report.findings,
         &report.finding_fingerprints(),
-        suppressions,
+        &suppressions,
         &report.targets,
         None,
     );

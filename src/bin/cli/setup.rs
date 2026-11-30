@@ -200,6 +200,9 @@ fn print_doctor_console(report: &DoctorReport) {
             "not found, using defaults"
         }
     );
+    if let Some(ref note) = report.target_config_trust_note {
+        println!("Trust notice: {note}");
+    }
     println!("Fail on: {}", report.fail_on);
     println!("Ignore tests: {}", report.ignore_tests);
     println!(
