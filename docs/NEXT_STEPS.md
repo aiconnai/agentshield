@@ -8,7 +8,7 @@ Status: `v1.1.1` GA state.
 - **Hardened shared file walker & scan coverage** (`src/adapter/walk.rs`, `src/coverage.rs`): ignores `.gitignore`/`.ignore`, prunes tooling dirs and linked worktrees only when marker/admin records are authentic, raises depth to `512` and read cap to `8 MiB`, and records pruned/truncated/unreadable counts in additive JSON `coverage`.
 - **Trust boundaries, fingerprints & DSSE v2**: `--trust-target-config` policy trust boundary (`src/config/trust.rs`), scheme-v2 path-stable fingerprints & baseline schema v2 (`src/rules/fingerprint.rs`), content-bound DSSE v2 attestations with standard PAE (`src/certify/`), and IDNA UTS #46 + IPv6-embedded IPv4 egress hardening (`ALL_PROXY`, `NO_PROXY` stripped).
 - **Custom declarative YAML/JSON rule engine** (`.agentshield/rules/`), **automated remediation** (`agentshield fix`), and **fail-closed Runtime Guard + RFC 9112 / JSON-RPC batch MCP stdio & HTTP/SSE proxy** (`agentshield guard`).
-- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1038` passing all-feature Rust tests (`0` Clippy warnings, `0` `cargo deny` advisories).
+- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1074` passing all-feature Rust tests (`+ 2` doc-tests, `0` Clippy warnings, `0` production multi-node SCCs, `0` `cargo deny` advisories).
 - **VS Code extension (`v1.1.1`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
 - Suppressions, baseline diffing, egress policy generation & operator overrides, local client discovery, explainable/versioned experimental risk assessment, scan include/exclude filters, MCP subdirectory scans, OpenClaw `.agents/skills/<skill>/SKILL.md` discovery, CWE/control-char output escaping, and explain hotspot summaries are implemented.
 
@@ -21,18 +21,25 @@ Runtime guard provides live policy evaluation and interception alongside AgentSh
 - **Shared policy event model:** done.
 - **Secret redaction helpers:** done.
 - **`agentshield guard --stdin` (fail-closed config loading):** done (`v1.1.0`).
-- **MCP proxy guard mode:** line-protocol, bidirectional stdio, HTTP/SSE, and **MCP Streamable HTTP** (`--listen`, `--target`, `--allowed-origin`) with RFC 9112 HTTP/1.1 framing validation, `Origin` DNS-rebinding checks, `Mcp-Session-Id` lifecycle tracking, chunked/close-delimited POST/GET SSE secret redaction, and JSON-RPC batch inspection (`v1.1.0` + `v1.2.0` on `main`).
-- **Production hardening:** broaden real-client/server compatibility tests across Claude Code, Cursor, and VS Code ecosystem transports.
+- **MCP proxy guard mode:** line-protocol, bidirectional stdio, HTTP/SSE, and **MCP Streamable HTTP** (`--listen`, `--target`, `--allowed-origin`) with RFC 9112 HTTP/1.1 framing validation, `Origin` DNS-rebinding checks, `Mcp-Session-Id` lifecycle tracking, chunked/close-delimited POST/GET SSE secret redaction, JSON-RPC batch inspection (`v1.1.0` + `v1.2.0` on `main`), and explicit `GuardMode` CLI validation (`exit 2`).
+- **MCP client compatibility matrix:** `tests/mcp_client_compat.rs` landed on `main`; final live IDE/client smoke verification across Claude Code, Cursor, and VS Code remains as pre-release check.
 
 ---
 
 ## Post-v1.1.1 development
 
-Release `v1.1.1` builds on `v1.1.0` with zero-waiver RustSec dependency hygiene and corpus-driven parser precision fixes (`FsBindings` + numeric `fd`, ordered async SSRF guards, GitPython non-exec exclusion). Real-world MCP corpus re-validation on `v1.1.1` (`docs/VALIDATION_REPORT.md`) confirmed `1022 -> 1000` default findings and `111 -> 98` (`-21.3%` code findings) with `--ignore-tests`, and GitHub Actions workflows on `main` are upgraded to Node 24 SHA-pinned releases. Next work:
+Release `v1.1.1` builds on `v1.1.0` with zero-waiver RustSec dependency hygiene and corpus-driven parser precision fixes (`FsBindings` + numeric `fd`, ordered async SSRF guards, GitPython non-exec exclusion). Real-world MCP corpus re-validation on `v1.1.1` (`docs/VALIDATION_REPORT.md`) confirmed `1022 -> 1000` default findings and `111 -> 98` (`-21.3%` code findings) with `--ignore-tests`, and GitHub Actions workflows on `main` are upgraded to Node 24 SHA-pinned releases.
+
+Landed `P0`/`P1`/`P2` hardening & architecture work on `main`:
+- **Action & CLI guard hardening (`P0.1`):** additive `scan-outcome` & `effective-findings` SARIF properties in `action.yml` (preventing false-green PR comments on non-zero exits, location-less `SHIELD-008`, or `strict=false` `NoAdapter`) and `GuardMode` CLI validation (`exit 2`).
+- **Egress HTTP proxy hardening (`P0.2`):** bounded incremental HTTP head reads (`8 KiB`, `10s` timeout -> `408`/`431`/`400`), `Transfer-Encoding` rejection (`501`), strict `Content-Length <= 10 MiB` (`413`), `Connection: close`, `CONNECT` IP pinning, and guaranteed `403`/`502` `AuditEntry` records (`outcome` + `http_status`).
+- **Policy, rules & coverage consistency (`P1`):** single `ResolvedPolicy` + `scan_with_resolved_policy`, `NoAdapter` precedence ahead of missing `--baseline`, `doctor` trust notice (`target_config_trusted_by_default`), `0` production SCCs (`src/semantics.rs`, `src/ir/sanitizer_policy.rs`), unified `8 MiB` coverage across all 11 adapters (`CursorRules` & `GptActions` included) + `FileInventory` pilot (`benches/scan.rs`), and fail-closed explicit `--rules-dir` (`ShieldError::Config` / `exit 2`).
+- **CI & BPMN 2.0 architecture (`P2` & docs):** isolated `runtime-guard` entry in `.github/workflows/feature-matrix.yml` plus AS-IS (`docs/architecture/agentshield-processes.*`) and 5-view hierarchical TO-BE BPMN 2.0 + `CONTRACTS.md` (`docs/architecture/to-be/`).
+
+Remaining pre-`v1.2.0` work:
 
 - unlock remaining external registries (`VSCE_PAT` for Visual Studio Marketplace; PyPI Trusted Publisher for `agent-shield` with `environment: pypi` + `PYPI_PUBLISH=true`, then restore `pip install agent-shield` docs);
-- `v1.2.0` real-client compatibility matrix across Claude Code, Cursor, and VS Code (building on the landed MCP Streamable HTTP proxy);
-- cut `v1.2.0` once external registries and real-client matrix checks are complete.
+- final live client smoke verification across Claude Code, Cursor, and VS Code, then cut `v1.2.0` once CI and external registries are ready.
 
 ---
 
