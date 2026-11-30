@@ -1,0 +1,3097 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_AgentShield" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/v1.2.0" exporter="AgentShield Sonnet 5.5 Architecture Lot" exporterVersion="1.2.0">
+  <bpmn:dataStore id="DataStore_CoverageRecorder" name="CoverageRecorder (in-memory scan coverage)"/>
+  <bpmn:dataStore id="DataStore_EgressPolicy" name="Egress Policy TOML (--emit-egress-policy file on disk)"/>
+  <bpmn:collaboration id="Collaboration_AgentShield">
+    <bpmn:participant id="Pool_Ecosystem" name="External Ecosystem, Developers, Action &amp; MCP Clients" processRef="Process_Ecosystem"/>
+    <bpmn:participant id="Pool_StaticScanner" name="AgentShield CLI Dispatcher, Static Scanner, Discovery, Fix &amp; Certify" processRef="Process_StaticScanner"/>
+    <bpmn:participant id="Pool_RuntimeGuard" name="Runtime Guard &amp; MCP Proxy (Stdin, Stdio &amp; Streamable HTTP/SSE)" processRef="Process_RuntimeGuard"/>
+    <bpmn:participant id="Pool_EgressWrap" name="Egress Proxy Wrapper (agentshield wrap, runtime feature)" processRef="Process_EgressWrap"/>
+    <bpmn:participant id="Pool_CICD" name="GitHub Actions CI/CD &amp; 7-Channel Release Pipeline" processRef="Process_CICD"/>
+    <bpmn:messageFlow id="MF_Eco_To_CLI" name="CLI argv, config &amp; trust flags" sourceRef="Eco_SendCli" targetRef="Stat_ClapStart"/>
+    <bpmn:messageFlow id="MF_CLI_To_Eco" name="Exit 0/1/2 + report" sourceRef="Stat_EndEco" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_Disc_To_Eco" name="discovery/v1 JSON (exit 0)" sourceRef="Disc_End" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtCfg_To_Eco" name="Guard Config Err (exit 2)" sourceRef="Rt_CfgErrEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtStdinErr_To_Eco" name="INVALID-INPUT (exit 3)" sourceRef="Rt_StdinErrEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtStdinOk_To_Eco" name="Guard JSON (exit 0)" sourceRef="Rt_StdinOkEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtStdinBlk_To_Eco" name="Guard JSON (exit 3)" sourceRef="Rt_StdinBlkEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtStdioBlk_To_Eco" name="Stdio proxy exit 3" sourceRef="Rt_StdioBlkEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtStdioOk_To_Eco" name="Stdio proxy exit 0/child" sourceRef="Rt_StdioChildEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_RtHttpEnd_To_Eco" name="HTTP Guard shutdown (exit 0)" sourceRef="Rt_HttpEnd" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_Wrap_To_Eco" name="Wrapped child exit code" sourceRef="Egr_ReturnCode" targetRef="Eco_RecvCli"/>
+    <bpmn:messageFlow id="MF_Vscode_To_CLI" name="VS Code / SDK CLI scan" sourceRef="Cli_VscodeSend" targetRef="Stat_ClapStart"/>
+    <bpmn:messageFlow id="MF_Scan_To_Vscode" name="ScanReport v1 JSON + exit code" sourceRef="Stat_EndVscode" targetRef="Cli_VscodeRecv"/>
+    <bpmn:messageFlow id="MF_Act_To_CLI" name="Action scan invocation" sourceRef="Act_SendScan" targetRef="Stat_ClapStart"/>
+    <bpmn:messageFlow id="MF_Scan_To_Act" name="Exit code + SARIF + NoAdapter stderr" sourceRef="Stat_EndAct" targetRef="Act_RecvScan"/>
+    <bpmn:messageFlow id="MF_CLI_To_Guard" name="Dispatch agentshield guard" sourceRef="Stat_DispatchGuard" targetRef="Rt_Start"/>
+    <bpmn:messageFlow id="MF_CLI_To_Wrap" name="Dispatch agentshield wrap" sourceRef="Stat_DispatchWrap" targetRef="Egr_Start"/>
+    <bpmn:messageFlow id="MF_McpClient_To_Guard" name="MCP POST/GET/DELETE /mcp &amp; /sse" sourceRef="Cli_McpSend" targetRef="Rt_HttpIngress"/>
+    <bpmn:messageFlow id="MF_GuardAllow_To_McpClient" name="Redacted SSE / JSON-RPC reply" sourceRef="Rt_HttpFwdSse" targetRef="Cli_McpRecv"/>
+    <bpmn:messageFlow id="MF_GuardBlk_To_McpClient" name="200 (-32001 block) / 202 Accepted" sourceRef="Rt_HttpBlkReply" targetRef="Cli_McpRecv"/>
+    <bpmn:messageFlow id="MF_GuardRej_To_McpClient" name="400 / 403 / 405 / 413 HTTP error" sourceRef="Rt_HttpReject" targetRef="Cli_McpRecv"/>
+    <bpmn:messageFlow id="MF_GuardRaw_To_McpClient" name="Forwarded bodyless HTTP reply" sourceRef="Rt_HttpRawFwd" targetRef="Cli_McpRecv"/>
+    <bpmn:messageFlow id="MF_Eco_To_CI" name="Git push main / tag v*" sourceRef="Eco_PushGit" targetRef="Ci_Start"/>
+    <bpmn:messageFlow id="MF_CI_Status_To_Eco" name="CI status (branch/fail)" sourceRef="Ci_SendStatus" targetRef="Eco_RecvRelease"/>
+    <bpmn:messageFlow id="MF_CI_InvFail_To_Eco" name="Invariant failure status" sourceRef="Rel_SendInvFail" targetRef="Eco_RecvRelease"/>
+    <bpmn:messageFlow id="MF_CI_To_Eco" name="7-channel release artifacts" sourceRef="Rel_DoneEnd" targetRef="Eco_RecvRelease"/>
+    <bpmn:textAnnotation id="Annot_StaticToGuardConst">
+      <bpmn:text>Compile-time sharing (not runtime msg): METADATA_ENDPOINTS (src/rules/builtin/metadata_ssrf.rs, cfg runtime-guard)</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Static_Guard_Const" sourceRef="Rul_Execute" targetRef="Annot_StaticToGuardConst"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Ecosystem" name="External Ecosystem, Developers, Action &amp; MCP Clients" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Process_Ecosystem">
+      <bpmn:lane id="Lane_Eco_Dev" name="Developer / CLI Operator">
+        <bpmn:flowNodeRef>Eco_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_GwTask</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_SendCli</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_RecvCli</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_PushGit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_RecvRelease</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Eco_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Eco_Action" name="GitHub Composite Action (action.yml)">
+        <bpmn:flowNodeRef>Act_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_Resolve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_GwResolve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_ResolveErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_SendScan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_RecvScan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_GwStrict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_Downgrade</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_GwSarif</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_SarifUpload</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_GwComment</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_CommentPass</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_CommentWarn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_GwExit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_PassEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Act_FailEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Eco_Clients" name="VS Code Extension, Python SDK &amp; MCP Clients">
+        <bpmn:flowNodeRef>Cli_VscodeStart</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_VscodeSend</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_VscodeRecv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_DiagMap</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_VscodeEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_McpStart</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_McpSend</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_McpRecv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Cli_McpEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Eco_Start" name="Operator starts work">
+      <bpmn:outgoing>F_P1_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Eco_GwTask" name="CLI vs Git push?" default="F_P1_2">
+      <bpmn:incoming>F_P1_1</bpmn:incoming>
+      <bpmn:outgoing>F_P1_2</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_5</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Eco_SendCli" name="Invoke agentshield CLI (scan/guard/wrap/fix/certify/discover)">
+      <bpmn:incoming>F_P1_2</bpmn:incoming>
+      <bpmn:outgoing>F_P1_3</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="Eco_RecvCli" name="Receive output + exit code (0/1/2/3/child)">
+      <bpmn:incoming>F_P1_3</bpmn:incoming>
+      <bpmn:outgoing>F_P1_4</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:sendTask id="Eco_PushGit" name="Git push main or tag v* to GitHub">
+      <bpmn:incoming>F_P1_5</bpmn:incoming>
+      <bpmn:outgoing>F_P1_6</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="Eco_RecvRelease" name="Receive CI workflow outcome or 7-channel release">
+      <bpmn:incoming>F_P1_6</bpmn:incoming>
+      <bpmn:outgoing>F_P1_7</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="Eco_End" name="Operator session done">
+      <bpmn:incoming>F_P1_4</bpmn:incoming>
+      <bpmn:incoming>F_P1_7</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:startEvent id="Act_Start" name="Workflow invokes action">
+      <bpmn:outgoing>F_P1_8</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Act_Resolve" name="Download release binary &amp; verify .sha256 integrity">
+      <bpmn:incoming>F_P1_8</bpmn:incoming>
+      <bpmn:outgoing>F_P1_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Act_GwResolve" name="Binary SHA256 valid?" default="F_P1_11">
+      <bpmn:incoming>F_P1_9</bpmn:incoming>
+      <bpmn:outgoing>F_P1_10</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_11</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Act_ResolveErr" name="Setup fail-closed error (exit 1/2)">
+      <bpmn:incoming>F_P1_10</bpmn:incoming>
+      <bpmn:errorEventDefinition id="ErrDef_Act_ResolveErr"/>
+    </bpmn:endEvent>
+    <bpmn:sendTask id="Act_SendScan" name="Probe --trust-target-config &amp; invoke scan">
+      <bpmn:incoming>F_P1_11</bpmn:incoming>
+      <bpmn:outgoing>F_P1_12</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="Act_RecvScan" name="Receive exit-code, SARIF path &amp; NoAdapter log">
+      <bpmn:incoming>F_P1_12</bpmn:incoming>
+      <bpmn:outgoing>F_P1_13</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:exclusiveGateway id="Act_GwStrict" name="exit==2 + NoAdapter &amp; strict=false?" default="F_P1_15">
+      <bpmn:incoming>F_P1_13</bpmn:incoming>
+      <bpmn:outgoing>F_P1_14</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Act_Downgrade" name="Set effective exit=0 (output stays 2)">
+      <bpmn:incoming>F_P1_14</bpmn:incoming>
+      <bpmn:outgoing>F_P1_16</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Act_GwSarif" name="upload-sarif &amp; SARIF exists?" default="F_P1_18">
+      <bpmn:incoming>F_P1_15</bpmn:incoming>
+      <bpmn:incoming>F_P1_16</bpmn:incoming>
+      <bpmn:outgoing>F_P1_17</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_18</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Act_SarifUpload" name="Upload SARIF via codeql-action@v4 (soft)">
+      <bpmn:incoming>F_P1_17</bpmn:incoming>
+      <bpmn:outgoing>F_P1_19</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Act_GwComment" name="As-is: SARIF finding_count == 0?" default="F_P1_21">
+      <bpmn:incoming>F_P1_18</bpmn:incoming>
+      <bpmn:incoming>F_P1_19</bpmn:incoming>
+      <bpmn:outgoing>F_P1_20</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_21</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Act_CommentPass" name="Post PR pass comment (known false-green on exit 2/134/SHIELD-008)">
+      <bpmn:incoming>F_P1_21</bpmn:incoming>
+      <bpmn:outgoing>F_P1_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Act_CommentWarn" name="Post PR findings summary">
+      <bpmn:incoming>F_P1_20</bpmn:incoming>
+      <bpmn:outgoing>F_P1_23</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Act_GwExit" name="Effective exit == 0?" default="F_P1_25">
+      <bpmn:incoming>F_P1_22</bpmn:incoming>
+      <bpmn:incoming>F_P1_23</bpmn:incoming>
+      <bpmn:outgoing>F_P1_24</bpmn:outgoing>
+      <bpmn:outgoing>F_P1_25</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Act_PassEnd" name="Action step passed (AGENTSHIELD_EXIT=0)">
+      <bpmn:incoming>F_P1_25</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Act_FailEnd" name="Action step failed (1/2/134 stub)">
+      <bpmn:incoming>F_P1_24</bpmn:incoming>
+      <bpmn:errorEventDefinition id="ErrDef_Act_FailEnd"/>
+    </bpmn:endEvent>
+    <bpmn:startEvent id="Cli_VscodeStart" name="VS Code / Python SDK scan trigger">
+      <bpmn:outgoing>F_P1_26</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="Cli_VscodeSend" name="Invoke agentshield scan --format json">
+      <bpmn:incoming>F_P1_26</bpmn:incoming>
+      <bpmn:outgoing>F_P1_27</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="Cli_VscodeRecv" name="Receive ScanReport v1 JSON">
+      <bpmn:incoming>F_P1_27</bpmn:incoming>
+      <bpmn:outgoing>F_P1_28</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:task id="Cli_DiagMap" name="Map diagnostics, Quick-Fix &amp; raise on_block">
+      <bpmn:incoming>F_P1_28</bpmn:incoming>
+      <bpmn:outgoing>F_P1_29</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="Cli_VscodeEnd" name="IDE / SDK enforcement done">
+      <bpmn:incoming>F_P1_29</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:startEvent id="Cli_McpStart" name="MCP Client (Claude Code / Cursor / VS Code)">
+      <bpmn:outgoing>F_P1_30</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sendTask id="Cli_McpSend" name="Send MCP JSON-RPC /mcp or /sse request">
+      <bpmn:incoming>F_P1_30</bpmn:incoming>
+      <bpmn:outgoing>F_P1_31</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:receiveTask id="Cli_McpRecv" name="Receive JSON-RPC reply or redacted SSE stream">
+      <bpmn:incoming>F_P1_31</bpmn:incoming>
+      <bpmn:outgoing>F_P1_32</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:endEvent id="Cli_McpEnd" name="MCP client session done">
+      <bpmn:incoming>F_P1_32</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_P1_1" sourceRef="Eco_Start" targetRef="Eco_GwTask"/>
+    <bpmn:sequenceFlow id="F_P1_2" sourceRef="Eco_GwTask" targetRef="Eco_SendCli" name="Run CLI"/>
+    <bpmn:sequenceFlow id="F_P1_3" sourceRef="Eco_SendCli" targetRef="Eco_RecvCli"/>
+    <bpmn:sequenceFlow id="F_P1_4" sourceRef="Eco_RecvCli" targetRef="Eco_End"/>
+    <bpmn:sequenceFlow id="F_P1_5" sourceRef="Eco_GwTask" targetRef="Eco_PushGit" name="Git push / tag">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">action == git_push</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_6" sourceRef="Eco_PushGit" targetRef="Eco_RecvRelease"/>
+    <bpmn:sequenceFlow id="F_P1_7" sourceRef="Eco_RecvRelease" targetRef="Eco_End"/>
+    <bpmn:sequenceFlow id="F_P1_8" sourceRef="Act_Start" targetRef="Act_Resolve"/>
+    <bpmn:sequenceFlow id="F_P1_9" sourceRef="Act_Resolve" targetRef="Act_GwResolve"/>
+    <bpmn:sequenceFlow id="F_P1_10" sourceRef="Act_GwResolve" targetRef="Act_ResolveErr" name="Missing/tampered">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">version == '' || !sha256_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_11" sourceRef="Act_GwResolve" targetRef="Act_SendScan" name="Verified"/>
+    <bpmn:sequenceFlow id="F_P1_12" sourceRef="Act_SendScan" targetRef="Act_RecvScan"/>
+    <bpmn:sequenceFlow id="F_P1_13" sourceRef="Act_RecvScan" targetRef="Act_GwStrict"/>
+    <bpmn:sequenceFlow id="F_P1_14" sourceRef="Act_GwStrict" targetRef="Act_Downgrade" name="NoAdapter soft">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">exit==2 &amp;&amp; no_adapter &amp;&amp; !strict</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_15" sourceRef="Act_GwStrict" targetRef="Act_GwSarif" name="Strict or other code"/>
+    <bpmn:sequenceFlow id="F_P1_16" sourceRef="Act_Downgrade" targetRef="Act_GwSarif"/>
+    <bpmn:sequenceFlow id="F_P1_17" sourceRef="Act_GwSarif" targetRef="Act_SarifUpload" name="Upload">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">upload_sarif &amp;&amp; sarif_exists</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_18" sourceRef="Act_GwSarif" targetRef="Act_GwComment" name="Skip"/>
+    <bpmn:sequenceFlow id="F_P1_19" sourceRef="Act_SarifUpload" targetRef="Act_GwComment"/>
+    <bpmn:sequenceFlow id="F_P1_20" sourceRef="Act_GwComment" targetRef="Act_CommentWarn" name="Findings &gt; 0">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">finding_count &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_21" sourceRef="Act_GwComment" targetRef="Act_CommentPass" name="count == 0"/>
+    <bpmn:sequenceFlow id="F_P1_22" sourceRef="Act_CommentPass" targetRef="Act_GwExit"/>
+    <bpmn:sequenceFlow id="F_P1_23" sourceRef="Act_CommentWarn" targetRef="Act_GwExit"/>
+    <bpmn:sequenceFlow id="F_P1_24" sourceRef="Act_GwExit" targetRef="Act_FailEnd" name="Non-zero">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">effective_exit != 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P1_25" sourceRef="Act_GwExit" targetRef="Act_PassEnd" name="Exit 0"/>
+    <bpmn:sequenceFlow id="F_P1_26" sourceRef="Cli_VscodeStart" targetRef="Cli_VscodeSend"/>
+    <bpmn:sequenceFlow id="F_P1_27" sourceRef="Cli_VscodeSend" targetRef="Cli_VscodeRecv"/>
+    <bpmn:sequenceFlow id="F_P1_28" sourceRef="Cli_VscodeRecv" targetRef="Cli_DiagMap"/>
+    <bpmn:sequenceFlow id="F_P1_29" sourceRef="Cli_DiagMap" targetRef="Cli_VscodeEnd"/>
+    <bpmn:sequenceFlow id="F_P1_30" sourceRef="Cli_McpStart" targetRef="Cli_McpSend"/>
+    <bpmn:sequenceFlow id="F_P1_31" sourceRef="Cli_McpSend" targetRef="Cli_McpRecv"/>
+    <bpmn:sequenceFlow id="F_P1_32" sourceRef="Cli_McpRecv" targetRef="Cli_McpEnd"/>
+  </bpmn:process>
+  <bpmn:process id="Process_StaticScanner" name="AgentShield CLI Dispatcher, Static Scanner, Discovery, Fix &amp; Certify" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Process_StaticScanner">
+      <bpmn:lane id="Lane_Stat_CLI" name="CLI Dispatch, Compile-Time Feature Gates &amp; 3-Caller Exit Mapper">
+        <bpmn:flowNodeRef>Stat_ClapStart</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_GwClap</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_CmdGw</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_CmdSetup</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_GwSetupOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_DispatchGuard</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_DispatchWrap</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_GwNoAdapter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_ExitMapper</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_GwCallerReply</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_EndEco</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_EndAct</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_EndVscode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Stat_RtHandoffEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Discovery" name="Local Client Discovery (cli::discovery private)">
+        <bpmn:flowNodeRef>Disc_GwUnix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Disc_Profiles</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Disc_Roots</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Disc_GwRootErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Disc_Parse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Disc_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Trust" name="Trust Boundary &amp; Policy Loader (trust.rs G1..G4)">
+        <bpmn:flowNodeRef>Trust_Resolve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Trust_GwTrusted</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Trust_DropTarget</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Trust_LoadCfg</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Trust_GwCfgErr</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Adapters" name="Walk &amp; 11 Adapters (walk.rs + MCP/OpenClaw/Hermes/Cursor/GPT + 6 Pipeline FW)">
+        <bpmn:flowNodeRef>Adp_Probe</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Adp_GwErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Adp_WarnSkip</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Adp_Walk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Adp_GwMore</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Adp_GwFound</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Parsers" name="Language-Dispatched Parsers (Python / TS / Shell / JSON Schema)">
+        <bpmn:flowNodeRef>Prs_GwLang</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_Python</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_TsParse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_Shell</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_JsonSchema</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_GwOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_DropSilent</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Prs_LangJoin</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Analysis" name="IR, Cross-File, Interprocedural &amp; Composite Toxic Flow">
+        <bpmn:flowNodeRef>Ana_CrossFile</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ana_IrBuild</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ana_Interproc</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ana_GwObs</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ana_Composite</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ana_SkipComp</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Rules" name="Rules (36 located + SHIELD-019 unlocated + Custom), Suppression &amp; Policy">
+        <bpmn:flowNodeRef>Rul_GwCustom</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_DropCustom</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_Execute</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_SuppressOverlap</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_BaselinePolicy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_GwBaseErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_GwExpires</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_KeepActive</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rul_GwVerdict</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Stat_Out" name="Outputs (Console/JSON/SARIF/HTML/Risk), Fix &amp; DSSE v2 Certify">
+        <bpmn:flowNodeRef>Out_Fix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Out_GwCmd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Out_Certify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Out_Render</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Out_GwRenderErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Out_Artifacts</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Stat_ClapStart" name="Receive CLI argv invocation">
+      <bpmn:outgoing>F_P2_1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_Stat_ClapStart"/>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Stat_GwClap" name="Clap parse / feature-compiled cmd?" default="F_P2_3">
+      <bpmn:incoming>F_P2_1</bpmn:incoming>
+      <bpmn:outgoing>F_P2_2</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_3</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Stat_CmdGw" name="Subcommand route" default="F_P2_23">
+      <bpmn:incoming>F_P2_3</bpmn:incoming>
+      <bpmn:outgoing>F_P2_4</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_9</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_11</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_13</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_15</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Stat_CmdSetup" name="init / ci install / suppress / list-suppressions / doctor / list-rules">
+      <bpmn:incoming>F_P2_4</bpmn:incoming>
+      <bpmn:outgoing>F_P2_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Stat_GwSetupOk" name="Setup outcome?" default="F_P2_8">
+      <bpmn:incoming>F_P2_5</bpmn:incoming>
+      <bpmn:outgoing>F_P2_6</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_7</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Stat_DispatchGuard" name="Dispatch to Runtime Guard">
+      <bpmn:incoming>F_P2_9</bpmn:incoming>
+      <bpmn:outgoing>F_P2_10</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:sendTask id="Stat_DispatchWrap" name="Dispatch to Egress Wrap">
+      <bpmn:incoming>F_P2_11</bpmn:incoming>
+      <bpmn:outgoing>F_P2_12</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:exclusiveGateway id="Stat_GwNoAdapter" name="NoAdapter command?" default="F_P2_41">
+      <bpmn:incoming>F_P2_38</bpmn:incoming>
+      <bpmn:outgoing>F_P2_39</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_40</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_41</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Stat_ExitMapper" name="Map static exit code (0/1/2; Guard/Wrap return directly)">
+      <bpmn:incoming>F_P2_2</bpmn:incoming>
+      <bpmn:incoming>F_P2_6</bpmn:incoming>
+      <bpmn:incoming>F_P2_7</bpmn:incoming>
+      <bpmn:incoming>F_P2_8</bpmn:incoming>
+      <bpmn:incoming>F_P2_14</bpmn:incoming>
+      <bpmn:incoming>F_P2_17</bpmn:incoming>
+      <bpmn:incoming>F_P2_20</bpmn:incoming>
+      <bpmn:incoming>F_P2_28</bpmn:incoming>
+      <bpmn:incoming>F_P2_39</bpmn:incoming>
+      <bpmn:incoming>F_P2_40</bpmn:incoming>
+      <bpmn:incoming>F_P2_41</bpmn:incoming>
+      <bpmn:incoming>F_P2_80</bpmn:incoming>
+      <bpmn:incoming>F_P2_82</bpmn:incoming>
+      <bpmn:incoming>F_P2_74</bpmn:incoming>
+      <bpmn:incoming>F_P2_75</bpmn:incoming>
+      <bpmn:outgoing>F_P2_76</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Stat_GwCallerReply" name="Route reply to caller" default="F_P2_79">
+      <bpmn:incoming>F_P2_76</bpmn:incoming>
+      <bpmn:outgoing>F_P2_77</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_78</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_79</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Stat_EndEco" name="Reply to Operator (0/1/2)">
+      <bpmn:incoming>F_P2_79</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Stat_EndEco"/>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Stat_EndAct" name="Reply to GitHub Action (SARIF + exit)">
+      <bpmn:incoming>F_P2_77</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Stat_EndAct"/>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Stat_EndVscode" name="Reply to VS Code / Python SDK (JSON + exit)">
+      <bpmn:incoming>F_P2_78</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Stat_EndVscode"/>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Stat_RtHandoffEnd" name="Delegated to Guard/Wrap pool">
+      <bpmn:incoming>F_P2_10</bpmn:incoming>
+      <bpmn:incoming>F_P2_12</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Disc_GwUnix" name="cfg(unix)?" default="F_P2_17">
+      <bpmn:incoming>F_P2_15</bpmn:incoming>
+      <bpmn:outgoing>F_P2_16</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Disc_Profiles" name="Open profile roots (NOFOLLOW; soft diag)">
+      <bpmn:incoming>F_P2_16</bpmn:incoming>
+      <bpmn:outgoing>F_P2_18</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Disc_Roots" name="Open explicit --root">
+      <bpmn:incoming>F_P2_18</bpmn:incoming>
+      <bpmn:outgoing>F_P2_19</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Disc_GwRootErr" name="Explicit --root ok?" default="F_P2_21">
+      <bpmn:incoming>F_P2_19</bpmn:incoming>
+      <bpmn:outgoing>F_P2_20</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_21</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Disc_Parse" name="Candidate safe-open, inode dedupe &amp; envelope">
+      <bpmn:incoming>F_P2_21</bpmn:incoming>
+      <bpmn:outgoing>F_P2_22</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Disc_End" name="Emit discovery/v1 JSON (exit 0)">
+      <bpmn:incoming>F_P2_22</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Disc_End"/>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Trust_Resolve" name="resolve_scan_policy (G1..G4)">
+      <bpmn:incoming>F_P2_23</bpmn:incoming>
+      <bpmn:outgoing>F_P2_24</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Trust_GwTrusted" name="Explicit config or --trust-target-config?" default="F_P2_26">
+      <bpmn:incoming>F_P2_24</bpmn:incoming>
+      <bpmn:outgoing>F_P2_25</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_26</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Trust_DropTarget" name="Ignore target .agentshield.toml">
+      <bpmn:incoming>F_P2_26</bpmn:incoming>
+      <bpmn:outgoing>F_P2_30</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:serviceTask id="Trust_LoadCfg" name="Config::load + validate rules/suppressions">
+      <bpmn:incoming>F_P2_25</bpmn:incoming>
+      <bpmn:outgoing>F_P2_27</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Trust_GwCfgErr" name="Config valid?" default="F_P2_29">
+      <bpmn:incoming>F_P2_27</bpmn:incoming>
+      <bpmn:outgoing>F_P2_28</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_29</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Adp_Probe" name="Probe next adapter (1..11)">
+      <bpmn:incoming>F_P2_29</bpmn:incoming>
+      <bpmn:incoming>F_P2_30</bpmn:incoming>
+      <bpmn:incoming>F_P2_36</bpmn:incoming>
+      <bpmn:outgoing>F_P2_31</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Adp_GwErr" name="Adapter load ok?" default="F_P2_33">
+      <bpmn:incoming>F_P2_31</bpmn:incoming>
+      <bpmn:outgoing>F_P2_32</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_33</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Adp_WarnSkip" name="tracing::warn &amp; skip (no coverage)">
+      <bpmn:incoming>F_P2_32</bpmn:incoming>
+      <bpmn:outgoing>F_P2_34</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:serviceTask id="Adp_Walk" name="walk.rs (&lt;=512 depth, &lt;=8MiB, gitfile)">
+      <bpmn:incoming>F_P2_33</bpmn:incoming>
+      <bpmn:outgoing>F_P2_35</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecOut_Adp_Walk">
+        <bpmn:dataOutput id="DataOut_Adp_Walk"/>
+        <bpmn:inputSet id="InSetOut_Adp_Walk"/>
+        <bpmn:outputSet id="OutSet_Adp_Walk">
+          <bpmn:dataOutputRefs>DataOut_Adp_Walk</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="Assoc_Walk_Cov">
+        <bpmn:sourceRef>DataOut_Adp_Walk</bpmn:sourceRef>
+        <bpmn:targetRef>DS_CoverageRecorder</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Adp_GwMore" name="More adapters?" default="F_P2_37">
+      <bpmn:incoming>F_P2_34</bpmn:incoming>
+      <bpmn:incoming>F_P2_35</bpmn:incoming>
+      <bpmn:outgoing>F_P2_36</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_37</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Adp_GwFound" name="ScanTargets non-empty?" default="F_P2_42">
+      <bpmn:incoming>F_P2_37</bpmn:incoming>
+      <bpmn:outgoing>F_P2_38</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_42</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Prs_GwLang" name="Select parser by file Language" default="F_P2_85">
+      <bpmn:incoming>F_P2_42</bpmn:incoming>
+      <bpmn:incoming>F_P2_87</bpmn:incoming>
+      <bpmn:outgoing>F_P2_43</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_44</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_45</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_84</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_85</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Prs_Python" name="Python: mask docstrings, Path IO, Popen fix">
+      <bpmn:incoming>F_P2_43</bpmn:incoming>
+      <bpmn:outgoing>F_P2_46</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Prs_TsParse" name="TS: ast+fallback; cfg(typescript) scoped/FsBindings">
+      <bpmn:incoming>F_P2_44</bpmn:incoming>
+      <bpmn:outgoing>F_P2_47</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Prs_Shell" name="Shell: quote/position parser">
+      <bpmn:incoming>F_P2_45</bpmn:incoming>
+      <bpmn:outgoing>F_P2_48</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Prs_JsonSchema" name="JSON Schema parser">
+      <bpmn:incoming>F_P2_84</bpmn:incoming>
+      <bpmn:outgoing>F_P2_86</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Prs_GwOk" name="Parse succeeded?" default="F_P2_50">
+      <bpmn:incoming>F_P2_46</bpmn:incoming>
+      <bpmn:incoming>F_P2_47</bpmn:incoming>
+      <bpmn:incoming>F_P2_48</bpmn:incoming>
+      <bpmn:incoming>F_P2_86</bpmn:incoming>
+      <bpmn:outgoing>F_P2_49</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_50</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Prs_DropSilent" name="Drop file silently (no coverage)">
+      <bpmn:incoming>F_P2_85</bpmn:incoming>
+      <bpmn:incoming>F_P2_49</bpmn:incoming>
+      <bpmn:outgoing>F_P2_51</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Prs_LangJoin" name="Collect ParsedFile; more target files?" default="F_P2_52">
+      <bpmn:incoming>F_P2_50</bpmn:incoming>
+      <bpmn:incoming>F_P2_51</bpmn:incoming>
+      <bpmn:outgoing>F_P2_87</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_52</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Ana_CrossFile" name="mark_entry_points + apply_cross_file_sanitization">
+      <bpmn:incoming>F_P2_52</bpmn:incoming>
+      <bpmn:outgoing>F_P2_53</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Ana_IrBuild" name="build_data_surface, TaintBuilder &amp; Cap projection">
+      <bpmn:incoming>F_P2_53</bpmn:incoming>
+      <bpmn:outgoing>F_P2_54</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Ana_Interproc" name="Interprocedural call-graph (depth 16)">
+      <bpmn:incoming>F_P2_54</bpmn:incoming>
+      <bpmn:outgoing>F_P2_55</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Ana_GwObs" name="observation_complete?" default="F_P2_57">
+      <bpmn:incoming>F_P2_55</bpmn:incoming>
+      <bpmn:outgoing>F_P2_56</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_57</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Ana_Composite" name="compute_composite_flows (SHIELD-020)">
+      <bpmn:incoming>F_P2_56</bpmn:incoming>
+      <bpmn:outgoing>F_P2_58</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:task id="Ana_SkipComp" name="Skip SHIELD-020 (fail-open empty flows)">
+      <bpmn:incoming>F_P2_57</bpmn:incoming>
+      <bpmn:outgoing>F_P2_59</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Rul_GwCustom" name="Custom rules valid?" default="F_P2_61">
+      <bpmn:incoming>F_P2_58</bpmn:incoming>
+      <bpmn:incoming>F_P2_59</bpmn:incoming>
+      <bpmn:outgoing>F_P2_60</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_61</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Rul_DropCustom" name="Drop malformed rule file silently (fail-open)">
+      <bpmn:incoming>F_P2_60</bpmn:incoming>
+      <bpmn:outgoing>F_P2_62</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:serviceTask id="Rul_Execute" name="Sequential builtin + context + custom detectors">
+      <bpmn:incoming>F_P2_61</bpmn:incoming>
+      <bpmn:incoming>F_P2_62</bpmn:incoming>
+      <bpmn:outgoing>F_P2_63</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rul_SuppressOverlap" name="OVERLAPPING_RULE_PAIRS &amp; v2 fingerprints">
+      <bpmn:incoming>F_P2_63</bpmn:incoming>
+      <bpmn:outgoing>F_P2_64</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rul_BaselinePolicy" name="Baseline filter &amp; fail_on verdict eval">
+      <bpmn:incoming>F_P2_64</bpmn:incoming>
+      <bpmn:outgoing>F_P2_65</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rul_GwBaseErr" name="Baseline load ok?" default="F_P2_81">
+      <bpmn:incoming>F_P2_65</bpmn:incoming>
+      <bpmn:outgoing>F_P2_80</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_81</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Rul_GwExpires" name="Suppression expires valid?" default="F_P2_67">
+      <bpmn:incoming>F_P2_81</bpmn:incoming>
+      <bpmn:outgoing>F_P2_66</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_67</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Rul_KeepActive" name="Keep suppression active forever (fail-open)">
+      <bpmn:incoming>F_P2_66</bpmn:incoming>
+      <bpmn:outgoing>F_P2_68</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Rul_GwVerdict" name="PolicyVerdict.pass?" default="F_P2_75">
+      <bpmn:incoming>F_P2_71</bpmn:incoming>
+      <bpmn:incoming>F_P2_73</bpmn:incoming>
+      <bpmn:outgoing>F_P2_74</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_75</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Out_Fix" name="agentshield fix: deterministic patches">
+      <bpmn:incoming>F_P2_13</bpmn:incoming>
+      <bpmn:outgoing>F_P2_14</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Out_GwCmd" name="Certify vs Scan output?" default="F_P2_70">
+      <bpmn:incoming>F_P2_67</bpmn:incoming>
+      <bpmn:incoming>F_P2_68</bpmn:incoming>
+      <bpmn:outgoing>F_P2_69</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_70</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Out_Certify" name="agentshield certify (unsigned or Ed25519 DSSE v2)">
+      <bpmn:incoming>F_P2_69</bpmn:incoming>
+      <bpmn:outgoing>F_P2_71</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Out_Render" name="Render Console/JSON(+coverage+risk)/SARIF(+1)/HTML">
+      <bpmn:incoming>F_P2_70</bpmn:incoming>
+      <bpmn:outgoing>F_P2_72</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpec_Out_Render">
+        <bpmn:dataInput id="DataIn_Out_Render"/>
+        <bpmn:inputSet id="InSet_Out_Render">
+          <bpmn:dataInputRefs>DataIn_Out_Render</bpmn:dataInputRefs>
+        </bpmn:inputSet>
+        <bpmn:outputSet id="OutSetIn_Out_Render"/>
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="Assoc_Cov_Render">
+        <bpmn:sourceRef>DS_CoverageRecorder</bpmn:sourceRef>
+        <bpmn:targetRef>DataIn_Out_Render</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Out_GwRenderErr" name="Render/IO ok?" default="F_P2_83">
+      <bpmn:incoming>F_P2_72</bpmn:incoming>
+      <bpmn:outgoing>F_P2_82</bpmn:outgoing>
+      <bpmn:outgoing>F_P2_83</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Out_Artifacts" name="Write --write-baseline / --emit-egress-policy">
+      <bpmn:incoming>F_P2_83</bpmn:incoming>
+      <bpmn:outgoing>F_P2_73</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecOut_Out_Artifacts">
+        <bpmn:dataOutput id="DataOut_Out_Artifacts"/>
+        <bpmn:inputSet id="InSetOut_Out_Artifacts"/>
+        <bpmn:outputSet id="OutSet_Out_Artifacts">
+          <bpmn:dataOutputRefs>DataOut_Out_Artifacts</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="Assoc_Artifacts_EgressPol">
+        <bpmn:sourceRef>DataOut_Out_Artifacts</bpmn:sourceRef>
+        <bpmn:targetRef>DS_EgressPolicy_Out</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="F_P2_1" sourceRef="Stat_ClapStart" targetRef="Stat_GwClap"/>
+    <bpmn:sequenceFlow id="F_P2_2" sourceRef="Stat_GwClap" targetRef="Stat_ExitMapper" name="Help(0)/ParseErr(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">clap_early_exit</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_3" sourceRef="Stat_GwClap" targetRef="Stat_CmdGw" name="Valid"/>
+    <bpmn:sequenceFlow id="F_P2_4" sourceRef="Stat_CmdGw" targetRef="Stat_CmdSetup" name="Setup/Doctor">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd in setup_cmds</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_5" sourceRef="Stat_CmdSetup" targetRef="Stat_GwSetupOk"/>
+    <bpmn:sequenceFlow id="F_P2_6" sourceRef="Stat_GwSetupOk" targetRef="Stat_ExitMapper" name="Refused(1)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">overwrite_refused</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_7" sourceRef="Stat_GwSetupOk" targetRef="Stat_ExitMapper" name="Err(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">setup_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_8" sourceRef="Stat_GwSetupOk" targetRef="Stat_ExitMapper" name="Ok(0)"/>
+    <bpmn:sequenceFlow id="F_P2_9" sourceRef="Stat_CmdGw" targetRef="Stat_DispatchGuard" name="Guard">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Guard &amp;&amp; cfg(runtime-guard)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_10" sourceRef="Stat_DispatchGuard" targetRef="Stat_RtHandoffEnd"/>
+    <bpmn:sequenceFlow id="F_P2_11" sourceRef="Stat_CmdGw" targetRef="Stat_DispatchWrap" name="Wrap">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Wrap &amp;&amp; cfg(runtime)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_12" sourceRef="Stat_DispatchWrap" targetRef="Stat_RtHandoffEnd"/>
+    <bpmn:sequenceFlow id="F_P2_13" sourceRef="Stat_CmdGw" targetRef="Out_Fix" name="Fix">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Fix</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_14" sourceRef="Out_Fix" targetRef="Stat_ExitMapper" name="Always 0"/>
+    <bpmn:sequenceFlow id="F_P2_15" sourceRef="Stat_CmdGw" targetRef="Disc_GwUnix" name="Discover">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Discover</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_16" sourceRef="Disc_GwUnix" targetRef="Disc_Profiles" name="Unix">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cfg(unix)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_17" sourceRef="Disc_GwUnix" targetRef="Stat_ExitMapper" name="Non-Unix Err(2)?"/>
+    <bpmn:sequenceFlow id="F_P2_18" sourceRef="Disc_Profiles" targetRef="Disc_Roots"/>
+    <bpmn:sequenceFlow id="F_P2_19" sourceRef="Disc_Roots" targetRef="Disc_GwRootErr"/>
+    <bpmn:sequenceFlow id="F_P2_20" sourceRef="Disc_GwRootErr" targetRef="Stat_ExitMapper" name="Root Err(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">root_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_21" sourceRef="Disc_GwRootErr" targetRef="Disc_Parse" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_22" sourceRef="Disc_Parse" targetRef="Disc_End"/>
+    <bpmn:sequenceFlow id="F_P2_23" sourceRef="Stat_CmdGw" targetRef="Trust_Resolve" name="Scan/Certify"/>
+    <bpmn:sequenceFlow id="F_P2_24" sourceRef="Trust_Resolve" targetRef="Trust_GwTrusted"/>
+    <bpmn:sequenceFlow id="F_P2_25" sourceRef="Trust_GwTrusted" targetRef="Trust_LoadCfg" name="Trusted">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">explicit || trust_target_config</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_26" sourceRef="Trust_GwTrusted" targetRef="Trust_DropTarget" name="Untrusted"/>
+    <bpmn:sequenceFlow id="F_P2_27" sourceRef="Trust_LoadCfg" targetRef="Trust_GwCfgErr"/>
+    <bpmn:sequenceFlow id="F_P2_28" sourceRef="Trust_GwCfgErr" targetRef="Stat_ExitMapper" name="Cfg Err(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cfg_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_29" sourceRef="Trust_GwCfgErr" targetRef="Adp_Probe" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_30" sourceRef="Trust_DropTarget" targetRef="Adp_Probe"/>
+    <bpmn:sequenceFlow id="F_P2_31" sourceRef="Adp_Probe" targetRef="Adp_GwErr"/>
+    <bpmn:sequenceFlow id="F_P2_32" sourceRef="Adp_GwErr" targetRef="Adp_WarnSkip" name="Fail">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">adapter_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_33" sourceRef="Adp_GwErr" targetRef="Adp_Walk" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_34" sourceRef="Adp_WarnSkip" targetRef="Adp_GwMore"/>
+    <bpmn:sequenceFlow id="F_P2_35" sourceRef="Adp_Walk" targetRef="Adp_GwMore"/>
+    <bpmn:sequenceFlow id="F_P2_36" sourceRef="Adp_GwMore" targetRef="Adp_Probe" name="Next">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">has_next_adapter</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_37" sourceRef="Adp_GwMore" targetRef="Adp_GwFound" name="Done"/>
+    <bpmn:sequenceFlow id="F_P2_38" sourceRef="Adp_GwFound" targetRef="Stat_GwNoAdapter" name="Empty">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">targets.is_empty()</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_39" sourceRef="Stat_GwNoAdapter" targetRef="Stat_ExitMapper" name="scan --explain(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Scan &amp;&amp; explain</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_40" sourceRef="Stat_GwNoAdapter" targetRef="Stat_ExitMapper" name="quickstart(0?)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Quickstart</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_41" sourceRef="Stat_GwNoAdapter" targetRef="Stat_ExitMapper" name="Scan Err(2)"/>
+    <bpmn:sequenceFlow id="F_P2_42" sourceRef="Adp_GwFound" targetRef="Prs_GwLang" name="Matched"/>
+    <bpmn:sequenceFlow id="F_P2_43" sourceRef="Prs_GwLang" targetRef="Prs_Python" name="Python">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">lang == Python</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_44" sourceRef="Prs_GwLang" targetRef="Prs_TsParse" name="JS/TS">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">lang == TypeScript</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_45" sourceRef="Prs_GwLang" targetRef="Prs_Shell" name="Shell">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">lang == Shell</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_84" sourceRef="Prs_GwLang" targetRef="Prs_JsonSchema" name="JSON Schema">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">lang == JsonSchema</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_85" sourceRef="Prs_GwLang" targetRef="Prs_DropSilent" name="Unsupported/other"/>
+    <bpmn:sequenceFlow id="F_P2_46" sourceRef="Prs_Python" targetRef="Prs_GwOk"/>
+    <bpmn:sequenceFlow id="F_P2_47" sourceRef="Prs_TsParse" targetRef="Prs_GwOk"/>
+    <bpmn:sequenceFlow id="F_P2_48" sourceRef="Prs_Shell" targetRef="Prs_GwOk"/>
+    <bpmn:sequenceFlow id="F_P2_86" sourceRef="Prs_JsonSchema" targetRef="Prs_GwOk"/>
+    <bpmn:sequenceFlow id="F_P2_49" sourceRef="Prs_GwOk" targetRef="Prs_DropSilent" name="Err/None">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">parse_failed</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_50" sourceRef="Prs_GwOk" targetRef="Prs_LangJoin" name="Parsed"/>
+    <bpmn:sequenceFlow id="F_P2_51" sourceRef="Prs_DropSilent" targetRef="Prs_LangJoin"/>
+    <bpmn:sequenceFlow id="F_P2_87" sourceRef="Prs_LangJoin" targetRef="Prs_GwLang" name="Next file">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">has_next_file</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_52" sourceRef="Prs_LangJoin" targetRef="Ana_CrossFile" name="All files parsed"/>
+    <bpmn:sequenceFlow id="F_P2_53" sourceRef="Ana_CrossFile" targetRef="Ana_IrBuild"/>
+    <bpmn:sequenceFlow id="F_P2_54" sourceRef="Ana_IrBuild" targetRef="Ana_Interproc"/>
+    <bpmn:sequenceFlow id="F_P2_55" sourceRef="Ana_Interproc" targetRef="Ana_GwObs"/>
+    <bpmn:sequenceFlow id="F_P2_56" sourceRef="Ana_GwObs" targetRef="Ana_Composite" name="Complete">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">observation_complete</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_57" sourceRef="Ana_GwObs" targetRef="Ana_SkipComp" name="Incomplete"/>
+    <bpmn:sequenceFlow id="F_P2_58" sourceRef="Ana_Composite" targetRef="Rul_GwCustom"/>
+    <bpmn:sequenceFlow id="F_P2_59" sourceRef="Ana_SkipComp" targetRef="Rul_GwCustom"/>
+    <bpmn:sequenceFlow id="F_P2_60" sourceRef="Rul_GwCustom" targetRef="Rul_DropCustom" name="Bad rule">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">custom_rule_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_61" sourceRef="Rul_GwCustom" targetRef="Rul_Execute" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_62" sourceRef="Rul_DropCustom" targetRef="Rul_Execute"/>
+    <bpmn:sequenceFlow id="F_P2_63" sourceRef="Rul_Execute" targetRef="Rul_SuppressOverlap"/>
+    <bpmn:sequenceFlow id="F_P2_64" sourceRef="Rul_SuppressOverlap" targetRef="Rul_BaselinePolicy"/>
+    <bpmn:sequenceFlow id="F_P2_65" sourceRef="Rul_BaselinePolicy" targetRef="Rul_GwBaseErr"/>
+    <bpmn:sequenceFlow id="F_P2_80" sourceRef="Rul_GwBaseErr" targetRef="Stat_ExitMapper" name="Baseline Err(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">baseline_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_81" sourceRef="Rul_GwBaseErr" targetRef="Rul_GwExpires" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_66" sourceRef="Rul_GwExpires" targetRef="Rul_KeepActive" name="Unparsable expires">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!expires_valid</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_67" sourceRef="Rul_GwExpires" targetRef="Out_GwCmd" name="Evaluated"/>
+    <bpmn:sequenceFlow id="F_P2_68" sourceRef="Rul_KeepActive" targetRef="Out_GwCmd"/>
+    <bpmn:sequenceFlow id="F_P2_69" sourceRef="Out_GwCmd" targetRef="Out_Certify" name="Certify">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == Certify</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_70" sourceRef="Out_GwCmd" targetRef="Out_Render" name="Scan/Quickstart"/>
+    <bpmn:sequenceFlow id="F_P2_71" sourceRef="Out_Certify" targetRef="Rul_GwVerdict"/>
+    <bpmn:sequenceFlow id="F_P2_72" sourceRef="Out_Render" targetRef="Out_GwRenderErr"/>
+    <bpmn:sequenceFlow id="F_P2_82" sourceRef="Out_GwRenderErr" targetRef="Stat_ExitMapper" name="Render Err(2)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">render_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_83" sourceRef="Out_GwRenderErr" targetRef="Out_Artifacts" name="Ok"/>
+    <bpmn:sequenceFlow id="F_P2_73" sourceRef="Out_Artifacts" targetRef="Rul_GwVerdict"/>
+    <bpmn:sequenceFlow id="F_P2_74" sourceRef="Rul_GwVerdict" targetRef="Stat_ExitMapper" name="Fail -&gt; 1">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!verdict.pass</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_75" sourceRef="Rul_GwVerdict" targetRef="Stat_ExitMapper" name="Pass -&gt; 0"/>
+    <bpmn:sequenceFlow id="F_P2_76" sourceRef="Stat_ExitMapper" targetRef="Stat_GwCallerReply"/>
+    <bpmn:sequenceFlow id="F_P2_77" sourceRef="Stat_GwCallerReply" targetRef="Stat_EndAct" name="Action caller">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">caller == github_action</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_78" sourceRef="Stat_GwCallerReply" targetRef="Stat_EndVscode" name="VS Code / SDK">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">caller == vscode_or_sdk</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P2_79" sourceRef="Stat_GwCallerReply" targetRef="Stat_EndEco" name="CLI operator"/>
+    <bpmn:dataStoreReference id="DS_CoverageRecorder" name="CoverageRecorder" dataStoreRef="DataStore_CoverageRecorder"/>
+    <bpmn:dataStoreReference id="DS_EgressPolicy_Out" name="Egress Policy TOML" dataStoreRef="DataStore_EgressPolicy"/>
+    <bpmn:textAnnotation id="Annot_TrustLeak">
+      <bpmn:text>Trust note: relative custom_dir resolves on scan_root; quickstart/suppress force trust=true</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Trust_Annot" sourceRef="Trust_GwTrusted" targetRef="Annot_TrustLeak"/>
+    <bpmn:textAnnotation id="Annot_RulesGap">
+      <bpmn:text>36 located rules + SHIELD-019 unlocated; SHIELD-008 omitted from SARIF yet fails fail_on</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Rules_Annot" sourceRef="Rul_Execute" targetRef="Annot_RulesGap"/>
+    <bpmn:textAnnotation id="Annot_BaselineOrder">
+      <bpmn:text>Order: baseline filter runs before --write-baseline</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_BaseOrder_Annot" sourceRef="Rul_BaselinePolicy" targetRef="Annot_BaselineOrder"/>
+    <bpmn:textAnnotation id="Annot_DoctorTrust">
+      <bpmn:text>doctor reads target/.agentshield.toml directly (src/doctor.rs:37)</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Doctor_Annot" sourceRef="Stat_CmdSetup" targetRef="Annot_DoctorTrust"/>
+  </bpmn:process>
+  <bpmn:process id="Process_RuntimeGuard" name="Runtime Guard &amp; MCP Proxy (Stdin, Stdio &amp; Streamable HTTP/SSE)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Process_RuntimeGuard">
+      <bpmn:lane id="Lane_Rt_Stdin" name="Guard Stdin Mode (runtime-guard)">
+        <bpmn:flowNodeRef>Rt_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwFeature</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_CfgErrEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinRead</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdinParse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinErrEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinEval</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdinVerdict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinOkEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdinBlkEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Rt_Stdio" name="MCP Stdio Line &amp; Bidirectional Bridge Proxy (runtime-guard)">
+        <bpmn:flowNodeRef>Rt_StdioSpawn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioNext</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioEval</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdioDec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioFwd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioBlock</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdioMore</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwStdioExit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioBlkEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_StdioChildEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Rt_Http" name="HTTP/SSE &amp; Streamable HTTP /mcp Reverse Proxy (runtime + runtime-guard)">
+        <bpmn:flowNodeRef>Rt_HttpAccept</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpIngress</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwHttpValid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpReject</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpRawFwd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpDecide</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_GwHttpDec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpFwdSse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpBlkReply</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rt_HttpEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Rt_Start" name="Receive guard command">
+      <bpmn:outgoing>F_P3_1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_Start"/>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Rt_GwFeature" name="listen+target without runtime?" default="F_P3_3">
+      <bpmn:incoming>F_P3_1</bpmn:incoming>
+      <bpmn:outgoing>F_P3_2</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_3</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rt_CfgErrEnd" name="Err(Config) -&gt; exit 2 (error.rs:42)">
+      <bpmn:incoming>F_P3_2</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_CfgErrEnd"/>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Rt_GwMode" name="(listen &amp; target) &gt; mcp_proxy &gt; stdin" default="F_P3_6">
+      <bpmn:incoming>F_P3_3</bpmn:incoming>
+      <bpmn:outgoing>F_P3_4</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_5</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_StdinRead" name="Read &lt;=1MiB RuntimeEvent JSON">
+      <bpmn:incoming>F_P3_6</bpmn:incoming>
+      <bpmn:outgoing>F_P3_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwStdinParse" name="JSON &lt;=1MiB &amp; valid UTF-8?" default="F_P3_9">
+      <bpmn:incoming>F_P3_7</bpmn:incoming>
+      <bpmn:outgoing>F_P3_8</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_9</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rt_StdinErrEnd" name="Emit INVALID-INPUT; exit 3 (runtime.rs:53,299)">
+      <bpmn:incoming>F_P3_8</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_StdinErrEnd"/>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Rt_StdinEval" name="evaluate_runtime_event + redact_secrets">
+      <bpmn:incoming>F_P3_9</bpmn:incoming>
+      <bpmn:outgoing>F_P3_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwStdinVerdict" name="Verdict == Block?" default="F_P3_12">
+      <bpmn:incoming>F_P3_10</bpmn:incoming>
+      <bpmn:outgoing>F_P3_11</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_12</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rt_StdinOkEnd" name="Emit JSON; exit 0">
+      <bpmn:incoming>F_P3_12</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_StdinOkEnd"/>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Rt_StdinBlkEnd" name="Emit JSON; exit 3">
+      <bpmn:incoming>F_P3_11</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_StdinBlkEnd"/>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Rt_StdioSpawn" name="Spawn server (-- cmd) &amp; redact stdout">
+      <bpmn:incoming>F_P3_5</bpmn:incoming>
+      <bpmn:outgoing>F_P3_13</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_StdioNext" name="Next stdin line / batch">
+      <bpmn:incoming>F_P3_13</bpmn:incoming>
+      <bpmn:incoming>F_P3_20</bpmn:incoming>
+      <bpmn:outgoing>F_P3_14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Rt_StdioEval" name="Inspect &lt;=1MiB JSON / batch via decide()">
+      <bpmn:incoming>F_P3_14</bpmn:incoming>
+      <bpmn:outgoing>F_P3_15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwStdioDec" name="ProxyDecision Block?" default="F_P3_17">
+      <bpmn:incoming>F_P3_15</bpmn:incoming>
+      <bpmn:outgoing>F_P3_16</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Rt_StdioFwd" name="Forward or emit {forward}">
+      <bpmn:incoming>F_P3_17</bpmn:incoming>
+      <bpmn:outgoing>F_P3_18</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Rt_StdioBlock" name="Emit -32001 JSON-RPC on stdout &amp; flag block">
+      <bpmn:incoming>F_P3_16</bpmn:incoming>
+      <bpmn:outgoing>F_P3_19</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Rt_GwStdioMore" name="Stdin EOF?" default="F_P3_21">
+      <bpmn:incoming>F_P3_18</bpmn:incoming>
+      <bpmn:incoming>F_P3_19</bpmn:incoming>
+      <bpmn:outgoing>F_P3_20</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_21</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="Rt_GwStdioExit" name="Any call blocked?" default="F_P3_23">
+      <bpmn:incoming>F_P3_21</bpmn:incoming>
+      <bpmn:outgoing>F_P3_22</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rt_StdioBlkEnd" name="Exit 3 (GUARD_BLOCK_EXIT)">
+      <bpmn:incoming>F_P3_22</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_StdioBlkEnd"/>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="Rt_StdioChildEnd" name="Exit 0 (line) or child code">
+      <bpmn:incoming>F_P3_23</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_StdioChildEnd"/>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Rt_HttpAccept" name="Accept TCP vs shutdown?" default="F_P3_25">
+      <bpmn:incoming>F_P3_4</bpmn:incoming>
+      <bpmn:incoming>F_P3_33</bpmn:incoming>
+      <bpmn:incoming>F_P3_34</bpmn:incoming>
+      <bpmn:incoming>F_P3_35</bpmn:incoming>
+      <bpmn:incoming>F_P3_36</bpmn:incoming>
+      <bpmn:outgoing>F_P3_24</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_25</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:receiveTask id="Rt_HttpIngress" name="Receive HTTP req; RFC 9112 (TE/CL/10MiB types.rs:13) + Origin + Session">
+      <bpmn:incoming>F_P3_25</bpmn:incoming>
+      <bpmn:outgoing>F_P3_26</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:exclusiveGateway id="Rt_GwHttpValid" name="Ingress valid &amp; method?" default="F_P3_29">
+      <bpmn:incoming>F_P3_26</bpmn:incoming>
+      <bpmn:outgoing>F_P3_27</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_28</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_29</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Rt_HttpReject" name="Reply 400/403/405/413 (no audit on bad line/413)">
+      <bpmn:incoming>F_P3_27</bpmn:incoming>
+      <bpmn:outgoing>F_P3_35</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:sendTask id="Rt_HttpRawFwd" name="Forward bodyless GET/HEAD/OPT/DEL upstream &amp; reply">
+      <bpmn:incoming>F_P3_28</bpmn:incoming>
+      <bpmn:outgoing>F_P3_36</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:serviceTask id="Rt_HttpDecide" name="decide() batch/single &amp; audit (none rule_id)">
+      <bpmn:incoming>F_P3_29</bpmn:incoming>
+      <bpmn:outgoing>F_P3_30</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rt_GwHttpDec" name="POST decision Block?" default="F_P3_32">
+      <bpmn:incoming>F_P3_30</bpmn:incoming>
+      <bpmn:outgoing>F_P3_31</bpmn:outgoing>
+      <bpmn:outgoing>F_P3_32</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Rt_HttpFwdSse" name="Forward upstream, track sessions &amp; redact chunked SSE">
+      <bpmn:incoming>F_P3_32</bpmn:incoming>
+      <bpmn:outgoing>F_P3_33</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:sendTask id="Rt_HttpBlkReply" name="Return 200 (-32001) or 202 Accepted">
+      <bpmn:incoming>F_P3_31</bpmn:incoming>
+      <bpmn:outgoing>F_P3_34</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="Rt_HttpEnd" name="Listener shutdown (SIGINT; exit 0)">
+      <bpmn:incoming>F_P3_24</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rt_HttpEnd"/>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_P3_1" sourceRef="Rt_Start" targetRef="Rt_GwFeature"/>
+    <bpmn:sequenceFlow id="F_P3_2" sourceRef="Rt_GwFeature" targetRef="Rt_CfgErrEnd" name="runtime off">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">listen_target &amp;&amp; !cfg(runtime)</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_3" sourceRef="Rt_GwFeature" targetRef="Rt_GwMode" name="Compiled"/>
+    <bpmn:sequenceFlow id="F_P3_4" sourceRef="Rt_GwMode" targetRef="Rt_HttpAccept" name="listen &amp; target">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">listen.is_some() &amp;&amp; target.is_some()</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_5" sourceRef="Rt_GwMode" targetRef="Rt_StdioSpawn" name="mcp_proxy only">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mcp_proxy &amp;&amp; !(listen.is_some() &amp;&amp; target.is_some())</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_6" sourceRef="Rt_GwMode" targetRef="Rt_StdinRead" name="stdin (incl. lone listen/target)"/>
+    <bpmn:sequenceFlow id="F_P3_7" sourceRef="Rt_StdinRead" targetRef="Rt_GwStdinParse"/>
+    <bpmn:sequenceFlow id="F_P3_8" sourceRef="Rt_GwStdinParse" targetRef="Rt_StdinErrEnd" name="Bad/&gt;1MiB">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!valid_json_or_size</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_9" sourceRef="Rt_GwStdinParse" targetRef="Rt_StdinEval" name="Valid"/>
+    <bpmn:sequenceFlow id="F_P3_10" sourceRef="Rt_StdinEval" targetRef="Rt_GwStdinVerdict"/>
+    <bpmn:sequenceFlow id="F_P3_11" sourceRef="Rt_GwStdinVerdict" targetRef="Rt_StdinBlkEnd" name="Block">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">verdict == Block</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_12" sourceRef="Rt_GwStdinVerdict" targetRef="Rt_StdinOkEnd" name="Allow/Warn"/>
+    <bpmn:sequenceFlow id="F_P3_13" sourceRef="Rt_StdioSpawn" targetRef="Rt_StdioNext"/>
+    <bpmn:sequenceFlow id="F_P3_14" sourceRef="Rt_StdioNext" targetRef="Rt_StdioEval"/>
+    <bpmn:sequenceFlow id="F_P3_15" sourceRef="Rt_StdioEval" targetRef="Rt_GwStdioDec"/>
+    <bpmn:sequenceFlow id="F_P3_16" sourceRef="Rt_GwStdioDec" targetRef="Rt_StdioBlock" name="Block">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">blocked</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_17" sourceRef="Rt_GwStdioDec" targetRef="Rt_StdioFwd" name="Allow"/>
+    <bpmn:sequenceFlow id="F_P3_18" sourceRef="Rt_StdioFwd" targetRef="Rt_GwStdioMore"/>
+    <bpmn:sequenceFlow id="F_P3_19" sourceRef="Rt_StdioBlock" targetRef="Rt_GwStdioMore"/>
+    <bpmn:sequenceFlow id="F_P3_20" sourceRef="Rt_GwStdioMore" targetRef="Rt_StdioNext" name="Continue">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!eof</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_21" sourceRef="Rt_GwStdioMore" targetRef="Rt_GwStdioExit" name="EOF"/>
+    <bpmn:sequenceFlow id="F_P3_22" sourceRef="Rt_GwStdioExit" targetRef="Rt_StdioBlkEnd" name="Any blocked (3)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">any_blocked</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_23" sourceRef="Rt_GwStdioExit" targetRef="Rt_StdioChildEnd" name="Clean"/>
+    <bpmn:sequenceFlow id="F_P3_24" sourceRef="Rt_HttpAccept" targetRef="Rt_HttpEnd" name="Shutdown">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">shutdown</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_25" sourceRef="Rt_HttpAccept" targetRef="Rt_HttpIngress" name="Accept conn"/>
+    <bpmn:sequenceFlow id="F_P3_26" sourceRef="Rt_HttpIngress" targetRef="Rt_GwHttpValid"/>
+    <bpmn:sequenceFlow id="F_P3_27" sourceRef="Rt_GwHttpValid" targetRef="Rt_HttpReject" name="Rejected">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">ingress_rejected</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_28" sourceRef="Rt_GwHttpValid" targetRef="Rt_HttpRawFwd" name="Bodyless">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!ingress_rejected &amp;&amp; method != POST &amp;&amp; !sse</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_29" sourceRef="Rt_GwHttpValid" targetRef="Rt_HttpDecide" name="POST/SSE"/>
+    <bpmn:sequenceFlow id="F_P3_30" sourceRef="Rt_HttpDecide" targetRef="Rt_GwHttpDec"/>
+    <bpmn:sequenceFlow id="F_P3_31" sourceRef="Rt_GwHttpDec" targetRef="Rt_HttpBlkReply" name="Block">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">blocked</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P3_32" sourceRef="Rt_GwHttpDec" targetRef="Rt_HttpFwdSse" name="Allow"/>
+    <bpmn:sequenceFlow id="F_P3_33" sourceRef="Rt_HttpFwdSse" targetRef="Rt_HttpAccept"/>
+    <bpmn:sequenceFlow id="F_P3_34" sourceRef="Rt_HttpBlkReply" targetRef="Rt_HttpAccept"/>
+    <bpmn:sequenceFlow id="F_P3_35" sourceRef="Rt_HttpReject" targetRef="Rt_HttpAccept"/>
+    <bpmn:sequenceFlow id="F_P3_36" sourceRef="Rt_HttpRawFwd" targetRef="Rt_HttpAccept"/>
+  </bpmn:process>
+  <bpmn:process id="Process_EgressWrap" name="Egress Proxy Wrapper (agentshield wrap, runtime feature)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Process_EgressWrap">
+      <bpmn:lane id="Lane_Egr_Policy" name="Egress Policy Loader &amp; Child Process Lifecycle (cmd_wrap)">
+        <bpmn:flowNodeRef>Egr_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_LoadMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Fork</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Spawn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_ReturnCode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_End</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Egr_Proxy" name="Continuous Local HTTP/CONNECT Proxy &amp; IDNA/IP Filter">
+        <bpmn:flowNodeRef>Egr_Accept</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_ParseReq</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_GwReadOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Reply400</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Filter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_GwAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Connect</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_GwConnect</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_AuditAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Conn502</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_GwDenyKind</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Deny403</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_Unres502</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Egr_ProxyAborted</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Egr_Start" name="Receive agentshield wrap">
+      <bpmn:outgoing>F_P4_1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_Egr_Start"/>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="Egr_LoadMerge" name="Load policy, merge --override, wrap Arc &amp; bind localhost">
+      <bpmn:incoming>F_P4_1</bpmn:incoming>
+      <bpmn:outgoing>F_P4_2</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpec_Egr_LoadMerge">
+        <bpmn:dataInput id="DataIn_Egr_LoadMerge"/>
+        <bpmn:inputSet id="InSet_Egr_LoadMerge">
+          <bpmn:dataInputRefs>DataIn_Egr_LoadMerge</bpmn:dataInputRefs>
+        </bpmn:inputSet>
+        <bpmn:outputSet id="OutSetIn_Egr_LoadMerge"/>
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="Assoc_EgressPol_Load">
+        <bpmn:sourceRef>DS_EgressPolicy_In</bpmn:sourceRef>
+        <bpmn:targetRef>DataIn_Egr_LoadMerge</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Egr_Fork" name="Spawn child &amp; proxy server in parallel">
+      <bpmn:incoming>F_P4_2</bpmn:incoming>
+      <bpmn:outgoing>F_P4_3</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_4</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Egr_Spawn" name="Set HTTP(S)_PROXY, strip ALL/NO_PROXY &amp; wait child">
+      <bpmn:incoming>F_P4_3</bpmn:incoming>
+      <bpmn:outgoing>F_P4_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:sendTask id="Egr_ReturnCode" name="Abort proxy task &amp; return child exit code">
+      <bpmn:incoming>F_P4_5</bpmn:incoming>
+      <bpmn:outgoing>F_P4_6</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="Egr_End" name="Terminate proxy &amp; exit">
+      <bpmn:incoming>F_P4_6</bpmn:incoming>
+      <bpmn:terminateEventDefinition id="TermDef_Egr_End"/>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Egr_Accept" name="Accept TCP vs aborted?" default="F_P4_8">
+      <bpmn:incoming>F_P4_4</bpmn:incoming>
+      <bpmn:incoming>F_P4_20</bpmn:incoming>
+      <bpmn:incoming>F_P4_21</bpmn:incoming>
+      <bpmn:incoming>F_P4_22</bpmn:incoming>
+      <bpmn:incoming>F_P4_23</bpmn:incoming>
+      <bpmn:incoming>F_P4_24</bpmn:incoming>
+      <bpmn:outgoing>F_P4_7</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:receiveTask id="Egr_ParseReq" name="Single &lt;=8KiB read; parse CONNECT / URL">
+      <bpmn:incoming>F_P4_8</bpmn:incoming>
+      <bpmn:outgoing>F_P4_9</bpmn:outgoing>
+    </bpmn:receiveTask>
+    <bpmn:exclusiveGateway id="Egr_GwReadOk" name="Request complete &amp; valid?" default="F_P4_11">
+      <bpmn:incoming>F_P4_9</bpmn:incoming>
+      <bpmn:outgoing>F_P4_10</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_11</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Egr_Reply400" name="Return 400 Bad Request">
+      <bpmn:incoming>F_P4_10</bpmn:incoming>
+      <bpmn:outgoing>F_P4_20</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:serviceTask id="Egr_Filter" name="IDNA UTS #46, policy &amp; DNS IP re-check">
+      <bpmn:incoming>F_P4_11</bpmn:incoming>
+      <bpmn:outgoing>F_P4_12</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Egr_GwAllow" name="Authorized &amp; public IP?" default="F_P4_14">
+      <bpmn:incoming>F_P4_12</bpmn:incoming>
+      <bpmn:outgoing>F_P4_13</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Egr_Connect" name="Dial upstream host">
+      <bpmn:incoming>F_P4_14</bpmn:incoming>
+      <bpmn:outgoing>F_P4_15</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Egr_GwConnect" name="Upstream connect ok?" default="F_P4_17">
+      <bpmn:incoming>F_P4_15</bpmn:incoming>
+      <bpmn:outgoing>F_P4_16</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Egr_AuditAllow" name="Tunnel + write AuditEntry (allowed)">
+      <bpmn:incoming>F_P4_17</bpmn:incoming>
+      <bpmn:outgoing>F_P4_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Egr_Conn502" name="Return 502 Bad Gateway (no audit entry)">
+      <bpmn:incoming>F_P4_16</bpmn:incoming>
+      <bpmn:outgoing>F_P4_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="Egr_GwDenyKind" name="403 Deny vs Unresolvable 502?" default="F_P4_19">
+      <bpmn:incoming>F_P4_13</bpmn:incoming>
+      <bpmn:outgoing>F_P4_18</bpmn:outgoing>
+      <bpmn:outgoing>F_P4_19</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="Egr_Deny403" name="Return 403 Forbidden (deny audit unverified)">
+      <bpmn:incoming>F_P4_19</bpmn:incoming>
+      <bpmn:outgoing>F_P4_23</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="Egr_Unres502" name="Return 502 &amp; write AuditEntry ('allowed'!)">
+      <bpmn:incoming>F_P4_18</bpmn:incoming>
+      <bpmn:outgoing>F_P4_24</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="Egr_ProxyAborted" name="Proxy loop ended on abort">
+      <bpmn:incoming>F_P4_7</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_P4_1" sourceRef="Egr_Start" targetRef="Egr_LoadMerge"/>
+    <bpmn:sequenceFlow id="F_P4_2" sourceRef="Egr_LoadMerge" targetRef="Egr_Fork"/>
+    <bpmn:sequenceFlow id="F_P4_3" sourceRef="Egr_Fork" targetRef="Egr_Spawn"/>
+    <bpmn:sequenceFlow id="F_P4_4" sourceRef="Egr_Fork" targetRef="Egr_Accept"/>
+    <bpmn:sequenceFlow id="F_P4_5" sourceRef="Egr_Spawn" targetRef="Egr_ReturnCode"/>
+    <bpmn:sequenceFlow id="F_P4_6" sourceRef="Egr_ReturnCode" targetRef="Egr_End"/>
+    <bpmn:sequenceFlow id="F_P4_7" sourceRef="Egr_Accept" targetRef="Egr_ProxyAborted" name="Aborted">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">aborted</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P4_8" sourceRef="Egr_Accept" targetRef="Egr_ParseReq" name="Accept conn"/>
+    <bpmn:sequenceFlow id="F_P4_9" sourceRef="Egr_ParseReq" targetRef="Egr_GwReadOk"/>
+    <bpmn:sequenceFlow id="F_P4_10" sourceRef="Egr_GwReadOk" targetRef="Egr_Reply400" name="Incomplete/400">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">malformed_or_split</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P4_11" sourceRef="Egr_GwReadOk" targetRef="Egr_Filter" name="Valid"/>
+    <bpmn:sequenceFlow id="F_P4_12" sourceRef="Egr_Filter" targetRef="Egr_GwAllow"/>
+    <bpmn:sequenceFlow id="F_P4_13" sourceRef="Egr_GwAllow" targetRef="Egr_GwDenyKind" name="Blocked/Unres">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">denied_or_unresolvable</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P4_14" sourceRef="Egr_GwAllow" targetRef="Egr_Connect" name="Allowed"/>
+    <bpmn:sequenceFlow id="F_P4_15" sourceRef="Egr_Connect" targetRef="Egr_GwConnect"/>
+    <bpmn:sequenceFlow id="F_P4_16" sourceRef="Egr_GwConnect" targetRef="Egr_Conn502" name="Connect err">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">connect_err</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P4_17" sourceRef="Egr_GwConnect" targetRef="Egr_AuditAllow" name="Connected"/>
+    <bpmn:sequenceFlow id="F_P4_18" sourceRef="Egr_GwDenyKind" targetRef="Egr_Unres502" name="Unresolvable">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">dns_unresolvable</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P4_19" sourceRef="Egr_GwDenyKind" targetRef="Egr_Deny403" name="Policy deny"/>
+    <bpmn:sequenceFlow id="F_P4_20" sourceRef="Egr_Reply400" targetRef="Egr_Accept"/>
+    <bpmn:sequenceFlow id="F_P4_21" sourceRef="Egr_AuditAllow" targetRef="Egr_Accept"/>
+    <bpmn:sequenceFlow id="F_P4_22" sourceRef="Egr_Conn502" targetRef="Egr_Accept"/>
+    <bpmn:sequenceFlow id="F_P4_23" sourceRef="Egr_Deny403" targetRef="Egr_Accept"/>
+    <bpmn:sequenceFlow id="F_P4_24" sourceRef="Egr_Unres502" targetRef="Egr_Accept"/>
+    <bpmn:dataStoreReference id="DS_EgressPolicy_In" name="Egress Policy TOML" dataStoreRef="DataStore_EgressPolicy"/>
+    <bpmn:textAnnotation id="Annot_Egr_Advisory">
+      <bpmn:text>Advisory env-var steering only (not kernel sandbox); AuditEntry logs raw host</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Egr_Adv" sourceRef="Egr_Spawn" targetRef="Annot_Egr_Advisory"/>
+  </bpmn:process>
+  <bpmn:process id="Process_CICD" name="GitHub Actions CI/CD &amp; 7-Channel Release Pipeline" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_Process_CICD">
+      <bpmn:lane id="Lane_CI_Quality" name="PR / Main Quality &amp; Security Gates (Node 24 + CodeQL v4)">
+        <bpmn:flowNodeRef>Ci_Start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_RustMatrix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_SecScans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_Join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_GwGreen</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_SendStatus</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ci_FailOrBranchEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_CI_Release" name="Release Invariants, Multi-Platform Build &amp; 7-Channel Distribution">
+        <bpmn:flowNodeRef>Rel_Invariants</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_GwInv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_SendInvFail</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_InvFailEnd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_GwChannels</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_CoreChannels</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_GatedChannels</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_ChanJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_Homebrew</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Rel_DoneEnd</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Ci_Start" name="Receive push/PR/tag event">
+      <bpmn:outgoing>F_P5_1</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MsgDef_Ci_Start"/>
+    </bpmn:startEvent>
+    <bpmn:parallelGateway id="Ci_Split" name="Fan-out quality &amp; security workflows">
+      <bpmn:incoming>F_P5_1</bpmn:incoming>
+      <bpmn:outgoing>F_P5_2</bpmn:outgoing>
+      <bpmn:outgoing>F_P5_3</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Ci_RustMatrix" name="CI, Feature Matrix, Supply Chain deny &amp; Action E2E">
+      <bpmn:incoming>F_P5_2</bpmn:incoming>
+      <bpmn:outgoing>F_P5_4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Ci_SecScans" name="AgentShield self-scan, CodeQL v4, Semgrep, Gitleaks, Pages">
+      <bpmn:incoming>F_P5_3</bpmn:incoming>
+      <bpmn:outgoing>F_P5_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Ci_Join" name="Join all quality &amp; security gates">
+      <bpmn:incoming>F_P5_4</bpmn:incoming>
+      <bpmn:incoming>F_P5_5</bpmn:incoming>
+      <bpmn:outgoing>F_P5_6</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:exclusiveGateway id="Ci_GwGreen" name="All gates green &amp; tag == v*?" default="F_P5_8">
+      <bpmn:incoming>F_P5_6</bpmn:incoming>
+      <bpmn:outgoing>F_P5_7</bpmn:outgoing>
+      <bpmn:outgoing>F_P5_8</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Ci_SendStatus" name="Report CI failure or branch green status">
+      <bpmn:incoming>F_P5_8</bpmn:incoming>
+      <bpmn:outgoing>F_P5_9</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="Ci_FailOrBranchEnd" name="CI check cycle finished">
+      <bpmn:incoming>F_P5_9</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Rel_Invariants" name="check-release-invariants.sh &amp; cross-platform builds">
+      <bpmn:incoming>F_P5_7</bpmn:incoming>
+      <bpmn:outgoing>F_P5_10</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Rel_GwInv" name="Invariants valid?" default="F_P5_13">
+      <bpmn:incoming>F_P5_10</bpmn:incoming>
+      <bpmn:outgoing>F_P5_11</bpmn:outgoing>
+      <bpmn:outgoing>F_P5_13</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sendTask id="Rel_SendInvFail" name="Report release invariant failure">
+      <bpmn:incoming>F_P5_11</bpmn:incoming>
+      <bpmn:outgoing>F_P5_12</bpmn:outgoing>
+    </bpmn:sendTask>
+    <bpmn:endEvent id="Rel_InvFailEnd" name="Release aborted">
+      <bpmn:incoming>F_P5_12</bpmn:incoming>
+      <bpmn:errorEventDefinition id="ErrDef_Rel_InvFailEnd"/>
+    </bpmn:endEvent>
+    <bpmn:parallelGateway id="Rel_GwChannels" name="Fan-out 7 distribution channels">
+      <bpmn:incoming>F_P5_13</bpmn:incoming>
+      <bpmn:outgoing>F_P5_14</bpmn:outgoing>
+      <bpmn:outgoing>F_P5_15</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Rel_CoreChannels" name="GitHub Releases, crates.io, GHCR &amp; Open VSX">
+      <bpmn:incoming>F_P5_14</bpmn:incoming>
+      <bpmn:outgoing>F_P5_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Rel_GatedChannels" name="VS Marketplace (VSCE_PAT?) &amp; PyPI (PYPI_PUBLISH?)">
+      <bpmn:incoming>F_P5_15</bpmn:incoming>
+      <bpmn:outgoing>F_P5_17</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Rel_ChanJoin" name="Join channel jobs">
+      <bpmn:incoming>F_P5_16</bpmn:incoming>
+      <bpmn:incoming>F_P5_17</bpmn:incoming>
+      <bpmn:outgoing>F_P5_18</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="Rel_Homebrew" name="Update Homebrew Formula SHA256 (homebrew-tap)">
+      <bpmn:incoming>F_P5_18</bpmn:incoming>
+      <bpmn:outgoing>F_P5_19</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="Rel_DoneEnd" name="7-channel release live">
+      <bpmn:incoming>F_P5_19</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MsgDef_Rel_DoneEnd"/>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="F_P5_1" sourceRef="Ci_Start" targetRef="Ci_Split"/>
+    <bpmn:sequenceFlow id="F_P5_2" sourceRef="Ci_Split" targetRef="Ci_RustMatrix"/>
+    <bpmn:sequenceFlow id="F_P5_3" sourceRef="Ci_Split" targetRef="Ci_SecScans"/>
+    <bpmn:sequenceFlow id="F_P5_4" sourceRef="Ci_RustMatrix" targetRef="Ci_Join"/>
+    <bpmn:sequenceFlow id="F_P5_5" sourceRef="Ci_SecScans" targetRef="Ci_Join"/>
+    <bpmn:sequenceFlow id="F_P5_6" sourceRef="Ci_Join" targetRef="Ci_GwGreen"/>
+    <bpmn:sequenceFlow id="F_P5_7" sourceRef="Ci_GwGreen" targetRef="Rel_Invariants" name="Tag v* &amp; green">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">gates_green &amp;&amp; ref_is_tag</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P5_8" sourceRef="Ci_GwGreen" targetRef="Ci_SendStatus" name="Branch push or failed"/>
+    <bpmn:sequenceFlow id="F_P5_9" sourceRef="Ci_SendStatus" targetRef="Ci_FailOrBranchEnd"/>
+    <bpmn:sequenceFlow id="F_P5_10" sourceRef="Rel_Invariants" targetRef="Rel_GwInv"/>
+    <bpmn:sequenceFlow id="F_P5_11" sourceRef="Rel_GwInv" targetRef="Rel_SendInvFail" name="Failed">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">!invariants_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_P5_12" sourceRef="Rel_SendInvFail" targetRef="Rel_InvFailEnd"/>
+    <bpmn:sequenceFlow id="F_P5_13" sourceRef="Rel_GwInv" targetRef="Rel_GwChannels" name="Passed"/>
+    <bpmn:sequenceFlow id="F_P5_14" sourceRef="Rel_GwChannels" targetRef="Rel_CoreChannels"/>
+    <bpmn:sequenceFlow id="F_P5_15" sourceRef="Rel_GwChannels" targetRef="Rel_GatedChannels"/>
+    <bpmn:sequenceFlow id="F_P5_16" sourceRef="Rel_CoreChannels" targetRef="Rel_ChanJoin"/>
+    <bpmn:sequenceFlow id="F_P5_17" sourceRef="Rel_GatedChannels" targetRef="Rel_ChanJoin"/>
+    <bpmn:sequenceFlow id="F_P5_18" sourceRef="Rel_ChanJoin" targetRef="Rel_Homebrew"/>
+    <bpmn:sequenceFlow id="F_P5_19" sourceRef="Rel_Homebrew" targetRef="Rel_DoneEnd"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_AgentShield">
+    <bpmndi:BPMNPlane id="BPMNPlane_AgentShield" bpmnElement="Collaboration_AgentShield">
+      <bpmndi:BPMNShape id="Shape_Pool_Ecosystem" bpmnElement="Pool_Ecosystem" isHorizontal="true">
+        <dc:Bounds x="40" y="40" width="2620" height="726"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Eco_Dev" bpmnElement="Lane_Eco_Dev" isHorizontal="true">
+        <dc:Bounds x="86" y="40" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_Start" bpmnElement="Eco_Start">
+        <dc:Bounds x="220" y="82" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_GwTask" bpmnElement="Eco_GwTask">
+        <dc:Bounds x="418" y="75" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_SendCli" bpmnElement="Eco_SendCli">
+        <dc:Bounds x="571" y="63" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_RecvCli" bpmnElement="Eco_RecvCli">
+        <dc:Bounds x="1391" y="63" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_PushGit" bpmnElement="Eco_PushGit">
+        <dc:Bounds x="571" y="171" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_RecvRelease" bpmnElement="Eco_RecvRelease">
+        <dc:Bounds x="1391" y="171" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Eco_End" bpmnElement="Eco_End">
+        <dc:Bounds x="1860" y="82" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Eco_Action" bpmnElement="Lane_Eco_Action" isHorizontal="true">
+        <dc:Bounds x="86" y="282" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_Start" bpmnElement="Act_Start">
+        <dc:Bounds x="220" y="324" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_Resolve" bpmnElement="Act_Resolve">
+        <dc:Bounds x="365" y="304" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_GwResolve" bpmnElement="Act_GwResolve">
+        <dc:Bounds x="623" y="317" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_ResolveErr" bpmnElement="Act_ResolveErr">
+        <dc:Bounds x="630" y="432" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_SendScan" bpmnElement="Act_SendScan">
+        <dc:Bounds x="776" y="305" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_RecvScan" bpmnElement="Act_RecvScan">
+        <dc:Bounds x="981" y="305" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_GwStrict" bpmnElement="Act_GwStrict">
+        <dc:Bounds x="1238" y="317" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_Downgrade" bpmnElement="Act_Downgrade">
+        <dc:Bounds x="1393" y="413" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_GwSarif" bpmnElement="Act_GwSarif">
+        <dc:Bounds x="1443" y="317" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_SarifUpload" bpmnElement="Act_SarifUpload">
+        <dc:Bounds x="1598" y="305" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_GwComment" bpmnElement="Act_GwComment">
+        <dc:Bounds x="1853" y="317" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_CommentPass" bpmnElement="Act_CommentPass">
+        <dc:Bounds x="2008" y="305" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_CommentWarn" bpmnElement="Act_CommentWarn">
+        <dc:Bounds x="2008" y="413" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_GwExit" bpmnElement="Act_GwExit">
+        <dc:Bounds x="2263" y="317" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_PassEnd" bpmnElement="Act_PassEnd">
+        <dc:Bounds x="2475" y="324" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Act_FailEnd" bpmnElement="Act_FailEnd">
+        <dc:Bounds x="2475" y="432" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Eco_Clients" bpmnElement="Lane_Eco_Clients" isHorizontal="true">
+        <dc:Bounds x="86" y="524" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_VscodeStart" bpmnElement="Cli_VscodeStart">
+        <dc:Bounds x="220" y="566" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_VscodeSend" bpmnElement="Cli_VscodeSend">
+        <dc:Bounds x="366" y="547" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_VscodeRecv" bpmnElement="Cli_VscodeRecv">
+        <dc:Bounds x="776" y="547" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_DiagMap" bpmnElement="Cli_DiagMap">
+        <dc:Bounds x="1188" y="547" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_VscodeEnd" bpmnElement="Cli_VscodeEnd">
+        <dc:Bounds x="1655" y="566" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_McpStart" bpmnElement="Cli_McpStart">
+        <dc:Bounds x="220" y="674" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_McpSend" bpmnElement="Cli_McpSend">
+        <dc:Bounds x="571" y="655" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_McpRecv" bpmnElement="Cli_McpRecv">
+        <dc:Bounds x="981" y="655" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Cli_McpEnd" bpmnElement="Cli_McpEnd">
+        <dc:Bounds x="1655" y="674" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_StaticScanner" bpmnElement="Pool_StaticScanner" isHorizontal="true">
+        <dc:Bounds x="40" y="808" width="2620" height="2044"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_CLI" bpmnElement="Lane_Stat_CLI" isHorizontal="true">
+        <dc:Bounds x="86" y="808" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_ClapStart" bpmnElement="Stat_ClapStart">
+        <dc:Bounds x="220" y="850" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_GwClap" bpmnElement="Stat_GwClap">
+        <dc:Bounds x="418" y="843" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_CmdGw" bpmnElement="Stat_CmdGw">
+        <dc:Bounds x="623" y="843" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_CmdSetup" bpmnElement="Stat_CmdSetup">
+        <dc:Bounds x="775" y="830" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_GwSetupOk" bpmnElement="Stat_GwSetupOk">
+        <dc:Bounds x="1033" y="843" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_DispatchGuard" bpmnElement="Stat_DispatchGuard">
+        <dc:Bounds x="776" y="939" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_DispatchWrap" bpmnElement="Stat_DispatchWrap">
+        <dc:Bounds x="981" y="939" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_GwNoAdapter" bpmnElement="Stat_GwNoAdapter">
+        <dc:Bounds x="1648" y="843" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_ExitMapper" bpmnElement="Stat_ExitMapper">
+        <dc:Bounds x="2005" y="830" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_GwCallerReply" bpmnElement="Stat_GwCallerReply">
+        <dc:Bounds x="2263" y="843" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_EndEco" bpmnElement="Stat_EndEco">
+        <dc:Bounds x="2475" y="850" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_EndAct" bpmnElement="Stat_EndAct">
+        <dc:Bounds x="2475" y="958" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_EndVscode" bpmnElement="Stat_EndVscode">
+        <dc:Bounds x="2270" y="958" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Stat_RtHandoffEnd" bpmnElement="Stat_RtHandoffEnd">
+        <dc:Bounds x="1245" y="958" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Discovery" bpmnElement="Lane_Stat_Discovery" isHorizontal="true">
+        <dc:Bounds x="86" y="1050" width="2574" height="134"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_GwUnix" bpmnElement="Disc_GwUnix">
+        <dc:Bounds x="623" y="1085" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_Profiles" bpmnElement="Disc_Profiles">
+        <dc:Bounds x="775" y="1072" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_Roots" bpmnElement="Disc_Roots">
+        <dc:Bounds x="980" y="1072" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_GwRootErr" bpmnElement="Disc_GwRootErr">
+        <dc:Bounds x="1238" y="1085" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_Parse" bpmnElement="Disc_Parse">
+        <dc:Bounds x="1390" y="1072" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Disc_End" bpmnElement="Disc_End">
+        <dc:Bounds x="1860" y="1092" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Trust" bpmnElement="Lane_Stat_Trust" isHorizontal="true">
+        <dc:Bounds x="86" y="1184" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Trust_Resolve" bpmnElement="Trust_Resolve">
+        <dc:Bounds x="570" y="1206" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Trust_GwTrusted" bpmnElement="Trust_GwTrusted">
+        <dc:Bounds x="828" y="1219" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Trust_DropTarget" bpmnElement="Trust_DropTarget">
+        <dc:Bounds x="983" y="1207" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Trust_LoadCfg" bpmnElement="Trust_LoadCfg">
+        <dc:Bounds x="980" y="1314" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Trust_GwCfgErr" bpmnElement="Trust_GwCfgErr">
+        <dc:Bounds x="1238" y="1327" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Adapters" bpmnElement="Lane_Stat_Adapters" isHorizontal="true">
+        <dc:Bounds x="86" y="1426" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_Probe" bpmnElement="Adp_Probe">
+        <dc:Bounds x="775" y="1448" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_GwErr" bpmnElement="Adp_GwErr">
+        <dc:Bounds x="1033" y="1461" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_WarnSkip" bpmnElement="Adp_WarnSkip">
+        <dc:Bounds x="1188" y="1449" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_Walk" bpmnElement="Adp_Walk">
+        <dc:Bounds x="980" y="1556" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_GwMore" bpmnElement="Adp_GwMore">
+        <dc:Bounds x="1443" y="1461" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Adp_GwFound" bpmnElement="Adp_GwFound">
+        <dc:Bounds x="1648" y="1569" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Parsers" bpmnElement="Lane_Stat_Parsers" isHorizontal="true">
+        <dc:Bounds x="86" y="1668" width="2574" height="458"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_GwLang" bpmnElement="Prs_GwLang">
+        <dc:Bounds x="828" y="1703" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_Python" bpmnElement="Prs_Python">
+        <dc:Bounds x="980" y="1690" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_TsParse" bpmnElement="Prs_TsParse">
+        <dc:Bounds x="980" y="1798" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_Shell" bpmnElement="Prs_Shell">
+        <dc:Bounds x="980" y="1906" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_JsonSchema" bpmnElement="Prs_JsonSchema">
+        <dc:Bounds x="980" y="2014" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_GwOk" bpmnElement="Prs_GwOk">
+        <dc:Bounds x="1238" y="1703" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_DropSilent" bpmnElement="Prs_DropSilent">
+        <dc:Bounds x="1393" y="1799" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Prs_LangJoin" bpmnElement="Prs_LangJoin">
+        <dc:Bounds x="1443" y="1703" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Analysis" bpmnElement="Lane_Stat_Analysis" isHorizontal="true">
+        <dc:Bounds x="86" y="2126" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_CrossFile" bpmnElement="Ana_CrossFile">
+        <dc:Bounds x="775" y="2148" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_IrBuild" bpmnElement="Ana_IrBuild">
+        <dc:Bounds x="980" y="2148" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_Interproc" bpmnElement="Ana_Interproc">
+        <dc:Bounds x="1185" y="2148" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_GwObs" bpmnElement="Ana_GwObs">
+        <dc:Bounds x="1443" y="2161" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_Composite" bpmnElement="Ana_Composite">
+        <dc:Bounds x="1595" y="2148" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ana_SkipComp" bpmnElement="Ana_SkipComp">
+        <dc:Bounds x="1598" y="2257" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Rules" bpmnElement="Lane_Stat_Rules" isHorizontal="true">
+        <dc:Bounds x="86" y="2368" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_GwCustom" bpmnElement="Rul_GwCustom">
+        <dc:Bounds x="1033" y="2403" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_DropCustom" bpmnElement="Rul_DropCustom">
+        <dc:Bounds x="1188" y="2499" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_Execute" bpmnElement="Rul_Execute">
+        <dc:Bounds x="1185" y="2390" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_SuppressOverlap" bpmnElement="Rul_SuppressOverlap">
+        <dc:Bounds x="1390" y="2390" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_BaselinePolicy" bpmnElement="Rul_BaselinePolicy">
+        <dc:Bounds x="1595" y="2390" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_GwBaseErr" bpmnElement="Rul_GwBaseErr">
+        <dc:Bounds x="1648" y="2511" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_GwExpires" bpmnElement="Rul_GwExpires">
+        <dc:Bounds x="1853" y="2511" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_KeepActive" bpmnElement="Rul_KeepActive">
+        <dc:Bounds x="2008" y="2499" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rul_GwVerdict" bpmnElement="Rul_GwVerdict">
+        <dc:Bounds x="1853" y="2403" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Stat_Out" bpmnElement="Lane_Stat_Out" isHorizontal="true">
+        <dc:Bounds x="86" y="2610" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_Fix" bpmnElement="Out_Fix">
+        <dc:Bounds x="775" y="2740" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_GwCmd" bpmnElement="Out_GwCmd">
+        <dc:Bounds x="1648" y="2753" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_Certify" bpmnElement="Out_Certify">
+        <dc:Bounds x="1800" y="2740" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_Render" bpmnElement="Out_Render">
+        <dc:Bounds x="2005" y="2632" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_GwRenderErr" bpmnElement="Out_GwRenderErr">
+        <dc:Bounds x="2263" y="2645" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Out_Artifacts" bpmnElement="Out_Artifacts">
+        <dc:Bounds x="2210" y="2740" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DS_CoverageRecorder" bpmnElement="DS_CoverageRecorder">
+        <dc:Bounds x="1185" y="1558" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DS_EgressPolicy_Out" bpmnElement="DS_EgressPolicy_Out">
+        <dc:Bounds x="2415" y="2742" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_TrustLeak" bpmnElement="Annot_TrustLeak">
+        <dc:Bounds x="1390" y="1208" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_RulesGap" bpmnElement="Annot_RulesGap">
+        <dc:Bounds x="980" y="2500" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_BaselineOrder" bpmnElement="Annot_BaselineOrder">
+        <dc:Bounds x="1390" y="2500" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_DoctorTrust" bpmnElement="Annot_DoctorTrust">
+        <dc:Bounds x="1185" y="832" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_RuntimeGuard" bpmnElement="Pool_RuntimeGuard" isHorizontal="true">
+        <dc:Bounds x="40" y="2894" width="2620" height="834"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Rt_Stdin" bpmnElement="Lane_Rt_Stdin" isHorizontal="true">
+        <dc:Bounds x="86" y="2894" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_Start" bpmnElement="Rt_Start">
+        <dc:Bounds x="220" y="2936" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwFeature" bpmnElement="Rt_GwFeature">
+        <dc:Bounds x="418" y="2929" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_CfgErrEnd" bpmnElement="Rt_CfgErrEnd">
+        <dc:Bounds x="425" y="3044" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwMode" bpmnElement="Rt_GwMode">
+        <dc:Bounds x="623" y="2929" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinRead" bpmnElement="Rt_StdinRead">
+        <dc:Bounds x="775" y="2916" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdinParse" bpmnElement="Rt_GwStdinParse">
+        <dc:Bounds x="1033" y="2929" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinErrEnd" bpmnElement="Rt_StdinErrEnd">
+        <dc:Bounds x="1040" y="3044" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinEval" bpmnElement="Rt_StdinEval">
+        <dc:Bounds x="1185" y="2916" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdinVerdict" bpmnElement="Rt_GwStdinVerdict">
+        <dc:Bounds x="1443" y="2929" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinOkEnd" bpmnElement="Rt_StdinOkEnd">
+        <dc:Bounds x="1860" y="2936" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdinBlkEnd" bpmnElement="Rt_StdinBlkEnd">
+        <dc:Bounds x="1860" y="3044" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Rt_Stdio" bpmnElement="Lane_Rt_Stdio" isHorizontal="true">
+        <dc:Bounds x="86" y="3136" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioSpawn" bpmnElement="Rt_StdioSpawn">
+        <dc:Bounds x="775" y="3158" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioNext" bpmnElement="Rt_StdioNext">
+        <dc:Bounds x="1033" y="3171" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioEval" bpmnElement="Rt_StdioEval">
+        <dc:Bounds x="1185" y="3158" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdioDec" bpmnElement="Rt_GwStdioDec">
+        <dc:Bounds x="1443" y="3171" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioFwd" bpmnElement="Rt_StdioFwd">
+        <dc:Bounds x="1598" y="3159" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioBlock" bpmnElement="Rt_StdioBlock">
+        <dc:Bounds x="1598" y="3267" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdioMore" bpmnElement="Rt_GwStdioMore">
+        <dc:Bounds x="1853" y="3171" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwStdioExit" bpmnElement="Rt_GwStdioExit">
+        <dc:Bounds x="2058" y="3171" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioBlkEnd" bpmnElement="Rt_StdioBlkEnd">
+        <dc:Bounds x="2270" y="3286" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_StdioChildEnd" bpmnElement="Rt_StdioChildEnd">
+        <dc:Bounds x="2270" y="3178" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Rt_Http" bpmnElement="Lane_Rt_Http" isHorizontal="true">
+        <dc:Bounds x="86" y="3378" width="2574" height="350"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpAccept" bpmnElement="Rt_HttpAccept">
+        <dc:Bounds x="828" y="3413" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpIngress" bpmnElement="Rt_HttpIngress">
+        <dc:Bounds x="981" y="3401" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwHttpValid" bpmnElement="Rt_GwHttpValid">
+        <dc:Bounds x="1238" y="3413" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpReject" bpmnElement="Rt_HttpReject">
+        <dc:Bounds x="1391" y="3509" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpRawFwd" bpmnElement="Rt_HttpRawFwd">
+        <dc:Bounds x="1391" y="3617" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpDecide" bpmnElement="Rt_HttpDecide">
+        <dc:Bounds x="1390" y="3400" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_GwHttpDec" bpmnElement="Rt_GwHttpDec">
+        <dc:Bounds x="1648" y="3413" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpFwdSse" bpmnElement="Rt_HttpFwdSse">
+        <dc:Bounds x="1801" y="3401" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpBlkReply" bpmnElement="Rt_HttpBlkReply">
+        <dc:Bounds x="1801" y="3509" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rt_HttpEnd" bpmnElement="Rt_HttpEnd">
+        <dc:Bounds x="835" y="3636" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_EgressWrap" bpmnElement="Pool_EgressWrap" isHorizontal="true">
+        <dc:Bounds x="40" y="3770" width="2620" height="592"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Egr_Policy" bpmnElement="Lane_Egr_Policy" isHorizontal="true">
+        <dc:Bounds x="86" y="3770" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Start" bpmnElement="Egr_Start">
+        <dc:Bounds x="220" y="3812" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_LoadMerge" bpmnElement="Egr_LoadMerge">
+        <dc:Bounds x="365" y="3792" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Fork" bpmnElement="Egr_Fork">
+        <dc:Bounds x="623" y="3805" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Spawn" bpmnElement="Egr_Spawn">
+        <dc:Bounds x="775" y="3792" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_ReturnCode" bpmnElement="Egr_ReturnCode">
+        <dc:Bounds x="1186" y="3793" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_End" bpmnElement="Egr_End">
+        <dc:Bounds x="2065" y="3812" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_Egr_Proxy" bpmnElement="Lane_Egr_Proxy" isHorizontal="true">
+        <dc:Bounds x="86" y="4012" width="2574" height="350"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Accept" bpmnElement="Egr_Accept">
+        <dc:Bounds x="623" y="4047" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_ParseReq" bpmnElement="Egr_ParseReq">
+        <dc:Bounds x="776" y="4035" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_GwReadOk" bpmnElement="Egr_GwReadOk">
+        <dc:Bounds x="1033" y="4047" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Reply400" bpmnElement="Egr_Reply400">
+        <dc:Bounds x="983" y="4143" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Filter" bpmnElement="Egr_Filter">
+        <dc:Bounds x="1185" y="4034" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_GwAllow" bpmnElement="Egr_GwAllow">
+        <dc:Bounds x="1443" y="4047" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Connect" bpmnElement="Egr_Connect">
+        <dc:Bounds x="1595" y="4034" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_GwConnect" bpmnElement="Egr_GwConnect">
+        <dc:Bounds x="1853" y="4047" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_AuditAllow" bpmnElement="Egr_AuditAllow">
+        <dc:Bounds x="2008" y="4035" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Conn502" bpmnElement="Egr_Conn502">
+        <dc:Bounds x="2008" y="4143" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_GwDenyKind" bpmnElement="Egr_GwDenyKind">
+        <dc:Bounds x="1648" y="4155" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Deny403" bpmnElement="Egr_Deny403">
+        <dc:Bounds x="1803" y="4143" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_Unres502" bpmnElement="Egr_Unres502">
+        <dc:Bounds x="1803" y="4251" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Egr_ProxyAborted" bpmnElement="Egr_ProxyAborted">
+        <dc:Bounds x="630" y="4270" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DS_EgressPolicy_In" bpmnElement="DS_EgressPolicy_In">
+        <dc:Bounds x="160" y="3902" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_Egr_Advisory" bpmnElement="Annot_Egr_Advisory">
+        <dc:Bounds x="980" y="3794" width="165" height="58"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Pool_CICD" bpmnElement="Pool_CICD" isHorizontal="true">
+        <dc:Bounds x="40" y="4404" width="2620" height="484"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_CI_Quality" bpmnElement="Lane_CI_Quality" isHorizontal="true">
+        <dc:Bounds x="86" y="4404" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_Start" bpmnElement="Ci_Start">
+        <dc:Bounds x="220" y="4446" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_Split" bpmnElement="Ci_Split">
+        <dc:Bounds x="418" y="4439" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_RustMatrix" bpmnElement="Ci_RustMatrix">
+        <dc:Bounds x="570" y="4426" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_SecScans" bpmnElement="Ci_SecScans">
+        <dc:Bounds x="570" y="4534" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_Join" bpmnElement="Ci_Join">
+        <dc:Bounds x="828" y="4439" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_GwGreen" bpmnElement="Ci_GwGreen">
+        <dc:Bounds x="1033" y="4439" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_SendStatus" bpmnElement="Ci_SendStatus">
+        <dc:Bounds x="1186" y="4535" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Ci_FailOrBranchEnd" bpmnElement="Ci_FailOrBranchEnd">
+        <dc:Bounds x="1450" y="4554" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Lane_CI_Release" bpmnElement="Lane_CI_Release" isHorizontal="true">
+        <dc:Bounds x="86" y="4646" width="2574" height="242"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_Invariants" bpmnElement="Rel_Invariants">
+        <dc:Bounds x="980" y="4668" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_GwInv" bpmnElement="Rel_GwInv">
+        <dc:Bounds x="1238" y="4681" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_SendInvFail" bpmnElement="Rel_SendInvFail">
+        <dc:Bounds x="1186" y="4777" width="154" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_InvFailEnd" bpmnElement="Rel_InvFailEnd">
+        <dc:Bounds x="1450" y="4796" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_GwChannels" bpmnElement="Rel_GwChannels">
+        <dc:Bounds x="1443" y="4681" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_CoreChannels" bpmnElement="Rel_CoreChannels">
+        <dc:Bounds x="1595" y="4668" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_GatedChannels" bpmnElement="Rel_GatedChannels">
+        <dc:Bounds x="1595" y="4776" width="156" height="76"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_ChanJoin" bpmnElement="Rel_ChanJoin">
+        <dc:Bounds x="1853" y="4681" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_Homebrew" bpmnElement="Rel_Homebrew">
+        <dc:Bounds x="2008" y="4669" width="150" height="74"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rel_DoneEnd" bpmnElement="Rel_DoneEnd">
+        <dc:Bounds x="2270" y="4688" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Annot_StaticToGuardConst" bpmnElement="Annot_StaticToGuardConst">
+        <dc:Bounds x="80" y="4930" width="350" height="54"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_F_P1_1" bpmnElement="F_P1_1">
+        <di:waypoint x="256" y="100"/>
+        <di:waypoint x="418" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_2" bpmnElement="F_P1_2">
+        <di:waypoint x="468" y="100"/>
+        <di:waypoint x="571" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_3" bpmnElement="F_P1_3">
+        <di:waypoint x="725" y="100"/>
+        <di:waypoint x="1391" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_4" bpmnElement="F_P1_4">
+        <di:waypoint x="1545" y="100"/>
+        <di:waypoint x="1860" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_5" bpmnElement="F_P1_5">
+        <di:waypoint x="468" y="100"/>
+        <di:waypoint x="519" y="100"/>
+        <di:waypoint x="519" y="208"/>
+        <di:waypoint x="571" y="208"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_6" bpmnElement="F_P1_6">
+        <di:waypoint x="725" y="208"/>
+        <di:waypoint x="1391" y="208"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_7" bpmnElement="F_P1_7">
+        <di:waypoint x="1545" y="208"/>
+        <di:waypoint x="1702" y="208"/>
+        <di:waypoint x="1702" y="100"/>
+        <di:waypoint x="1860" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_8" bpmnElement="F_P1_8">
+        <di:waypoint x="256" y="342"/>
+        <di:waypoint x="365" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_9" bpmnElement="F_P1_9">
+        <di:waypoint x="521" y="342"/>
+        <di:waypoint x="623" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_10" bpmnElement="F_P1_10">
+        <di:waypoint x="648" y="367"/>
+        <di:waypoint x="648" y="432"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_11" bpmnElement="F_P1_11">
+        <di:waypoint x="673" y="342"/>
+        <di:waypoint x="776" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_12" bpmnElement="F_P1_12">
+        <di:waypoint x="930" y="342"/>
+        <di:waypoint x="981" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_13" bpmnElement="F_P1_13">
+        <di:waypoint x="1135" y="342"/>
+        <di:waypoint x="1238" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_14" bpmnElement="F_P1_14">
+        <di:waypoint x="1288" y="342"/>
+        <di:waypoint x="1340" y="342"/>
+        <di:waypoint x="1340" y="450"/>
+        <di:waypoint x="1393" y="450"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_15" bpmnElement="F_P1_15">
+        <di:waypoint x="1288" y="342"/>
+        <di:waypoint x="1443" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_16" bpmnElement="F_P1_16">
+        <di:waypoint x="1468" y="413"/>
+        <di:waypoint x="1468" y="367"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_17" bpmnElement="F_P1_17">
+        <di:waypoint x="1493" y="342"/>
+        <di:waypoint x="1598" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_18" bpmnElement="F_P1_18">
+        <di:waypoint x="1493" y="342"/>
+        <di:waypoint x="1853" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_19" bpmnElement="F_P1_19">
+        <di:waypoint x="1748" y="342"/>
+        <di:waypoint x="1853" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_20" bpmnElement="F_P1_20">
+        <di:waypoint x="1903" y="342"/>
+        <di:waypoint x="1955" y="342"/>
+        <di:waypoint x="1955" y="450"/>
+        <di:waypoint x="2008" y="450"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_21" bpmnElement="F_P1_21">
+        <di:waypoint x="1903" y="342"/>
+        <di:waypoint x="2008" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_22" bpmnElement="F_P1_22">
+        <di:waypoint x="2158" y="342"/>
+        <di:waypoint x="2263" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_23" bpmnElement="F_P1_23">
+        <di:waypoint x="2158" y="450"/>
+        <di:waypoint x="2210" y="450"/>
+        <di:waypoint x="2210" y="342"/>
+        <di:waypoint x="2263" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_24" bpmnElement="F_P1_24">
+        <di:waypoint x="2313" y="342"/>
+        <di:waypoint x="2394" y="342"/>
+        <di:waypoint x="2394" y="450"/>
+        <di:waypoint x="2475" y="450"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_25" bpmnElement="F_P1_25">
+        <di:waypoint x="2313" y="342"/>
+        <di:waypoint x="2475" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_26" bpmnElement="F_P1_26">
+        <di:waypoint x="256" y="584"/>
+        <di:waypoint x="366" y="584"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_27" bpmnElement="F_P1_27">
+        <di:waypoint x="520" y="584"/>
+        <di:waypoint x="776" y="584"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_28" bpmnElement="F_P1_28">
+        <di:waypoint x="930" y="584"/>
+        <di:waypoint x="1188" y="584"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_29" bpmnElement="F_P1_29">
+        <di:waypoint x="1338" y="584"/>
+        <di:waypoint x="1655" y="584"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_30" bpmnElement="F_P1_30">
+        <di:waypoint x="256" y="692"/>
+        <di:waypoint x="571" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_31" bpmnElement="F_P1_31">
+        <di:waypoint x="725" y="692"/>
+        <di:waypoint x="981" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P1_32" bpmnElement="F_P1_32">
+        <di:waypoint x="1135" y="692"/>
+        <di:waypoint x="1655" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_1" bpmnElement="F_P2_1">
+        <di:waypoint x="256" y="868"/>
+        <di:waypoint x="418" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_2" bpmnElement="F_P2_2">
+        <di:waypoint x="468" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_3" bpmnElement="F_P2_3">
+        <di:waypoint x="468" y="868"/>
+        <di:waypoint x="623" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_4" bpmnElement="F_P2_4">
+        <di:waypoint x="673" y="868"/>
+        <di:waypoint x="775" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_5" bpmnElement="F_P2_5">
+        <di:waypoint x="931" y="868"/>
+        <di:waypoint x="1033" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_6" bpmnElement="F_P2_6">
+        <di:waypoint x="1083" y="854"/>
+        <di:waypoint x="2005" y="854"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_7" bpmnElement="F_P2_7">
+        <di:waypoint x="1083" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_8" bpmnElement="F_P2_8">
+        <di:waypoint x="1083" y="882"/>
+        <di:waypoint x="2005" y="882"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_9" bpmnElement="F_P2_9">
+        <di:waypoint x="673" y="868"/>
+        <di:waypoint x="724" y="868"/>
+        <di:waypoint x="724" y="976"/>
+        <di:waypoint x="776" y="976"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_10" bpmnElement="F_P2_10">
+        <di:waypoint x="930" y="976"/>
+        <di:waypoint x="1245" y="976"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_11" bpmnElement="F_P2_11">
+        <di:waypoint x="673" y="868"/>
+        <di:waypoint x="827" y="868"/>
+        <di:waypoint x="827" y="976"/>
+        <di:waypoint x="981" y="976"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_12" bpmnElement="F_P2_12">
+        <di:waypoint x="1135" y="976"/>
+        <di:waypoint x="1245" y="976"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_13" bpmnElement="F_P2_13">
+        <di:waypoint x="673" y="868"/>
+        <di:waypoint x="724" y="868"/>
+        <di:waypoint x="724" y="2778"/>
+        <di:waypoint x="775" y="2778"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_14" bpmnElement="F_P2_14">
+        <di:waypoint x="931" y="2778"/>
+        <di:waypoint x="1468" y="2778"/>
+        <di:waypoint x="1468" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_15" bpmnElement="F_P2_15">
+        <di:waypoint x="648" y="893"/>
+        <di:waypoint x="648" y="1085"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_16" bpmnElement="F_P2_16">
+        <di:waypoint x="673" y="1110"/>
+        <di:waypoint x="775" y="1110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_17" bpmnElement="F_P2_17">
+        <di:waypoint x="673" y="1110"/>
+        <di:waypoint x="1339" y="1110"/>
+        <di:waypoint x="1339" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_18" bpmnElement="F_P2_18">
+        <di:waypoint x="931" y="1110"/>
+        <di:waypoint x="980" y="1110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_19" bpmnElement="F_P2_19">
+        <di:waypoint x="1136" y="1110"/>
+        <di:waypoint x="1238" y="1110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_20" bpmnElement="F_P2_20">
+        <di:waypoint x="1288" y="1110"/>
+        <di:waypoint x="1646" y="1110"/>
+        <di:waypoint x="1646" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_21" bpmnElement="F_P2_21">
+        <di:waypoint x="1288" y="1110"/>
+        <di:waypoint x="1390" y="1110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_22" bpmnElement="F_P2_22">
+        <di:waypoint x="1546" y="1110"/>
+        <di:waypoint x="1860" y="1110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_23" bpmnElement="F_P2_23">
+        <di:waypoint x="648" y="893"/>
+        <di:waypoint x="648" y="1206"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_24" bpmnElement="F_P2_24">
+        <di:waypoint x="726" y="1244"/>
+        <di:waypoint x="828" y="1244"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_25" bpmnElement="F_P2_25">
+        <di:waypoint x="878" y="1244"/>
+        <di:waypoint x="929" y="1244"/>
+        <di:waypoint x="929" y="1352"/>
+        <di:waypoint x="980" y="1352"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_26" bpmnElement="F_P2_26">
+        <di:waypoint x="878" y="1244"/>
+        <di:waypoint x="983" y="1244"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_27" bpmnElement="F_P2_27">
+        <di:waypoint x="1136" y="1352"/>
+        <di:waypoint x="1238" y="1352"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_28" bpmnElement="F_P2_28">
+        <di:waypoint x="1288" y="1352"/>
+        <di:waypoint x="1646" y="1352"/>
+        <di:waypoint x="1646" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_29" bpmnElement="F_P2_29">
+        <di:waypoint x="1238" y="1352"/>
+        <di:waypoint x="1084" y="1352"/>
+        <di:waypoint x="1084" y="1486"/>
+        <di:waypoint x="931" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_30" bpmnElement="F_P2_30">
+        <di:waypoint x="983" y="1244"/>
+        <di:waypoint x="957" y="1244"/>
+        <di:waypoint x="957" y="1486"/>
+        <di:waypoint x="931" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_31" bpmnElement="F_P2_31">
+        <di:waypoint x="931" y="1486"/>
+        <di:waypoint x="1033" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_32" bpmnElement="F_P2_32">
+        <di:waypoint x="1083" y="1486"/>
+        <di:waypoint x="1188" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_33" bpmnElement="F_P2_33">
+        <di:waypoint x="1058" y="1511"/>
+        <di:waypoint x="1058" y="1556"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_34" bpmnElement="F_P2_34">
+        <di:waypoint x="1338" y="1486"/>
+        <di:waypoint x="1443" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_35" bpmnElement="F_P2_35">
+        <di:waypoint x="1136" y="1594"/>
+        <di:waypoint x="1289" y="1594"/>
+        <di:waypoint x="1289" y="1486"/>
+        <di:waypoint x="1443" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_36" bpmnElement="F_P2_36">
+        <di:waypoint x="1443" y="1486"/>
+        <di:waypoint x="931" y="1486"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_37" bpmnElement="F_P2_37">
+        <di:waypoint x="1493" y="1486"/>
+        <di:waypoint x="1570" y="1486"/>
+        <di:waypoint x="1570" y="1594"/>
+        <di:waypoint x="1648" y="1594"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_38" bpmnElement="F_P2_38">
+        <di:waypoint x="1673" y="1569"/>
+        <di:waypoint x="1673" y="893"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_39" bpmnElement="F_P2_39">
+        <di:waypoint x="1698" y="854"/>
+        <di:waypoint x="2005" y="854"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_40" bpmnElement="F_P2_40">
+        <di:waypoint x="1698" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_41" bpmnElement="F_P2_41">
+        <di:waypoint x="1698" y="882"/>
+        <di:waypoint x="2005" y="882"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_42" bpmnElement="F_P2_42">
+        <di:waypoint x="1648" y="1594"/>
+        <di:waypoint x="1263" y="1594"/>
+        <di:waypoint x="1263" y="1728"/>
+        <di:waypoint x="878" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_43" bpmnElement="F_P2_43">
+        <di:waypoint x="878" y="1728"/>
+        <di:waypoint x="980" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_44" bpmnElement="F_P2_44">
+        <di:waypoint x="878" y="1728"/>
+        <di:waypoint x="929" y="1728"/>
+        <di:waypoint x="929" y="1836"/>
+        <di:waypoint x="980" y="1836"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_45" bpmnElement="F_P2_45">
+        <di:waypoint x="878" y="1728"/>
+        <di:waypoint x="929" y="1728"/>
+        <di:waypoint x="929" y="1944"/>
+        <di:waypoint x="980" y="1944"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_84" bpmnElement="F_P2_84">
+        <di:waypoint x="878" y="1728"/>
+        <di:waypoint x="929" y="1728"/>
+        <di:waypoint x="929" y="2052"/>
+        <di:waypoint x="980" y="2052"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_85" bpmnElement="F_P2_85">
+        <di:waypoint x="878" y="1728"/>
+        <di:waypoint x="1135" y="1728"/>
+        <di:waypoint x="1135" y="1836"/>
+        <di:waypoint x="1393" y="1836"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_46" bpmnElement="F_P2_46">
+        <di:waypoint x="1136" y="1728"/>
+        <di:waypoint x="1238" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_47" bpmnElement="F_P2_47">
+        <di:waypoint x="1136" y="1836"/>
+        <di:waypoint x="1187" y="1836"/>
+        <di:waypoint x="1187" y="1728"/>
+        <di:waypoint x="1238" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_48" bpmnElement="F_P2_48">
+        <di:waypoint x="1136" y="1944"/>
+        <di:waypoint x="1187" y="1944"/>
+        <di:waypoint x="1187" y="1728"/>
+        <di:waypoint x="1238" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_86" bpmnElement="F_P2_86">
+        <di:waypoint x="1136" y="2052"/>
+        <di:waypoint x="1187" y="2052"/>
+        <di:waypoint x="1187" y="1728"/>
+        <di:waypoint x="1238" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_49" bpmnElement="F_P2_49">
+        <di:waypoint x="1288" y="1728"/>
+        <di:waypoint x="1340" y="1728"/>
+        <di:waypoint x="1340" y="1836"/>
+        <di:waypoint x="1393" y="1836"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_50" bpmnElement="F_P2_50">
+        <di:waypoint x="1288" y="1728"/>
+        <di:waypoint x="1443" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_51" bpmnElement="F_P2_51">
+        <di:waypoint x="1468" y="1799"/>
+        <di:waypoint x="1468" y="1753"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_87" bpmnElement="F_P2_87">
+        <di:waypoint x="1443" y="1728"/>
+        <di:waypoint x="878" y="1728"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_52" bpmnElement="F_P2_52">
+        <di:waypoint x="1443" y="1728"/>
+        <di:waypoint x="1187" y="1728"/>
+        <di:waypoint x="1187" y="2186"/>
+        <di:waypoint x="931" y="2186"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_53" bpmnElement="F_P2_53">
+        <di:waypoint x="931" y="2186"/>
+        <di:waypoint x="980" y="2186"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_54" bpmnElement="F_P2_54">
+        <di:waypoint x="1136" y="2186"/>
+        <di:waypoint x="1185" y="2186"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_55" bpmnElement="F_P2_55">
+        <di:waypoint x="1341" y="2186"/>
+        <di:waypoint x="1443" y="2186"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_56" bpmnElement="F_P2_56">
+        <di:waypoint x="1493" y="2186"/>
+        <di:waypoint x="1595" y="2186"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_57" bpmnElement="F_P2_57">
+        <di:waypoint x="1493" y="2186"/>
+        <di:waypoint x="1545" y="2186"/>
+        <di:waypoint x="1545" y="2294"/>
+        <di:waypoint x="1598" y="2294"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_58" bpmnElement="F_P2_58">
+        <di:waypoint x="1595" y="2186"/>
+        <di:waypoint x="1339" y="2186"/>
+        <di:waypoint x="1339" y="2428"/>
+        <di:waypoint x="1083" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_59" bpmnElement="F_P2_59">
+        <di:waypoint x="1598" y="2294"/>
+        <di:waypoint x="1340" y="2294"/>
+        <di:waypoint x="1340" y="2428"/>
+        <di:waypoint x="1083" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_60" bpmnElement="F_P2_60">
+        <di:waypoint x="1083" y="2428"/>
+        <di:waypoint x="1135" y="2428"/>
+        <di:waypoint x="1135" y="2536"/>
+        <di:waypoint x="1188" y="2536"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_61" bpmnElement="F_P2_61">
+        <di:waypoint x="1083" y="2428"/>
+        <di:waypoint x="1185" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_62" bpmnElement="F_P2_62">
+        <di:waypoint x="1263" y="2499"/>
+        <di:waypoint x="1263" y="2466"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_63" bpmnElement="F_P2_63">
+        <di:waypoint x="1341" y="2428"/>
+        <di:waypoint x="1390" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_64" bpmnElement="F_P2_64">
+        <di:waypoint x="1546" y="2428"/>
+        <di:waypoint x="1595" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_65" bpmnElement="F_P2_65">
+        <di:waypoint x="1673" y="2466"/>
+        <di:waypoint x="1673" y="2511"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_80" bpmnElement="F_P2_80">
+        <di:waypoint x="1698" y="2536"/>
+        <di:waypoint x="1851" y="2536"/>
+        <di:waypoint x="1851" y="868"/>
+        <di:waypoint x="2005" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_81" bpmnElement="F_P2_81">
+        <di:waypoint x="1698" y="2536"/>
+        <di:waypoint x="1853" y="2536"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_66" bpmnElement="F_P2_66">
+        <di:waypoint x="1903" y="2536"/>
+        <di:waypoint x="2008" y="2536"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_67" bpmnElement="F_P2_67">
+        <di:waypoint x="1853" y="2536"/>
+        <di:waypoint x="1775" y="2536"/>
+        <di:waypoint x="1775" y="2778"/>
+        <di:waypoint x="1698" y="2778"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_68" bpmnElement="F_P2_68">
+        <di:waypoint x="2008" y="2536"/>
+        <di:waypoint x="1853" y="2536"/>
+        <di:waypoint x="1853" y="2778"/>
+        <di:waypoint x="1698" y="2778"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_69" bpmnElement="F_P2_69">
+        <di:waypoint x="1698" y="2778"/>
+        <di:waypoint x="1800" y="2778"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_70" bpmnElement="F_P2_70">
+        <di:waypoint x="1698" y="2778"/>
+        <di:waypoint x="1851" y="2778"/>
+        <di:waypoint x="1851" y="2670"/>
+        <di:waypoint x="2005" y="2670"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_71" bpmnElement="F_P2_71">
+        <di:waypoint x="1878" y="2740"/>
+        <di:waypoint x="1878" y="2453"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_72" bpmnElement="F_P2_72">
+        <di:waypoint x="2161" y="2670"/>
+        <di:waypoint x="2263" y="2670"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_82" bpmnElement="F_P2_82">
+        <di:waypoint x="2263" y="2670"/>
+        <di:waypoint x="2212" y="2670"/>
+        <di:waypoint x="2212" y="868"/>
+        <di:waypoint x="2161" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_83" bpmnElement="F_P2_83">
+        <di:waypoint x="2288" y="2695"/>
+        <di:waypoint x="2288" y="2740"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_73" bpmnElement="F_P2_73">
+        <di:waypoint x="2210" y="2778"/>
+        <di:waypoint x="2056" y="2778"/>
+        <di:waypoint x="2056" y="2428"/>
+        <di:waypoint x="1903" y="2428"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_74" bpmnElement="F_P2_74">
+        <di:waypoint x="1903" y="2421"/>
+        <di:waypoint x="1947" y="2421"/>
+        <di:waypoint x="1947" y="861"/>
+        <di:waypoint x="2005" y="861"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_75" bpmnElement="F_P2_75">
+        <di:waypoint x="1903" y="2435"/>
+        <di:waypoint x="1961" y="2435"/>
+        <di:waypoint x="1961" y="875"/>
+        <di:waypoint x="2005" y="875"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_76" bpmnElement="F_P2_76">
+        <di:waypoint x="2161" y="868"/>
+        <di:waypoint x="2263" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_77" bpmnElement="F_P2_77">
+        <di:waypoint x="2313" y="868"/>
+        <di:waypoint x="2394" y="868"/>
+        <di:waypoint x="2394" y="976"/>
+        <di:waypoint x="2475" y="976"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_78" bpmnElement="F_P2_78">
+        <di:waypoint x="2288" y="893"/>
+        <di:waypoint x="2288" y="958"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P2_79" bpmnElement="F_P2_79">
+        <di:waypoint x="2313" y="868"/>
+        <di:waypoint x="2475" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Trust_Annot" bpmnElement="Assoc_Trust_Annot">
+        <di:waypoint x="878" y="1244"/>
+        <di:waypoint x="1134" y="1244"/>
+        <di:waypoint x="1134" y="1237"/>
+        <di:waypoint x="1390" y="1237"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Rules_Annot" bpmnElement="Assoc_Rules_Annot">
+        <di:waypoint x="1185" y="2428"/>
+        <di:waypoint x="1165" y="2428"/>
+        <di:waypoint x="1165" y="2529"/>
+        <di:waypoint x="1145" y="2529"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_BaseOrder_Annot" bpmnElement="Assoc_BaseOrder_Annot">
+        <di:waypoint x="1595" y="2428"/>
+        <di:waypoint x="1575" y="2428"/>
+        <di:waypoint x="1575" y="2529"/>
+        <di:waypoint x="1555" y="2529"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Doctor_Annot" bpmnElement="Assoc_Doctor_Annot">
+        <di:waypoint x="931" y="868"/>
+        <di:waypoint x="1058" y="868"/>
+        <di:waypoint x="1058" y="861"/>
+        <di:waypoint x="1185" y="861"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_1" bpmnElement="F_P3_1">
+        <di:waypoint x="256" y="2954"/>
+        <di:waypoint x="418" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_2" bpmnElement="F_P3_2">
+        <di:waypoint x="443" y="2979"/>
+        <di:waypoint x="443" y="3044"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_3" bpmnElement="F_P3_3">
+        <di:waypoint x="468" y="2954"/>
+        <di:waypoint x="623" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_4" bpmnElement="F_P3_4">
+        <di:waypoint x="673" y="2954"/>
+        <di:waypoint x="750" y="2954"/>
+        <di:waypoint x="750" y="3438"/>
+        <di:waypoint x="828" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_5" bpmnElement="F_P3_5">
+        <di:waypoint x="673" y="2954"/>
+        <di:waypoint x="724" y="2954"/>
+        <di:waypoint x="724" y="3196"/>
+        <di:waypoint x="775" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_6" bpmnElement="F_P3_6">
+        <di:waypoint x="673" y="2954"/>
+        <di:waypoint x="775" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_7" bpmnElement="F_P3_7">
+        <di:waypoint x="931" y="2954"/>
+        <di:waypoint x="1033" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_8" bpmnElement="F_P3_8">
+        <di:waypoint x="1058" y="2979"/>
+        <di:waypoint x="1058" y="3044"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_9" bpmnElement="F_P3_9">
+        <di:waypoint x="1083" y="2954"/>
+        <di:waypoint x="1185" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_10" bpmnElement="F_P3_10">
+        <di:waypoint x="1341" y="2954"/>
+        <di:waypoint x="1443" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_11" bpmnElement="F_P3_11">
+        <di:waypoint x="1493" y="2954"/>
+        <di:waypoint x="1676" y="2954"/>
+        <di:waypoint x="1676" y="3062"/>
+        <di:waypoint x="1860" y="3062"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_12" bpmnElement="F_P3_12">
+        <di:waypoint x="1493" y="2954"/>
+        <di:waypoint x="1860" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_13" bpmnElement="F_P3_13">
+        <di:waypoint x="931" y="3196"/>
+        <di:waypoint x="1033" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_14" bpmnElement="F_P3_14">
+        <di:waypoint x="1083" y="3196"/>
+        <di:waypoint x="1185" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_15" bpmnElement="F_P3_15">
+        <di:waypoint x="1341" y="3196"/>
+        <di:waypoint x="1443" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_16" bpmnElement="F_P3_16">
+        <di:waypoint x="1493" y="3196"/>
+        <di:waypoint x="1545" y="3196"/>
+        <di:waypoint x="1545" y="3304"/>
+        <di:waypoint x="1598" y="3304"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_17" bpmnElement="F_P3_17">
+        <di:waypoint x="1493" y="3196"/>
+        <di:waypoint x="1598" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_18" bpmnElement="F_P3_18">
+        <di:waypoint x="1748" y="3196"/>
+        <di:waypoint x="1853" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_19" bpmnElement="F_P3_19">
+        <di:waypoint x="1748" y="3304"/>
+        <di:waypoint x="1800" y="3304"/>
+        <di:waypoint x="1800" y="3196"/>
+        <di:waypoint x="1853" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_20" bpmnElement="F_P3_20">
+        <di:waypoint x="1853" y="3196"/>
+        <di:waypoint x="1083" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_21" bpmnElement="F_P3_21">
+        <di:waypoint x="1903" y="3196"/>
+        <di:waypoint x="2058" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_22" bpmnElement="F_P3_22">
+        <di:waypoint x="2108" y="3196"/>
+        <di:waypoint x="2189" y="3196"/>
+        <di:waypoint x="2189" y="3304"/>
+        <di:waypoint x="2270" y="3304"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_23" bpmnElement="F_P3_23">
+        <di:waypoint x="2108" y="3196"/>
+        <di:waypoint x="2270" y="3196"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_24" bpmnElement="F_P3_24">
+        <di:waypoint x="853" y="3463"/>
+        <di:waypoint x="853" y="3636"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_25" bpmnElement="F_P3_25">
+        <di:waypoint x="878" y="3438"/>
+        <di:waypoint x="981" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_26" bpmnElement="F_P3_26">
+        <di:waypoint x="1135" y="3438"/>
+        <di:waypoint x="1238" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_27" bpmnElement="F_P3_27">
+        <di:waypoint x="1288" y="3438"/>
+        <di:waypoint x="1339" y="3438"/>
+        <di:waypoint x="1339" y="3546"/>
+        <di:waypoint x="1391" y="3546"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_28" bpmnElement="F_P3_28">
+        <di:waypoint x="1288" y="3438"/>
+        <di:waypoint x="1339" y="3438"/>
+        <di:waypoint x="1339" y="3654"/>
+        <di:waypoint x="1391" y="3654"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_29" bpmnElement="F_P3_29">
+        <di:waypoint x="1288" y="3438"/>
+        <di:waypoint x="1390" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_30" bpmnElement="F_P3_30">
+        <di:waypoint x="1546" y="3438"/>
+        <di:waypoint x="1648" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_31" bpmnElement="F_P3_31">
+        <di:waypoint x="1698" y="3438"/>
+        <di:waypoint x="1749" y="3438"/>
+        <di:waypoint x="1749" y="3546"/>
+        <di:waypoint x="1801" y="3546"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_32" bpmnElement="F_P3_32">
+        <di:waypoint x="1698" y="3438"/>
+        <di:waypoint x="1801" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_33" bpmnElement="F_P3_33">
+        <di:waypoint x="1801" y="3438"/>
+        <di:waypoint x="878" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_34" bpmnElement="F_P3_34">
+        <di:waypoint x="1801" y="3546"/>
+        <di:waypoint x="1339" y="3546"/>
+        <di:waypoint x="1339" y="3438"/>
+        <di:waypoint x="878" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_35" bpmnElement="F_P3_35">
+        <di:waypoint x="1391" y="3546"/>
+        <di:waypoint x="1134" y="3546"/>
+        <di:waypoint x="1134" y="3438"/>
+        <di:waypoint x="878" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P3_36" bpmnElement="F_P3_36">
+        <di:waypoint x="1391" y="3654"/>
+        <di:waypoint x="1134" y="3654"/>
+        <di:waypoint x="1134" y="3438"/>
+        <di:waypoint x="878" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_1" bpmnElement="F_P4_1">
+        <di:waypoint x="256" y="3830"/>
+        <di:waypoint x="365" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_2" bpmnElement="F_P4_2">
+        <di:waypoint x="521" y="3830"/>
+        <di:waypoint x="623" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_3" bpmnElement="F_P4_3">
+        <di:waypoint x="673" y="3830"/>
+        <di:waypoint x="775" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_4" bpmnElement="F_P4_4">
+        <di:waypoint x="648" y="3855"/>
+        <di:waypoint x="648" y="4047"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_5" bpmnElement="F_P4_5">
+        <di:waypoint x="931" y="3830"/>
+        <di:waypoint x="1186" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_6" bpmnElement="F_P4_6">
+        <di:waypoint x="1340" y="3830"/>
+        <di:waypoint x="2065" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_7" bpmnElement="F_P4_7">
+        <di:waypoint x="648" y="4097"/>
+        <di:waypoint x="648" y="4270"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_8" bpmnElement="F_P4_8">
+        <di:waypoint x="673" y="4072"/>
+        <di:waypoint x="776" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_9" bpmnElement="F_P4_9">
+        <di:waypoint x="930" y="4072"/>
+        <di:waypoint x="1033" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_10" bpmnElement="F_P4_10">
+        <di:waypoint x="1058" y="4097"/>
+        <di:waypoint x="1058" y="4143"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_11" bpmnElement="F_P4_11">
+        <di:waypoint x="1083" y="4072"/>
+        <di:waypoint x="1185" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_12" bpmnElement="F_P4_12">
+        <di:waypoint x="1341" y="4072"/>
+        <di:waypoint x="1443" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_13" bpmnElement="F_P4_13">
+        <di:waypoint x="1493" y="4072"/>
+        <di:waypoint x="1570" y="4072"/>
+        <di:waypoint x="1570" y="4180"/>
+        <di:waypoint x="1648" y="4180"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_14" bpmnElement="F_P4_14">
+        <di:waypoint x="1493" y="4072"/>
+        <di:waypoint x="1595" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_15" bpmnElement="F_P4_15">
+        <di:waypoint x="1751" y="4072"/>
+        <di:waypoint x="1853" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_16" bpmnElement="F_P4_16">
+        <di:waypoint x="1903" y="4072"/>
+        <di:waypoint x="1955" y="4072"/>
+        <di:waypoint x="1955" y="4180"/>
+        <di:waypoint x="2008" y="4180"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_17" bpmnElement="F_P4_17">
+        <di:waypoint x="1903" y="4072"/>
+        <di:waypoint x="2008" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_18" bpmnElement="F_P4_18">
+        <di:waypoint x="1698" y="4180"/>
+        <di:waypoint x="1750" y="4180"/>
+        <di:waypoint x="1750" y="4288"/>
+        <di:waypoint x="1803" y="4288"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_19" bpmnElement="F_P4_19">
+        <di:waypoint x="1698" y="4180"/>
+        <di:waypoint x="1803" y="4180"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_20" bpmnElement="F_P4_20">
+        <di:waypoint x="983" y="4180"/>
+        <di:waypoint x="828" y="4180"/>
+        <di:waypoint x="828" y="4072"/>
+        <di:waypoint x="673" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_21" bpmnElement="F_P4_21">
+        <di:waypoint x="2008" y="4072"/>
+        <di:waypoint x="673" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_22" bpmnElement="F_P4_22">
+        <di:waypoint x="2008" y="4180"/>
+        <di:waypoint x="1340" y="4180"/>
+        <di:waypoint x="1340" y="4072"/>
+        <di:waypoint x="673" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_23" bpmnElement="F_P4_23">
+        <di:waypoint x="1803" y="4180"/>
+        <di:waypoint x="1238" y="4180"/>
+        <di:waypoint x="1238" y="4072"/>
+        <di:waypoint x="673" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P4_24" bpmnElement="F_P4_24">
+        <di:waypoint x="1803" y="4288"/>
+        <di:waypoint x="1238" y="4288"/>
+        <di:waypoint x="1238" y="4072"/>
+        <di:waypoint x="673" y="4072"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Egr_Adv" bpmnElement="Assoc_Egr_Adv">
+        <di:waypoint x="931" y="3830"/>
+        <di:waypoint x="955" y="3830"/>
+        <di:waypoint x="955" y="3823"/>
+        <di:waypoint x="980" y="3823"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_1" bpmnElement="F_P5_1">
+        <di:waypoint x="256" y="4464"/>
+        <di:waypoint x="418" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_2" bpmnElement="F_P5_2">
+        <di:waypoint x="468" y="4464"/>
+        <di:waypoint x="570" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_3" bpmnElement="F_P5_3">
+        <di:waypoint x="468" y="4464"/>
+        <di:waypoint x="519" y="4464"/>
+        <di:waypoint x="519" y="4572"/>
+        <di:waypoint x="570" y="4572"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_4" bpmnElement="F_P5_4">
+        <di:waypoint x="726" y="4464"/>
+        <di:waypoint x="828" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_5" bpmnElement="F_P5_5">
+        <di:waypoint x="726" y="4572"/>
+        <di:waypoint x="777" y="4572"/>
+        <di:waypoint x="777" y="4464"/>
+        <di:waypoint x="828" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_6" bpmnElement="F_P5_6">
+        <di:waypoint x="878" y="4464"/>
+        <di:waypoint x="1033" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_7" bpmnElement="F_P5_7">
+        <di:waypoint x="1058" y="4489"/>
+        <di:waypoint x="1058" y="4668"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_8" bpmnElement="F_P5_8">
+        <di:waypoint x="1083" y="4464"/>
+        <di:waypoint x="1134" y="4464"/>
+        <di:waypoint x="1134" y="4572"/>
+        <di:waypoint x="1186" y="4572"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_9" bpmnElement="F_P5_9">
+        <di:waypoint x="1340" y="4572"/>
+        <di:waypoint x="1450" y="4572"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_10" bpmnElement="F_P5_10">
+        <di:waypoint x="1136" y="4706"/>
+        <di:waypoint x="1238" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_11" bpmnElement="F_P5_11">
+        <di:waypoint x="1263" y="4731"/>
+        <di:waypoint x="1263" y="4777"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_12" bpmnElement="F_P5_12">
+        <di:waypoint x="1340" y="4814"/>
+        <di:waypoint x="1450" y="4814"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_13" bpmnElement="F_P5_13">
+        <di:waypoint x="1288" y="4706"/>
+        <di:waypoint x="1443" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_14" bpmnElement="F_P5_14">
+        <di:waypoint x="1493" y="4706"/>
+        <di:waypoint x="1595" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_15" bpmnElement="F_P5_15">
+        <di:waypoint x="1493" y="4706"/>
+        <di:waypoint x="1544" y="4706"/>
+        <di:waypoint x="1544" y="4814"/>
+        <di:waypoint x="1595" y="4814"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_16" bpmnElement="F_P5_16">
+        <di:waypoint x="1751" y="4706"/>
+        <di:waypoint x="1853" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_17" bpmnElement="F_P5_17">
+        <di:waypoint x="1751" y="4814"/>
+        <di:waypoint x="1802" y="4814"/>
+        <di:waypoint x="1802" y="4706"/>
+        <di:waypoint x="1853" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_18" bpmnElement="F_P5_18">
+        <di:waypoint x="1903" y="4706"/>
+        <di:waypoint x="2008" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F_P5_19" bpmnElement="F_P5_19">
+        <di:waypoint x="2158" y="4706"/>
+        <di:waypoint x="2270" y="4706"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Walk_Cov" bpmnElement="Assoc_Walk_Cov">
+        <di:waypoint x="1136" y="1594"/>
+        <di:waypoint x="1160" y="1594"/>
+        <di:waypoint x="1160" y="1587"/>
+        <di:waypoint x="1185" y="1587"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Cov_Render" bpmnElement="Assoc_Cov_Render">
+        <di:waypoint x="1350" y="1587"/>
+        <di:waypoint x="1677" y="1587"/>
+        <di:waypoint x="1677" y="2670"/>
+        <di:waypoint x="2005" y="2670"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Artifacts_EgressPol" bpmnElement="Assoc_Artifacts_EgressPol">
+        <di:waypoint x="2366" y="2778"/>
+        <di:waypoint x="2390" y="2778"/>
+        <di:waypoint x="2390" y="2771"/>
+        <di:waypoint x="2415" y="2771"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_EgressPol_Load" bpmnElement="Assoc_EgressPol_Load">
+        <di:waypoint x="325" y="3931"/>
+        <di:waypoint x="345" y="3931"/>
+        <di:waypoint x="345" y="3830"/>
+        <di:waypoint x="365" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Eco_To_CLI" bpmnElement="MF_Eco_To_CLI">
+        <di:waypoint x="571" y="100"/>
+        <di:waypoint x="413" y="100"/>
+        <di:waypoint x="413" y="868"/>
+        <di:waypoint x="256" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CLI_To_Eco" bpmnElement="MF_CLI_To_Eco">
+        <di:waypoint x="2475" y="868"/>
+        <di:waypoint x="2010" y="868"/>
+        <di:waypoint x="2010" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Disc_To_Eco" bpmnElement="MF_Disc_To_Eco">
+        <di:waypoint x="1860" y="1110"/>
+        <di:waypoint x="1702" y="1110"/>
+        <di:waypoint x="1702" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtCfg_To_Eco" bpmnElement="MF_RtCfg_To_Eco">
+        <di:waypoint x="461" y="3062"/>
+        <di:waypoint x="926" y="3062"/>
+        <di:waypoint x="926" y="100"/>
+        <di:waypoint x="1391" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtStdinErr_To_Eco" bpmnElement="MF_RtStdinErr_To_Eco">
+        <di:waypoint x="1076" y="3062"/>
+        <di:waypoint x="1233" y="3062"/>
+        <di:waypoint x="1233" y="100"/>
+        <di:waypoint x="1391" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtStdinOk_To_Eco" bpmnElement="MF_RtStdinOk_To_Eco">
+        <di:waypoint x="1860" y="2954"/>
+        <di:waypoint x="1702" y="2954"/>
+        <di:waypoint x="1702" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtStdinBlk_To_Eco" bpmnElement="MF_RtStdinBlk_To_Eco">
+        <di:waypoint x="1860" y="3062"/>
+        <di:waypoint x="1702" y="3062"/>
+        <di:waypoint x="1702" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtStdioBlk_To_Eco" bpmnElement="MF_RtStdioBlk_To_Eco">
+        <di:waypoint x="2270" y="3304"/>
+        <di:waypoint x="1907" y="3304"/>
+        <di:waypoint x="1907" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtStdioOk_To_Eco" bpmnElement="MF_RtStdioOk_To_Eco">
+        <di:waypoint x="2270" y="3196"/>
+        <di:waypoint x="1907" y="3196"/>
+        <di:waypoint x="1907" y="100"/>
+        <di:waypoint x="1545" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_RtHttpEnd_To_Eco" bpmnElement="MF_RtHttpEnd_To_Eco">
+        <di:waypoint x="871" y="3654"/>
+        <di:waypoint x="1131" y="3654"/>
+        <di:waypoint x="1131" y="100"/>
+        <di:waypoint x="1391" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Wrap_To_Eco" bpmnElement="MF_Wrap_To_Eco">
+        <di:waypoint x="1340" y="3830"/>
+        <di:waypoint x="1365" y="3830"/>
+        <di:waypoint x="1365" y="100"/>
+        <di:waypoint x="1391" y="100"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Vscode_To_CLI" bpmnElement="MF_Vscode_To_CLI">
+        <di:waypoint x="366" y="584"/>
+        <di:waypoint x="311" y="584"/>
+        <di:waypoint x="311" y="868"/>
+        <di:waypoint x="256" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Scan_To_Vscode" bpmnElement="MF_Scan_To_Vscode">
+        <di:waypoint x="2270" y="976"/>
+        <di:waypoint x="1600" y="976"/>
+        <di:waypoint x="1600" y="584"/>
+        <di:waypoint x="930" y="584"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Act_To_CLI" bpmnElement="MF_Act_To_CLI">
+        <di:waypoint x="776" y="342"/>
+        <di:waypoint x="516" y="342"/>
+        <di:waypoint x="516" y="868"/>
+        <di:waypoint x="256" y="868"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Scan_To_Act" bpmnElement="MF_Scan_To_Act">
+        <di:waypoint x="2475" y="976"/>
+        <di:waypoint x="1805" y="976"/>
+        <di:waypoint x="1805" y="342"/>
+        <di:waypoint x="1135" y="342"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CLI_To_Guard" bpmnElement="MF_CLI_To_Guard">
+        <di:waypoint x="776" y="976"/>
+        <di:waypoint x="516" y="976"/>
+        <di:waypoint x="516" y="2954"/>
+        <di:waypoint x="256" y="2954"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CLI_To_Wrap" bpmnElement="MF_CLI_To_Wrap">
+        <di:waypoint x="981" y="976"/>
+        <di:waypoint x="618" y="976"/>
+        <di:waypoint x="618" y="3830"/>
+        <di:waypoint x="256" y="3830"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_McpClient_To_Guard" bpmnElement="MF_McpClient_To_Guard">
+        <di:waypoint x="725" y="692"/>
+        <di:waypoint x="853" y="692"/>
+        <di:waypoint x="853" y="3438"/>
+        <di:waypoint x="981" y="3438"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_GuardAllow_To_McpClient" bpmnElement="MF_GuardAllow_To_McpClient">
+        <di:waypoint x="1801" y="3438"/>
+        <di:waypoint x="1468" y="3438"/>
+        <di:waypoint x="1468" y="692"/>
+        <di:waypoint x="1135" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_GuardBlk_To_McpClient" bpmnElement="MF_GuardBlk_To_McpClient">
+        <di:waypoint x="1801" y="3546"/>
+        <di:waypoint x="1468" y="3546"/>
+        <di:waypoint x="1468" y="692"/>
+        <di:waypoint x="1135" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_GuardRej_To_McpClient" bpmnElement="MF_GuardRej_To_McpClient">
+        <di:waypoint x="1391" y="3546"/>
+        <di:waypoint x="1263" y="3546"/>
+        <di:waypoint x="1263" y="692"/>
+        <di:waypoint x="1135" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_GuardRaw_To_McpClient" bpmnElement="MF_GuardRaw_To_McpClient">
+        <di:waypoint x="1391" y="3654"/>
+        <di:waypoint x="1263" y="3654"/>
+        <di:waypoint x="1263" y="692"/>
+        <di:waypoint x="1135" y="692"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_Eco_To_CI" bpmnElement="MF_Eco_To_CI">
+        <di:waypoint x="571" y="208"/>
+        <di:waypoint x="413" y="208"/>
+        <di:waypoint x="413" y="4464"/>
+        <di:waypoint x="256" y="4464"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CI_Status_To_Eco" bpmnElement="MF_CI_Status_To_Eco">
+        <di:waypoint x="1340" y="4572"/>
+        <di:waypoint x="1365" y="4572"/>
+        <di:waypoint x="1365" y="208"/>
+        <di:waypoint x="1391" y="208"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CI_InvFail_To_Eco" bpmnElement="MF_CI_InvFail_To_Eco">
+        <di:waypoint x="1340" y="4814"/>
+        <di:waypoint x="1365" y="4814"/>
+        <di:waypoint x="1365" y="208"/>
+        <di:waypoint x="1391" y="208"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_CI_To_Eco" bpmnElement="MF_CI_To_Eco">
+        <di:waypoint x="2270" y="4706"/>
+        <di:waypoint x="1907" y="4706"/>
+        <di:waypoint x="1907" y="208"/>
+        <di:waypoint x="1545" y="208"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_Static_Guard_Const" bpmnElement="Assoc_Static_Guard_Const">
+        <di:waypoint x="1185" y="2428"/>
+        <di:waypoint x="807" y="2428"/>
+        <di:waypoint x="807" y="4957"/>
+        <di:waypoint x="430" y="4957"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
