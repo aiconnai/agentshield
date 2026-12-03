@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with this repositor
 
 ## Project Overview
 
-**AgentShield** (`v1.1.1`) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
+**AgentShield** (`v1.2.0`) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
 (MCP servers, OpenClaw skills, CrewAI tools, LangChain tools, GPT Actions, Cursor Rules,
 Hermes Agent projects, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel).
 Official Website: https://aiconnai.github.io/agentshield/
@@ -215,7 +215,7 @@ agentshield/
 │       ├── fuzz_py_parser.rs     # Python parser fuzzing
 │       ├── fuzz_mcp_tools.rs     # MCP tools extractor fuzzing
 │       └── fuzz_composite_flow.rs # Composite flow engine fuzzing
-├── vscode/                       # VS Code extension (v1.1.1)
+├── vscode/                       # VS Code extension (v1.2.0)
 │   ├── package.json              # Extension manifest
 │   ├── tsconfig.json             # TypeScript config
 │   └── src/                      # Extension source (TypeScript)
@@ -440,3 +440,4 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 | 1.0.3 | 732 | GitHub Action fails on unexpected scanner exit codes, quote-bounded concatenation treated as interpolated, test-file call sites ignored in cross-file sanitization, depth-aware expansion in interprocedural propagation, shared `source_walker` for collection and detection (dot-directories, depth 64, lossy UTF-8), egress override merge no longer widens allow lists, range-based IP and case-insensitive domain and rate-limit key matching |
 | 1.1.0 | 1032 | Framework-registered entry-point detection (`src/adapter/entry_points/`), per-function confined path sanitizers, hardened shared walker (`walk.rs`: ignores `.gitignore`/`.ignore`, marker-gated & linked-worktree pruning, depth 512, 8 MiB cap, additive scan `coverage`), `--trust-target-config` policy trust boundary (`src/config/trust.rs`), scheme-v2 path-stable fingerprints & baseline schema v2 (`src/rules/fingerprint.rs`), content-bound DSSE v2 attestations with standard PAE (`src/certify/`), fail-closed runtime guard config & RFC 9112 HTTP/1.1 framing + JSON-RPC batch proxy enforcement, IDNA UTS #46 + IPv6-embedded IPv4 egress hardening & proxy env routing (`ALL_PROXY`, `NO_PROXY` stripped), multi-line Python / TS `child_process` / combined shell `-c` parser accuracy, CWE/control-char output escaping |
 | 1.1.1 | 1038 | Zero-waiver RustSec supply-chain updates (`url 2.5.9`, `chrono` -> `jiff 0.2.46`, `ed25519-dalek 3.0.0` / `curve25519-dalek 5.1.0`, `sha2 0.11.2`), GitPython non-exec helper exclusion (`SHIELD-001`), import-aware TypeScript `FsBindings` & scoped `: number` descriptor suppression (`SHIELD-004`), ordered block-scoped SSRF assertion guards (`assertPermittedTarget`, `guard_sanitizer_label`) |
+| 1.2.0 | 1074 | MCP Streamable HTTP (`/mcp`) reverse proxy + `GuardMode` CLI validation & client compatibility matrix (`tests/mcp_client_compat.rs`), Python docstring/`Popen`/bare `Path` FP fixes, GitHub Action `scan-outcome` & `effective-findings` + dynamic footer, hardened egress HTTP head framing & `403`/`502` `AuditEntry`, single `ResolvedPolicy` + `doctor` trust notice, `0` production module SCCs (`src/semantics.rs`, `src/ir/sanitizer_policy.rs`), unified `8 MiB` coverage across all 11 adapters + MCP `FileInventory` pilot, fail-closed explicit `--rules-dir`, Node 24 / CodeQL v4 / isolated `runtime-guard` CI matrix, and AS-IS/TO-BE BPMN 2.0 architecture docs (`docs/architecture/`) |

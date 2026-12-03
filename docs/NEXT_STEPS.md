@@ -1,6 +1,6 @@
-# Next Steps — Post v1.1.1 GA
+# Next Steps — Post v1.2.0 GA
 
-Status: `v1.1.1` GA state.
+Status: `v1.2.0` GA state.
 
 - **11 framework/client adapters** (`MCP`, `OpenClaw`, `Hermes Agent`, `CrewAI`, `LangChain`, `AutoGen`, `LlamaIndex`, `Semantic Kernel`, `Vercel AI SDK`, `GPT Actions`, `Cursor Rules`) consolidated via shared pipeline helpers (`src/adapter/pipeline.rs`) and framework entry-point tracking (`src/adapter/entry_points/`).
 - **37 security detectors** (`SHIELD-001` through `SHIELD-037`) with complete TP/FP invariant matrix coverage (`docs/harness/INVARIANTS.md`) and per-function confined path sanitizers.
@@ -9,7 +9,7 @@ Status: `v1.1.1` GA state.
 - **Trust boundaries, fingerprints & DSSE v2**: `--trust-target-config` policy trust boundary (`src/config/trust.rs`), scheme-v2 path-stable fingerprints & baseline schema v2 (`src/rules/fingerprint.rs`), content-bound DSSE v2 attestations with standard PAE (`src/certify/`), and IDNA UTS #46 + IPv6-embedded IPv4 egress hardening (`ALL_PROXY`, `NO_PROXY` stripped).
 - **Custom declarative YAML/JSON rule engine** (`.agentshield/rules/`), **automated remediation** (`agentshield fix`), and **fail-closed Runtime Guard + RFC 9112 / JSON-RPC batch MCP stdio & HTTP/SSE proxy** (`agentshield guard`).
 - **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1074` passing all-feature Rust tests (`+ 2` doc-tests, `0` Clippy warnings, `0` production multi-node SCCs, `0` `cargo deny` advisories).
-- **VS Code extension (`v1.1.1`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
+- **VS Code extension (`v1.2.0`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
 - Suppressions, baseline diffing, egress policy generation & operator overrides, local client discovery, explainable/versioned experimental risk assessment, scan include/exclude filters, MCP subdirectory scans, OpenClaw `.agents/skills/<skill>/SKILL.md` discovery, CWE/control-char output escaping, and explain hotspot summaries are implemented.
 
 ---
@@ -36,10 +36,10 @@ Landed `P0`/`P1`/`P2` hardening & architecture work on `main`:
 - **Policy, rules & coverage consistency (`P1`):** single `ResolvedPolicy` + `scan_with_resolved_policy`, `NoAdapter` precedence ahead of missing `--baseline`, `doctor` trust notice (`target_config_trusted_by_default`), `0` production SCCs (`src/semantics.rs`, `src/ir/sanitizer_policy.rs`), unified `8 MiB` coverage across all 11 adapters (`CursorRules` & `GptActions` included) + `FileInventory` pilot (`benches/scan.rs`), and fail-closed explicit `--rules-dir` (`ShieldError::Config` / `exit 2`).
 - **CI & BPMN 2.0 architecture (`P2` & docs):** isolated `runtime-guard` entry in `.github/workflows/feature-matrix.yml` plus AS-IS (`docs/architecture/agentshield-processes.*`) and 5-view hierarchical TO-BE BPMN 2.0 + `CONTRACTS.md` (`docs/architecture/to-be/`).
 
-Remaining pre-`v1.2.0` work:
+Remaining post-`v1.2.0` work:
 
 - unlock remaining external registries (`VSCE_PAT` for Visual Studio Marketplace; PyPI Trusted Publisher for `agent-shield` with `environment: pypi` + `PYPI_PUBLISH=true`, then restore `pip install agent-shield` docs);
-- final live client smoke verification across Claude Code, Cursor, and VS Code, then cut `v1.2.0` once CI and external registries are ready.
+- broaden live interactive smoke verification across Claude Code, Cursor, and VS Code IDE transports.
 
 ---
 

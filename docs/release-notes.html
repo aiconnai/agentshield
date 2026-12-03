@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.1.1 GA</span>
+        <span class="badge-version">v1.2.0 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,21 @@
 
     <div class="rel-card">
       <h2>
-        v1.1.1: Clean Supply Chain (RustSec Zero-Waiver) & Corpus Parser Precision
+        v1.2.0: Streamable HTTP Proxy, Guard/Egress/Action Hardening & Unified 8 MiB Coverage
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 3, 2026</p>
+      <ul>
+        <li><strong>MCP Streamable HTTP &amp; Client Matrix</strong>: Added Streamable HTTP (<code>/mcp</code>) reverse-proxying with RFC 9112 framing, <code>Origin</code>/<code>Mcp-Session-Id</code> validation, SSE redaction, JSON-RPC batch inspection, explicit <code>GuardMode</code> CLI validation (<code>exit 2</code>), and client compatibility matrix tests.</li>
+        <li><strong>Action, Egress &amp; Parser Hardening</strong>: Added additive <code>scan-outcome</code> / <code>effective-findings</code> Action outputs, bounded incremental egress HTTP head reads with guaranteed <code>403</code>/<code>502</code> <code>AuditEntry</code> logging, and Python docstring/<code>Popen</code>/bare <code>Path</code> false-positive elimination.</li>
+        <li><strong>Policy, Custom Rules &amp; Adapter Coverage</strong>: Single <code>ResolvedPolicy</code> resolution, <code>doctor</code> trust visibility, <code>0</code> production module SCCs, unified <code>8 MiB</code> <code>CoverageRecorder</code> &amp; <code>source_files</code> across all 11 adapters (plus MCP <code>FileInventory</code> pilot), and fail-closed explicit <code>--rules-dir</code> loading.</li>
+        <li><strong>Verification &amp; Architecture</strong>: <code>1074</code> all-feature Rust tests (<code>888</code> no-default-features) passing with <code>0</code> Clippy warnings, Node 24 / CodeQL v4 / isolated <code>runtime-guard</code> CI matrix, and AS-IS + hierarchical TO-BE OMG BPMN 2.0 docs.</li>
+      </ul>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.1.1: Clean Supply Chain (RustSec Zero-Waiver) & Corpus Parser Precision
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released November 29, 2026</p>
       <ul>

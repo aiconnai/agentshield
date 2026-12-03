@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- **MCP Streamable HTTP Proxy & Client Compatibility (`src/runtime/mcp_proxy_http/`, `tests/mcp_client_compat.rs`, `docs/RUNTIME_GUARD.md`)**: Streamable HTTP (`/mcp`) reverse-proxy support under `agentshield guard --listen --target` with `--allowed-origin` DNS-rebinding checks, `Mcp-Session-Id` validation, SSE `data:` frame secret redaction, JSON-RPC batch inspection, and client compatibility matrix tests.
+- **Single-Walk Adapter `FileInventory` & `DoctorReport` Trust Visibility (`src/adapter/inventory.rs`, `src/doctor.rs`, `benches/scan.rs`)**: Cached manifest/lockfile inventory pilot in `McpAdapter` with Criterion benchmark (`mcp_adapter_load`), plus additive `target_config_trusted_by_default` and `target_config_trust_note` fields in `agentshield doctor`.
+- **Action Outcome Telemetry & OMG BPMN 2.0 Architecture (`action.yml`, `docs/architecture/`)**: Additive `scan-outcome` and `effective-findings` Action outputs, validated AS-IS BPMN 2.0 diagram/SVG/PNG/guide, and 5 hierarchical TO-BE BPMN 2.0 views with centralized `CONTRACTS.md`.
+
+### Fixed
+
+- **Guard CLI Validation & Action PR Comments (`src/bin/cli.rs`, `action.yml`)**: Explicit `GuardMode` validation rejects incomplete or conflicting `guard` flags with exit code `2`; Action PR comments no longer report false-green passes on non-zero exits, location-less `SHIELD-008` findings, or `strict=false` `NoAdapter` outcomes.
+- **Egress Proxy HTTP Framing & Audit Guarantees (`src/egress/proxy.rs`)**: Bounded incremental HTTP head reads (`8 KiB`, `10s` timeout -> `408`/`431`/`400`), `Transfer-Encoding` rejection (`501`), strict `Content-Length <= 10 MiB` (`413`), `Connection: close` rewriting, `CONNECT` IP pinning, and guaranteed `403`/`502` `AuditEntry` records (`outcome`, `http_status`).
+- **Explicit `--rules-dir` Contract & Coverage Parity (`src/rules/custom.rs`, `src/adapter/`, `src/parser/python/`)**: Explicit `--rules-dir`, `[rules].custom_dir`, and `agentshield rules --rules-dir` fail closed with `ShieldError::Config` (exit `2`) when missing or malformed; `CursorRules` and `GptActions` align on the `8 MiB` `CoverageRecorder` and `source_files` contract; eliminated Python docstring, `Popen`, and bare `Path` false positives; locked `NoAdapter` precedence ahead of missing `--baseline`.
+
+### Changed
+
+- **Single Policy Resolution, Zero-SCC DAG & CI Hardening (`src/lib.rs`, `src/semantics.rs`, `src/ir/sanitizer_policy.rs`, `.github/workflows/`)**: `scan_with_resolved_policy` eliminates double `.agentshield.toml` reads; extracted leaf heuristics eliminate all production multi-node module SCCs (`0` SCCs); workflows upgraded to Node 24 SHA-pinned Actions, CodeQL v4, isolated `runtime-guard` feature-matrix check, and dynamic Action footer checks in `check-release-invariants.sh`.
+
 ## [1.1.1] - 2026-11-29
 
 ### Fixed
