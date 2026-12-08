@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish to Marketplace and Open VSX (if PATs are configured)'
+        description: 'Publish to Visual Studio Marketplace and Open VSX (if configured)'
         type: boolean
         default: false
 
@@ -58,24 +58,8 @@ jobs:
         with:
           name: agentshield-vsix
           path: vscode/agentshield.vsix
+          if-no-files-found: error
           retention-days: 14
-
-      # Publish to Visual Studio Marketplace if VSCE_PAT secret is available
-      - name: Publish to VS Code Marketplace
-        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && env.VSCE_PAT != ''
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          # Only an already-published version is tolerated; any other failure
-          # (bad token, packaging error, network) must fail the job.
-          set -o pipefail
-          if ! npx vsce publish -p "$VSCE_PAT" 2>&1 | tee /tmp/vsce.log; then
-            if grep -qiE "already exists|already published" /tmp/vsce.log; then
-              echo "::notice::This extension version is already on the VS Code Marketplace"
-            else
-              exit 1
-            fi
-          fi
 
       # Publish to Open VSX Registry if OVSX_PAT secret is available
       - name: Publish to Open VSX Registry
@@ -91,3 +75,30 @@ jobs:
               exit 1
             fi
           fi
+
+  publish-vscode:
+    name: Publish to Visual Studio Marketplace
+    needs: test-and-package
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - run: npm ci
+      - name: Download tested VSIX
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agentshield-vsix
+          path: ${{ runner.temp }}/agentshield-vsix
+      - name: Publish with trusted publishing
+        run: npx vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP/agentshield-vsix/agentshield.vsix"
