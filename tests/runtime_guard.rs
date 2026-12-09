@@ -164,9 +164,42 @@ fn unsupported_guard_invocation_produces_block_result_with_invalid_input_finding
     assert_invalid_input_block(output, "unsupported runtime guard invocation", false);
 }
 
+#[test]
+fn stdin_schema_validation_is_opt_in() {
+    let mut event = serde_json::to_value(runtime_event(RuntimeAction::ToolCall)).unwrap();
+    event["metadata"] = json!({ "note": "producer context" });
+    let input = serde_json::to_vec(&event).unwrap();
+
+    let permissive_output = run_guard_stdin(&input);
+    assert_eq!(permissive_output.status.code(), Some(0));
+    let result: RuntimeGuardResult = serde_json::from_slice(&permissive_output.stdout).unwrap();
+    assert_eq!(result.verdict, RuntimeVerdict::Allow);
+
+    let strict_output = run_guard_stdin_with_args(&input, &["--strict-schema"]);
+    assert_invalid_input_block(strict_output, "unknown field in runtime guard input", true);
+}
+
+#[test]
+fn strict_schema_accepts_nested_arguments() {
+    let mut event = runtime_event(RuntimeAction::ToolCall);
+    event.arguments = json!({ "metadata": { "note": "tool input" } });
+    let input = serde_json::to_vec(&event).unwrap();
+
+    let output = run_guard_stdin_with_args(&input, &["--strict-schema"]);
+    assert_eq!(output.status.code(), Some(0));
+    let result: RuntimeGuardResult = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result.schema_version, RuntimeSchemaVersion::V1);
+    assert_eq!(result.verdict, RuntimeVerdict::Allow);
+}
+
 fn run_guard_stdin(input: &[u8]) -> Output {
+    run_guard_stdin_with_args(input, &[])
+}
+
+fn run_guard_stdin_with_args(input: &[u8], args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
         .args(["guard", "--stdin"])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

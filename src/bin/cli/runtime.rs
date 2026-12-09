@@ -16,7 +16,7 @@ const GUARD_STDIN_MAX_BYTES: usize = 1024 * 1024;
 const GUARD_BLOCK_EXIT: i32 = 3;
 
 #[cfg(feature = "runtime-guard")]
-pub(super) fn cmd_guard(read_stdin: bool) -> agentshield::error::Result<i32> {
+pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::error::Result<i32> {
     if !read_stdin {
         return emit_invalid_guard_input("unsupported runtime guard invocation", false);
     }
@@ -53,6 +53,19 @@ pub(super) fn cmd_guard(read_stdin: bool) -> agentshield::error::Result<i32> {
             return emit_invalid_guard_input(reason, true);
         }
     };
+
+    if strict_schema {
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&input) else {
+            return emit_invalid_guard_input("runtime guard input must be a JSON object", true);
+        };
+        let schema = agentshield::runtime::runtime_event_schema_json();
+        if fields
+            .keys()
+            .any(|field| schema["properties"].get(field).is_none())
+        {
+            return emit_invalid_guard_input("unknown field in runtime guard input", true);
+        }
+    }
 
     let result = evaluate_runtime_event(event);
     let verdict = result.verdict;

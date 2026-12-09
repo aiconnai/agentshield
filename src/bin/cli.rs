@@ -229,6 +229,10 @@ enum Commands {
         #[arg(long)]
         stdin: bool,
 
+        /// Reject unknown top-level fields in the runtime event
+        #[arg(long, requires = "stdin")]
+        strict_schema: bool,
+
         /// EXPERIMENTAL: run an MCP JSON-RPC proxy guard. Reads JSON-RPC
         /// messages (one per line) on stdin, evaluates `tools/call` against
         /// runtime policy, and emits a forward marker or a block error.
@@ -465,6 +469,7 @@ fn main() {
         #[cfg(feature = "runtime-guard")]
         Commands::Guard {
             stdin,
+            strict_schema,
             mcp_proxy,
             listen,
             target,
@@ -502,7 +507,7 @@ fn main() {
             }
             Ok(GuardMode::McpProxyLine) => cmd_mcp_proxy(config),
             Ok(GuardMode::McpProxyTransport { server }) => cmd_mcp_proxy_transport(config, server),
-            Ok(GuardMode::Stdin { explicit }) => cmd_guard(explicit),
+            Ok(GuardMode::Stdin { explicit }) => cmd_guard(explicit, strict_schema),
         },
         Commands::Certify {
             path,
