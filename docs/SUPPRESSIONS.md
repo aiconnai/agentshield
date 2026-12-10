@@ -28,6 +28,10 @@ agentshield suppress <fingerprint> --reason "Validated by path allowlist before 
 
 The command adds an entry to `.agentshield.toml` by default. Use `--config path/to/.agentshield.toml` if you need to update a non-default config file.
 
+The command coordinates concurrent writes with a hidden lock file next to the
+selected config. If the config changes during the scan, rerun the command
+against the current policy.
+
 ## List suppressions
 
 To inspect configured suppressions, run:

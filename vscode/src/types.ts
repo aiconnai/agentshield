@@ -9,6 +9,7 @@
  */
 
 export interface AgentShieldReport {
+  tool_version?: string;
   findings: Finding[];
   verdict: PolicyVerdict;
 }

@@ -17,7 +17,7 @@ pub fn find_json_key_line(content: &str, key: &str) -> usize {
 }
 
 pub fn parse_provenance(root: &Path, filter: &ScanPathFilter) -> ProvenanceSurface {
-    let mut reader = DirectTextSource;
+    let mut reader = DirectTextSource::new(root);
     parse_provenance_with_source(root, filter, &mut reader)
 }
 
@@ -38,7 +38,7 @@ fn parse_provenance_with_source(
 
     // From package.json
     let pkg_json = root.join("package.json");
-    if pkg_json.exists() && filter.allows_path(root, &pkg_json) {
+    if filter.allows_path(root, &pkg_json) {
         if let Some(content) = source.read_text(&pkg_json, filter) {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
                 prov.author = value
@@ -63,7 +63,7 @@ fn parse_provenance_with_source(
 
     // From pyproject.toml
     let pyproject = root.join("pyproject.toml");
-    if pyproject.exists() && filter.allows_path(root, &pyproject) {
+    if filter.allows_path(root, &pyproject) {
         if let Some(content) = source.read_text(&pyproject, filter) {
             if let Ok(value) = content.parse::<toml::Value>() {
                 if let Some(project) = value.get("project") {

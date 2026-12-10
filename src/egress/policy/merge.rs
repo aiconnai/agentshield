@@ -10,6 +10,7 @@ use super::{DomainPolicy, EgressPolicy, NetworkPolicy};
 
 /// Rate limiting configuration for outbound requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RateLimitPolicy {
     /// Maximum requests per minute per domain. 0 = unlimited.
     #[serde(default = "default_rate_limit")]
@@ -78,6 +79,7 @@ const DENY_ALL_PATTERN: &str = "*";
 
 /// Audit logging configuration for egress events.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditPolicy {
     /// Path to write audit log.
     #[serde(default)]

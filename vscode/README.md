@@ -8,7 +8,7 @@ AgentShield scans your AI agent tools for command injection, SSRF, credential ex
 
 - **Inline diagnostics** — security findings shown directly in the editor with severity-colored underlines
 - **Automatic scanning** — rescans on file save (debounced, configurable)
-- **Status bar** — shows scan status and finding count
+- **Status bar** — shows scan status, finding count, and the installed CLI version
 - **20 detectors** — SHIELD-001 through SHIELD-020 covering command injection, capability mismatch, SSRF, credential leaks, arbitrary file access, archive traversal, secret leakage, and more
 - **Current framework coverage** — MCP servers, OpenClaw skills, CrewAI agents, LangChain/LangGraph tools, GPT Actions, and Cursor Rules
 
@@ -64,6 +64,8 @@ agentshield scan <workspace> --format json
 When `agentshield.ignoreTests` is enabled, the extension also passes `--ignore-tests`.
 
 The extension expects JSON output containing a top-level `findings` array. Each finding should include rule IDs, severity, location, message, remediation, and fingerprint fields so diagnostics can be displayed consistently and suppression state can remain stable across scans.
+
+For a supported finding, **Fix with AgentShield** applies the selected diagnostic in the current file using the workspace's scan policy and baseline. Scan with the file open to enable Quick Fix, and save and rescan after editing. Quick Fix requires a CLI that supports `fix --fingerprint`. After a scan, the AgentShield Output channel shows the version of the CLI selected by `agentshield.binaryPath` or found on `PATH`.
 
 ## Suppressions
 

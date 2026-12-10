@@ -8,8 +8,8 @@ Status: `v1.2.0` GA state.
 - **Hardened shared file walker & scan coverage** (`src/adapter/walk.rs`, `src/coverage.rs`): ignores `.gitignore`/`.ignore`, prunes tooling dirs and linked worktrees only when marker/admin records are authentic, raises depth to `512` and read cap to `8 MiB`, and records pruned/truncated/unreadable counts in additive JSON `coverage`.
 - **Trust boundaries, fingerprints & DSSE v2**: `--trust-target-config` policy trust boundary (`src/config/trust.rs`), scheme-v2 path-stable fingerprints & baseline schema v2 (`src/rules/fingerprint.rs`), content-bound DSSE v2 attestations with standard PAE (`src/certify/`), and IDNA UTS #46 + IPv6-embedded IPv4 egress hardening (`ALL_PROXY`, `NO_PROXY` stripped).
 - **Custom declarative YAML/JSON rule engine** (`.agentshield/rules/`), **automated remediation** (`agentshield fix`), and **fail-closed Runtime Guard + RFC 9112 / JSON-RPC batch MCP stdio & HTTP/SSE proxy** (`agentshield guard`).
-- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`), backed by `1074` passing all-feature Rust tests (`+ 2` doc-tests, `0` Clippy warnings, `0` production multi-node SCCs, `0` `cargo deny` advisories).
-- **VS Code extension (`v1.2.0`)** live on Open VSX with Quick-Fix code actions and `0` `npm audit` vulnerabilities (Visual Studio Marketplace pending `VSCE_PAT`).
+- **Criterion benchmarks** (`benches/scan.rs`), **`proptest` generative parser properties** (`tests/proptest_parsers.rs`), and **`cargo-fuzz` targets** (`fuzz/`). The CI test jobs record platform-specific Rust test counts, including doctests.
+- **VS Code extension (`v1.2.0`)** available on Open VSX and Visual Studio Marketplace. The Marketplace job uses Trusted Publishing and publishes the tested VSIX.
 - Suppressions, baseline diffing, egress policy generation & operator overrides, local client discovery, explainable/versioned experimental risk assessment, scan include/exclude filters, MCP subdirectory scans, OpenClaw `.agents/skills/<skill>/SKILL.md` discovery, CWE/control-char output escaping, and explain hotspot summaries are implemented.
 
 ---
@@ -38,7 +38,7 @@ Landed `P0`/`P1`/`P2` hardening & architecture work on `main`:
 
 Remaining post-`v1.2.0` work:
 
-- unlock remaining external registries (`VSCE_PAT` for Visual Studio Marketplace; PyPI Trusted Publisher for `agent-shield` with `environment: pypi` + `PYPI_PUBLISH=true`, then restore `pip install agent-shield` docs);
+- enable PyPI Trusted Publishing for `agent-shield` after wheel validation. The publish job uses the `pypi` environment and requires `PYPI_PUBLISH=true` for tag-triggered publication. Update the installation docs after checking the published package.
 - broaden live interactive smoke verification across Claude Code, Cursor, and VS Code IDE transports.
 
 ---

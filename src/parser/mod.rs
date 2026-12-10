@@ -67,6 +67,23 @@ pub struct CallSite {
 pub trait LanguageParser: Send + Sync {
     fn language(&self) -> Language;
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile>;
+
+    /// Return analysis facts and report when a parser could only analyze part
+    /// of the source. Implementations can recover useful facts on syntax errors.
+    fn parse_file_with_status(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> Result<(ParsedFile, ParseStatus)> {
+        self.parse_file(path, content)
+            .map(|parsed| (parsed, ParseStatus::Complete))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseStatus {
+    Complete,
+    Partial(&'static str),
 }
 
 /// Get the appropriate parser for a language.

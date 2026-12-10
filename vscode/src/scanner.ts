@@ -27,6 +27,45 @@ export function resolveBinary(configured: string): string {
   return configured || "agentshield";
 }
 
+/** Report the version of the same executable that the extension uses to scan. */
+export async function readCliVersion(
+  workspacePath: string,
+  output: vscode.OutputChannel,
+  execute: ScanExecutor = execFileAsync
+): Promise<string | undefined> {
+  const binary = findBinary();
+  try {
+    const { stdout } = await execute(binary, ["--version"], {
+      timeout: 5000,
+      maxBuffer: 64 * 1024,
+      cwd: workspacePath,
+    });
+    const version = /^agentshield\s+(\d+\.\d+\.\d+(?:[-+][a-z0-9.+-]+)?)$/i
+      .exec(stdout.trim())?.[1];
+    output.appendLine(`AgentShield CLI (${binary}): ${version ?? "version unavailable"}`);
+    return version;
+  } catch (err: unknown) {
+    output.appendLine(`AgentShield CLI (${binary}): ${err instanceof Error ? err.message : err}`);
+    return undefined;
+  }
+}
+
+function scanPolicySettings(config: vscode.WorkspaceConfiguration) {
+  return {
+    ignoreTests: config.get<boolean>("ignoreTests", true),
+    configPath: config.get<string>("configPath", ""),
+    rulesDir: config.get<string>("rulesDir", ""),
+    baselinePath: config.get<string>("baselinePath", ""),
+  };
+}
+
+function appendOptionalArg(args: string[], flag: string, value: string): void {
+  const trimmed = value?.trim();
+  if (trimmed) {
+    args.push(flag, trimmed);
+  }
+}
+
 export function buildScanArgs(
   workspacePath: string,
   ignoreTests: boolean,
@@ -39,18 +78,10 @@ export function buildScanArgs(
   if (ignoreTests) {
     args.push("--ignore-tests");
   }
-  if (configPath && configPath.trim().length > 0) {
-    args.push("--config", configPath.trim());
-  }
-  if (baselinePath && baselinePath.trim().length > 0) {
-    args.push("--baseline", baselinePath.trim());
-  }
-  if (failOn && failOn.trim().length > 0) {
-    args.push("--fail-on", failOn.trim());
-  }
-  if (rulesDir && rulesDir.trim().length > 0) {
-    args.push("--rules-dir", rulesDir.trim());
-  }
+  appendOptionalArg(args, "--config", configPath);
+  appendOptionalArg(args, "--baseline", baselinePath);
+  appendOptionalArg(args, "--fail-on", failOn);
+  appendOptionalArg(args, "--rules-dir", rulesDir);
   return args;
 }
 
@@ -67,11 +98,8 @@ export async function runScan(
 ): Promise<AgentShieldReport | null> {
   const binary = findBinary();
   const config = vscode.workspace.getConfiguration("agentshield");
-  const ignoreTests = config.get<boolean>("ignoreTests", true);
+  const { ignoreTests, configPath, rulesDir, baselinePath } = scanPolicySettings(config);
   const failOn = config.get<string>("failOn", "");
-  const configPath = config.get<string>("configPath", "");
-  const baselinePath = config.get<string>("baselinePath", "");
-  const rulesDir = config.get<string>("rulesDir", "");
   const timeout = config.get<number>("timeout", 30) * 1000;
 
   const args = buildScanArgs(
@@ -118,20 +146,47 @@ export async function runScan(
   }
 }
 
-/**
- * Run `agentshield fix [targetPath] [--rules ruleId]`.
- */
+interface FixSelection {
+  filePath: string;
+  ruleId: string;
+  fingerprint: string;
+  line: number;
+}
+
+type FixResult = { success: true } | { success: false; message: string };
+
+/** Run workspace remediation or apply the fix for a selected diagnostic. */
 export async function runFix(
   workspacePath: string,
   output: vscode.OutputChannel,
-  targetPath?: string,
-  ruleId?: string,
+  selection?: FixSelection,
   execute: ScanExecutor = execFileAsync
-): Promise<boolean> {
+): Promise<FixResult> {
   const binary = findBinary();
-  const args = ["fix", targetPath || workspacePath];
-  if (ruleId) {
-    args.push("--rules", ruleId);
+  const args = ["fix", selection?.filePath ?? workspacePath];
+  if (selection) {
+    if (
+      !selection.filePath
+      || !/^[0-9a-f]{64}$/i.test(selection.fingerprint)
+      || !Number.isSafeInteger(selection.line)
+      || selection.line < 1
+    ) {
+      return { success: false, message: "Rescan before applying a fix to this finding." };
+    }
+    args.push(
+      "--rules", selection.ruleId,
+      "--fingerprint", selection.fingerprint,
+      "--line", String(selection.line),
+      "--scan-root", workspacePath
+    );
+    const config = vscode.workspace.getConfiguration("agentshield");
+    const { ignoreTests, configPath, rulesDir, baselinePath } = scanPolicySettings(config);
+    if (ignoreTests) {
+      args.push("--ignore-tests");
+    }
+    appendOptionalArg(args, "--config", configPath);
+    appendOptionalArg(args, "--rules-dir", rulesDir);
+    appendOptionalArg(args, "--baseline", baselinePath);
   }
 
   output.appendLine(`> ${binary} ${args.join(" ")}`);
@@ -148,10 +203,29 @@ export async function runFix(
     if (stderr) {
       output.appendLine(stderr);
     }
-    return true;
+    return { success: true };
   } catch (err: unknown) {
-    output.appendLine(`Fix error: ${err instanceof Error ? err.message : err}`);
-    return false;
+    const details = (isExecError(err) && err.stderr?.trim())
+      || (err instanceof Error ? err.message : String(err));
+    output.appendLine(`Fix error: ${details}`);
+    if (
+      selection
+      && /(?:unexpected|unknown) argument ['"]--(?:fingerprint|line|scan-root|config|rules-dir|ignore-tests|baseline)['"]/i.test(details)
+    ) {
+      return {
+        success: false,
+        message: "Single-finding Quick Fix requires a newer AgentShield CLI. Update the CLI configured in agentshield.binaryPath or on PATH.",
+      };
+    }
+    if (isExecError(err) && err.code === "ENOENT") {
+      return {
+        success: false,
+        message: `AgentShield CLI not found (${binary}). Check agentshield.binaryPath or PATH.`,
+      };
+    }
+    const message = details.split(/\r?\n/, 1)[0]
+      .replace(/^Error: (?:Configuration error: |Rule error \([^)]+\): )?/, "");
+    return { success: false, message };
   }
 }
 

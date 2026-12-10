@@ -27,14 +27,24 @@ fn test_file_detection_strips_scan_root_prefix() {
 
 #[test]
 fn has_recursive_python_import_skips_nested_test_dirs() {
+    use crate::adapter::python_probe::has_recursive_python_import;
+    use crate::adapter::walk::DetectionRoot;
+
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let filter = ScanPathFilter::for_ignore_tests(false);
     assert!(
-        !has_recursive_python_import(repo_root, &["from crewai", "import crewai"]),
+        !has_recursive_python_import(
+            &DetectionRoot::open(repo_root, &filter).unwrap(),
+            &["from crewai", "import crewai"]
+        ),
         "scanning repo root must not match crewai imports inside tests/fixtures/"
     );
     let crewai_fixture = repo_root.join("tests/fixtures/crewai_project");
     assert!(
-        has_recursive_python_import(&crewai_fixture, &["from crewai", "import crewai"]),
+        has_recursive_python_import(
+            &DetectionRoot::open(&crewai_fixture, &filter).unwrap(),
+            &["from crewai", "import crewai"]
+        ),
         "scanning crewai_project fixture directly must match its Python files"
     );
 }

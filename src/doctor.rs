@@ -39,8 +39,13 @@ pub fn run_doctor(
 ) -> Result<DoctorReport> {
     let explicit_config = config_path.is_some();
     let effective_config_path = config_path.unwrap_or_else(|| target.join(".agentshield.toml"));
-    let config_found = effective_config_path.exists();
-    let config = Config::load(&effective_config_path)?;
+    let config = if explicit_config {
+        Some(Config::load_required(&effective_config_path)?)
+    } else {
+        Config::load_optional(&effective_config_path)?
+    };
+    let config_found = config.is_some();
+    let config = config.unwrap_or_default();
     let ignore_tests = ignore_tests_override || config.scan.ignore_tests;
     let target_config_trusted_by_default =
         explicit_config || crate::config::trust::scan_root_is_current_dir(target);

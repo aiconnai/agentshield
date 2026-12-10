@@ -27,21 +27,25 @@ impl Detector for UnpinnedDepsDetector {
         let mut findings = Vec::new();
 
         for dep in &target.dependencies.dependencies {
-            let is_pinned = dep
-                .version_constraint
-                .as_ref()
-                .map(|v| {
-                    // Consider pinned if: exact version (no operators) or uses ==
-                    // Unpinned: >=, ~=, ^, *, no version
-                    !v.starts_with(">=")
-                        && !v.starts_with("~=")
-                        && !v.starts_with("~>")
-                        && !v.starts_with('^')
-                        && !v.contains('*')
-                        && !v.starts_with('>')
-                        && !v.starts_with('<')
-                })
-                .unwrap_or(false); // No version at all = unpinned
+            let is_pyproject_requirement = dep.registry == "pypi"
+                && dep
+                    .location
+                    .as_ref()
+                    .and_then(|loc| loc.file.file_name())
+                    .is_some_and(|file| file == "pyproject.toml");
+            let is_pinned = dep.version_constraint.as_deref().is_some_and(|version| {
+                if is_pyproject_requirement {
+                    return is_exact_python_pin(version);
+                }
+
+                !version.starts_with(">=")
+                    && !version.starts_with("~=")
+                    && !version.starts_with("~>")
+                    && !version.starts_with('^')
+                    && !version.contains('*')
+                    && !version.starts_with('>')
+                    && !version.starts_with('<')
+            });
 
             if !is_pinned {
                 let version_info = dep
@@ -75,6 +79,40 @@ impl Detector for UnpinnedDepsDetector {
 
         findings
     }
+}
+
+fn is_exact_python_pin(suffix: &str) -> bool {
+    let mut suffix = suffix.trim_start();
+    if suffix.starts_with('[') {
+        let Some((_, specifiers)) = suffix.split_once(']') else {
+            return false;
+        };
+        suffix = specifiers.trim_start();
+    }
+
+    // A direct reference specifies an artifact rather than an exact package version.
+    if suffix.starts_with('@') {
+        return false;
+    }
+
+    let specifiers = suffix
+        .split_once(';')
+        .map_or(suffix, |(version, _)| version);
+    let specifiers = specifiers.trim();
+    let specifiers = specifiers
+        .strip_prefix('(')
+        .and_then(|version| version.strip_suffix(')'))
+        .unwrap_or(specifiers);
+    specifiers.split(',').any(|specifier| {
+        let Some(version) = specifier.trim_start().strip_prefix("==") else {
+            return false;
+        };
+        let version = version.strip_prefix('=').unwrap_or(version).trim();
+        !version.is_empty()
+            && version
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '+' | '!'))
+    })
 }
 
 #[cfg(test)]

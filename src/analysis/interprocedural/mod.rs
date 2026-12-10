@@ -1,16 +1,19 @@
 //! Interprocedural call-graph and cross-function taint propagation engine (milestone v1.0.0).
 //!
-//! Analyzes cross-function and cross-method control/data flow across Python and TypeScript
-//! agent extensions. Connects tool input parameters that are passed through intermediate
-//! helper functions, utility wrappers, and class methods to downstream execution sinks.
+//! Resolves argument bindings through Python and TypeScript helper calls.
+//! A taint path requires an identified value in each call and in the
+//! downstream execution operand.
+
+mod bindings;
 
 pub mod propagate;
 pub mod python;
 pub mod types;
 pub mod typescript;
 
-pub(crate) use propagate::analyze_and_enrich_targets;
+pub(crate) use bindings::reflected_tool_returns;
 pub use propagate::propagate_interprocedural_taint;
+pub(crate) use propagate::{analyze_and_enrich_targets, credential_paths};
 pub use types::{CallGraph, CallSite, FunctionNode};
 
 #[cfg(test)]
@@ -328,7 +331,7 @@ export async function handleApiRequest(urlInput: string) {
 
     #[test]
     fn test_multi_file_line_collision_preserves_distinct_sinks() {
-        let py_code_a = "def run_task(q):\n    return helper(q)\n";
+        let py_code_a = "from .b import helper\ndef run_task(q):\n    return helper(q)\n";
         let py_code_b = "def helper(q):\n    subprocess.run(q, shell=True)\n";
         let file_a = PathBuf::from("pkg/a.py");
         let file_b = PathBuf::from("pkg/b.py");
@@ -360,7 +363,7 @@ export async function handleApiRequest(urlInput: string) {
                     description: "Param 'q'".into(),
                     location: SourceLocation {
                         file: file_a.clone(),
-                        line: 1,
+                        line: 2,
                         column: 0,
                         end_line: None,
                         end_column: None,

@@ -1,10 +1,6 @@
-//! Scan coverage: which files and directories the file walker did not (fully)
-//! read, so a gap in the scan is visible rather than silent.
-//!
-//! The scanned tree is untrusted. Anything that is pruned, truncated or
-//! unreadable is recorded here and surfaced in the JSON report and on stderr.
+//! File and parser coverage for a scan of an untrusted tree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -58,7 +54,7 @@ pub struct CoverageEntry {
     pub detail: Option<String>,
 }
 
-/// Paths the scan did not (fully) read.
+/// Scan coverage in the original library API shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ScanCoverage {
     pub skipped: Vec<CoverageEntry>,
@@ -75,46 +71,282 @@ impl ScanCoverage {
     }
 }
 
-#[derive(Debug, Clone)]
-struct RawEntry {
-    path: PathBuf,
-    detail: Option<String>,
+/// Why a path had incomplete coverage, including analysis outcomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailedCoverageReason {
+    Pruned,
+    Truncated,
+    DepthLimit,
+    Unreadable,
+    /// The path could not be opened safely as a regular file or directory.
+    UnsafePath,
+    /// A parser recovered source or used a limited parser implementation.
+    ParserPartial,
+    /// A code parser did not produce analysis facts.
+    ParserFailed,
+    /// An in-scope code file lacks an available parser.
+    ParserUnsupported,
+    /// An analysis phase reached a work bound.
+    AnalysisLimit,
+}
+
+impl DetailedCoverageReason {
+    /// Stable machine-readable name, identical to the JSON value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnsafePath => "unsafe_path",
+            Self::ParserPartial => "parser_partial",
+            Self::ParserFailed => "parser_failed",
+            Self::ParserUnsupported => "parser_unsupported",
+            Self::AnalysisLimit => "analysis_limit",
+            _ => self.legacy_reason().as_str(),
+        }
+    }
+
+    /// True for an incomplete observation. Deliberate pruning is informational.
+    pub const fn is_gap(self) -> bool {
+        !matches!(self, Self::Pruned)
+    }
+
+    const fn legacy_reason(self) -> CoverageReason {
+        match self {
+            Self::Pruned => CoverageReason::Pruned,
+            Self::Truncated => CoverageReason::Truncated,
+            Self::DepthLimit => CoverageReason::DepthLimit,
+            _ => CoverageReason::Unreadable,
+        }
+    }
+}
+
+impl From<CoverageReason> for DetailedCoverageReason {
+    fn from(reason: CoverageReason) -> Self {
+        match reason {
+            CoverageReason::Pruned => Self::Pruned,
+            CoverageReason::Truncated => Self::Truncated,
+            CoverageReason::DepthLimit => Self::DepthLimit,
+            CoverageReason::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+/// Detailed coverage for a path relative to the scan root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DetailedCoverageEntry {
+    pub path: String,
+    pub reason: DetailedCoverageReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Outcomes of code parsing, counted once per path. If adapters observed
+/// different outcomes for a path, the least complete outcome is reported.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ParserCoverage {
+    pub parsed: usize,
+    pub partial: usize,
+    pub failed: usize,
+    pub unsupported: usize,
+    /// Languages for which a code parser returned analysis facts.
+    pub languages: BTreeSet<&'static str>,
+}
+
+/// Work performed while loading targets. Counts include repeated work by
+/// different adapters. Speculative detection reads are excluded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ScanLoadWork {
+    pub walks: usize,
+    pub file_reads: usize,
+    pub bytes_read: u64,
+    pub parser_runs: usize,
+    /// Source text bytes retained by the report, including files shared by targets.
+    pub retained_source_bytes: u64,
+}
+
+/// Files and analysis outcomes observed while loading the scan targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ScanCoverageDetails {
+    pub skipped: Vec<DetailedCoverageEntry>,
+    pub parser: ParserCoverage,
+    /// Number of distinct non-code artifacts read while loading targets.
+    pub artifacts_read: usize,
+    /// Number of distinct dependency lockfiles represented in the scan.
+    pub lockfiles_detected: usize,
+    pub load_work: ScanLoadWork,
+}
+
+impl ScanCoverageDetails {
+    /// Entries that are real gaps (everything except deliberate pruning).
+    pub fn gaps(&self) -> impl Iterator<Item = &DetailedCoverageEntry> {
+        self.skipped.iter().filter(|entry| entry.reason.is_gap())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.skipped.is_empty()
+    }
+}
+
+impl From<ScanCoverageDetails> for ScanCoverage {
+    fn from(coverage: ScanCoverageDetails) -> Self {
+        let mut entries = BTreeMap::new();
+        for entry in coverage.skipped {
+            let reason = entry.reason.legacy_reason();
+            let detail = if entry.reason.as_str() == reason.as_str() {
+                entry.detail
+            } else if let Some(detail) = entry.detail {
+                Some(format!("{}: {detail}", entry.reason.as_str()))
+            } else {
+                Some(entry.reason.as_str().into())
+            };
+            let current: &mut Option<String> = entries.entry((entry.path, reason)).or_default();
+            if let Some(detail) = detail {
+                if let Some(current) = current {
+                    current.push_str(". ");
+                    current.push_str(&detail);
+                } else {
+                    *current = Some(detail);
+                }
+            }
+        }
+        Self {
+            skipped: entries
+                .into_iter()
+                .map(|((path, reason), detail)| CoverageEntry {
+                    path,
+                    reason,
+                    detail,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ParserOutcome {
+    Parsed,
+    Partial,
+    Failed,
+    Unsupported,
+}
+
+#[derive(Debug, Default)]
+struct CoverageEvents {
+    skipped: BTreeMap<(PathBuf, DetailedCoverageReason), Option<String>>,
+    parser: BTreeMap<PathBuf, (ParserOutcome, &'static str)>,
+    artifacts: BTreeSet<PathBuf>,
+    load_work: ScanLoadWork,
 }
 
 /// Thread-safe collector shared by every adapter through the
 /// [`ScanPathFilter`](crate::config::ScanPathFilter). Cloning shares the log.
 #[derive(Debug, Clone, Default)]
 pub struct CoverageRecorder {
-    entries: Arc<Mutex<BTreeMap<(PathBuf, CoverageReason), RawEntry>>>,
+    events: Arc<Mutex<CoverageEvents>>,
 }
 
 impl CoverageRecorder {
     /// Record a skipped path. Recording the same path and reason again (several
     /// adapters can walk the same tree) keeps a single entry.
     pub fn record(&self, path: &Path, reason: CoverageReason, detail: Option<String>) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries
+        self.record_detailed(path, reason.into(), detail);
+    }
+
+    /// Record a path with a detailed coverage reason.
+    pub fn record_detailed(
+        &self,
+        path: &Path,
+        reason: DetailedCoverageReason,
+        detail: Option<String>,
+    ) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events
+            .skipped
             .entry((path.to_path_buf(), reason))
-            .or_insert_with(|| RawEntry {
-                path: path.to_path_buf(),
-                detail,
-            });
+            .or_insert(detail);
+    }
+
+    pub(crate) fn record_parser(
+        &self,
+        path: &Path,
+        language: &'static str,
+        outcome: ParserOutcome,
+        detail: Option<String>,
+    ) {
+        let reason = match outcome {
+            ParserOutcome::Parsed => None,
+            ParserOutcome::Partial => Some(DetailedCoverageReason::ParserPartial),
+            ParserOutcome::Failed => Some(DetailedCoverageReason::ParserFailed),
+            ParserOutcome::Unsupported => Some(DetailedCoverageReason::ParserUnsupported),
+        };
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        if outcome != ParserOutcome::Unsupported {
+            events.load_work.parser_runs += 1;
+        }
+        events
+            .parser
+            .entry(path.to_path_buf())
+            .and_modify(|observed| *observed = (*observed).max((outcome, language)))
+            .or_insert((outcome, language));
+        if let Some(reason) = reason {
+            events
+                .skipped
+                .entry((path.to_path_buf(), reason))
+                .or_insert(detail);
+        }
+    }
+
+    pub(crate) fn record_walk(&self) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.load_work.walks += 1;
+    }
+
+    pub(crate) fn record_read(&self, path: &Path, bytes: usize, artifact: bool) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.load_work.file_reads += 1;
+        events.load_work.bytes_read += bytes as u64;
+        if artifact {
+            events.artifacts.insert(path.to_path_buf());
+        }
     }
 
     /// Snapshot the log with paths made relative to `root`.
     pub fn snapshot(&self, root: &Path) -> ScanCoverage {
+        self.snapshot_details(root).into()
+    }
+
+    /// Snapshot filesystem and parser coverage with paths relative to `root`.
+    pub fn snapshot_details(&self, root: &Path) -> ScanCoverageDetails {
         let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut skipped: Vec<CoverageEntry> = entries
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut skipped: Vec<_> = events
+            .skipped
             .iter()
-            .map(|((_, reason), raw)| CoverageEntry {
-                path: relative_display(&canonical_root, root, &raw.path),
+            .map(|((path, reason), detail)| DetailedCoverageEntry {
+                path: relative_display(&canonical_root, root, path),
                 reason: *reason,
-                detail: raw.detail.clone(),
+                detail: detail.clone(),
             })
             .collect();
         skipped.sort_by(|a, b| (&a.path, a.reason).cmp(&(&b.path, b.reason)));
-        ScanCoverage { skipped }
+        let mut parser = ParserCoverage::default();
+        for &(outcome, language) in events.parser.values() {
+            match outcome {
+                ParserOutcome::Parsed => parser.parsed += 1,
+                ParserOutcome::Partial => parser.partial += 1,
+                ParserOutcome::Failed => parser.failed += 1,
+                ParserOutcome::Unsupported => parser.unsupported += 1,
+            }
+            if matches!(outcome, ParserOutcome::Parsed | ParserOutcome::Partial) {
+                parser.languages.insert(language);
+            }
+        }
+        ScanCoverageDetails {
+            skipped,
+            parser,
+            artifacts_read: events.artifacts.len(),
+            lockfiles_detected: 0,
+            load_work: events.load_work,
+        }
     }
 }
 

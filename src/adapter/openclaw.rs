@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use crate::adapter::walk::{read_source_file, record_walk_error, source_walker_for};
+use crate::adapter::walk::{
+    CheckedDir, DetectionRoot, EntryKind, read_source_file, source_walker_for,
+};
 use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::taint_builder::build_data_surface;
@@ -18,7 +20,12 @@ impl super::Adapter for OpenClawAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        !find_openclaw_skill_roots(root).is_empty()
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        DetectionRoot::open(root, filter)
+            .is_some_and(|root| !find_openclaw_skill_roots(&root).is_empty())
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -27,30 +34,32 @@ impl super::Adapter for OpenClawAdapter {
     }
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        let skill_roots = find_openclaw_skill_roots(root);
-        skill_roots
+        let checked = CheckedDir::open(root)?;
+        let root = DetectionRoot::from_checked(checked, filter);
+        let skill_roots = find_openclaw_skill_roots(&root);
+        Ok(skill_roots
             .iter()
-            .map(|skill_root| load_skill_target(root, skill_root, &skill_roots, filter))
-            .collect()
+            .map(|skill_root| load_skill_target(&root.checked, skill_root, &skill_roots, filter))
+            .collect())
     }
 }
 
 fn load_skill_target(
-    scan_root: &Path,
+    scan_root: &CheckedDir,
     skill_root: &Path,
     all_skill_roots: &[PathBuf],
     filter: &ScanPathFilter,
-) -> Result<ScanTarget> {
+) -> ScanTarget {
     let name = skill_root
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "openclaw-skill".to_owned());
-    let source_files = collect_skill_source_files(scan_root, skill_root, all_skill_roots, filter)?;
-    let execution = super::pipeline::build_execution_surface(&source_files);
+    let source_files = collect_skill_source_files(scan_root, skill_root, all_skill_roots, filter);
+    let execution = super::pipeline::build_execution_surface(&source_files, filter.coverage());
     let tools = Vec::new();
     let data = build_data_surface(&tools, &execution);
 
-    Ok(ScanTarget {
+    ScanTarget {
         name,
         framework: Framework::OpenClaw,
         root_path: skill_root.to_path_buf(),
@@ -60,36 +69,23 @@ fn load_skill_target(
         dependencies: Default::default(),
         provenance: Default::default(),
         source_files,
-    })
+    }
 }
 
 fn collect_skill_source_files(
-    scan_root: &Path,
+    scan_root: &CheckedDir,
     skill_root: &Path,
     other_skill_roots: &[PathBuf],
     filter: &ScanPathFilter,
-) -> Result<Vec<SourceFile>> {
+) -> Vec<SourceFile> {
     let mut source_files = Vec::new();
 
-    for item in source_walker_for(skill_root, scan_root, filter) {
-        let entry = match item {
-            Ok(entry) => entry,
-            Err(err) => {
-                record_walk_error(filter.coverage(), &err);
-                continue;
-            }
-        };
+    for entry in source_walker_for(scan_root, skill_root, filter) {
         let path = entry.path();
-        if !path.is_file()
-            || (filter.ignore_tests() && super::mcp::is_test_file_in(scan_root, path))
-            || !filter.allows_path(scan_root, path)
-            // A nested skill is its own target; do not report it twice.
-            || other_skill_roots
-                .iter()
-                .any(|other| {
-                other != skill_root && other.starts_with(skill_root) && path.starts_with(other)
-            })
-        {
+        // A nested skill is its own target.
+        if other_skill_roots.iter().any(|other| {
+            other != skill_root && other.starts_with(skill_root) && path.starts_with(other)
+        }) {
             continue;
         }
 
@@ -105,34 +101,28 @@ fn collect_skill_source_files(
             continue;
         }
 
-        if let Some(source_file) = read_source_file(path, language, filter.coverage()) {
+        if let Some(source_file) =
+            read_source_file(scan_root, path, language, filter.coverage(), false)
+        {
             source_files.push(source_file);
         }
     }
 
-    Ok(source_files)
+    source_files
 }
 
-fn find_openclaw_skill_roots(root: &Path) -> Vec<PathBuf> {
+fn find_openclaw_skill_roots(root: &DetectionRoot<'_>) -> Vec<PathBuf> {
     let mut skills = Vec::new();
 
-    if root.join("SKILL.md").is_file() {
-        skills.push(root.to_path_buf());
+    if root.is_file(&root.path().join("SKILL.md")) {
+        skills.push(root.path().to_path_buf());
     }
 
-    let agents_dir = root.join(".agents").join("skills");
-    if !agents_dir.is_dir() {
-        return skills;
-    }
-
-    if let Ok(entries) = std::fs::read_dir(agents_dir) {
-        for entry in entries.flatten() {
-            let is_directory = entry
-                .file_type()
-                .map(|file_type| file_type.is_dir())
-                .unwrap_or(false);
-            if is_directory && entry.path().join("SKILL.md").is_file() {
-                skills.push(entry.path());
+    let agents_dir = root.path().join(".agents").join("skills");
+    if let Ok(entries) = root.entries(&agents_dir) {
+        for entry in entries {
+            if entry.kind == EntryKind::Directory && root.is_file(&entry.path().join("SKILL.md")) {
+                skills.push(entry.path().to_path_buf());
             }
         }
     }

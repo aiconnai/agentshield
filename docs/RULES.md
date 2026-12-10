@@ -198,8 +198,12 @@ Remove unused capability declarations.
 | Category | Supply Chain |
 | OWASP MCP | MCP07 (also: MCP09) |
 
-**What it detects:** Dependencies with loose version constraints: `>=`, `~=`,
-`^`, `*`, or no version at all.
+**What it detects:** Dependencies with loose version constraints such as `>=`,
+`~=`, `^`, `*`, or an omitted version. For Python, the scanner reads
+`requirements.txt` and the static `[project].dependencies` array in
+`pyproject.toml`. It preserves extras and environment markers, and checks
+the version constraint of every entry, including conditional ones.
+[PEP 621 dependency metadata](https://peps.python.org/pep-0621/#dependencies-optional-dependencies)
 
 **Why it matters:** Unpinned dependencies can silently upgrade to compromised
 versions. A supply chain attacker who publishes a malicious patch version
@@ -260,17 +264,21 @@ alternatives like `ast.literal_eval` for data parsing, or a proper parser.
 | Category | Supply Chain |
 | OWASP MCP | MCP07 (also: MCP09) |
 
-**What it detects:** Projects that declare dependencies (in `requirements.txt`,
-`pyproject.toml`, `package.json`) but have no corresponding lockfile
-(`Pipfile.lock`, `poetry.lock`, `uv.lock`, `package-lock.json`, `yarn.lock`,
-`pnpm-lock.yaml`).
+**What it detects:** Declared dependencies without a readable lockfile in the
+same project directory and ecosystem. For Python, declarations in
+`requirements.txt` and static `[project].dependencies` in `pyproject.toml`
+match `Pipfile.lock`, `poetry.lock`, or `uv.lock`. For npm, declarations in
+`package.json` match `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`.
+A project with both ecosystems receives a finding for each missing lockfile.
+Scan path filters apply to manifests and lockfiles.
 
 **Why it matters:** Without a lockfile, dependency resolution is non-deterministic.
 Different environments may install different versions, and there's no cryptographic
 verification of package integrity.
 
-**Remediation:** Generate a lockfile: `poetry lock`, `uv lock`, `npm install`,
-`yarn install`, or `pip freeze > requirements.txt` with `--require-hashes`.
+**Remediation:** Generate the corresponding lockfile with `pipenv lock`,
+`poetry lock`, or `uv lock` for Python, or `npm install`, `pnpm install`,
+or `yarn install` for npm.
 
 ---
 

@@ -1,8 +1,12 @@
+use std::fs::OpenOptions;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use agentshield::ScanOptions;
 use agentshield::config::Config;
+use agentshield::config::trust::TARGET_CONFIG_FILE;
 use agentshield::output::OutputFormat;
+use sha2::{Digest, Sha256};
 
 pub(super) fn cmd_suppress(
     fingerprint: String,
@@ -25,9 +29,32 @@ pub(super) fn cmd_suppress(
         }
     }
 
-    let config_path = config.unwrap_or_else(|| PathBuf::from(".agentshield.toml"));
-    let cfg = Config::load(&config_path)?;
-    if cfg
+    let explicit_config = config.is_some();
+    let config_path = config.unwrap_or_else(|| PathBuf::from(TARGET_CONFIG_FILE));
+    let workspace = config_workspace(&config_path);
+    let toml_content = match std::fs::read_to_string(&config_path) {
+        Ok(content) => Some(content),
+        Err(error) if !explicit_config && error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(agentshield::error::ShieldError::Config(format!(
+                "Failed to read config file '{}': {error}",
+                config_path.display()
+            )));
+        }
+    };
+    let options = ScanOptions {
+        config_path: explicit_config.then(|| config_path.clone()),
+        format: OutputFormat::Console,
+        fail_on_override: None,
+        ignore_tests: false,
+        custom_rules_dir: None,
+        // The workspace is derived from the config file the user is editing,
+        // so its rules directory belongs to the same (trusted) project.
+        trust_target_config: true,
+    };
+    let policy = agentshield::resolve_scan_policy(&workspace, &options)?;
+    if policy
+        .config
         .policy
         .suppressions
         .iter()
@@ -37,18 +64,8 @@ pub(super) fn cmd_suppress(
         return Ok(0);
     }
 
-    let workspace = config_workspace(&config_path);
-    let options = ScanOptions {
-        config_path: Some(config_path.clone()),
-        format: OutputFormat::Console,
-        fail_on_override: None,
-        ignore_tests: false,
-        custom_rules_dir: None,
-        // The workspace is derived from the config file the user is editing,
-        // so its rules directory belongs to the same (trusted) project.
-        trust_target_config: true,
-    };
-    let report = agentshield::scan(&workspace, &options)?;
+    let (report, _) =
+        agentshield::scan_with_resolved_policy(&workspace, &options, policy, &[], &[])?;
     let matches = report
         .finding_fingerprints()
         .iter()
@@ -58,15 +75,9 @@ pub(super) fn cmd_suppress(
         return Ok(2);
     }
 
-    let toml_content = if config_path.exists() {
-        std::fs::read_to_string(&config_path).map_err(|e| {
-            agentshield::error::ShieldError::Config(format!("Failed to read config file: {}", e))
-        })?
-    } else {
-        "".to_string()
-    };
-
     let mut doc = toml_content
+        .as_deref()
+        .unwrap_or_default()
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| {
             agentshield::error::ShieldError::Config(format!("Failed to parse config file: {}", e))
@@ -107,7 +118,7 @@ pub(super) fn cmd_suppress(
     suppressions.push(new_entry);
 
     let new_toml = doc.to_string();
-    std::fs::write(&config_path, new_toml)?;
+    save_suppression_config(&config_path, toml_content.as_deref(), &new_toml)?;
 
     let expires_display = expires
         .as_deref()
@@ -115,7 +126,7 @@ pub(super) fn cmd_suppress(
         .unwrap_or_default();
     println!(
         "Suppressed finding {} : {}{}",
-        &fingerprint[..fingerprint.len().min(12)],
+        display_prefix(&fingerprint, 12),
         reason,
         expires_display
     );
@@ -131,11 +142,69 @@ fn config_workspace(config_path: &std::path::Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn save_suppression_config(path: &Path, original: Option<&str>, contents: &str) -> io::Result<()> {
+    let destination = if original.is_some() {
+        path.canonicalize()?
+    } else {
+        let filename = path.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "config path must name a file")
+        })?;
+        config_workspace(path).canonicalize()?.join(filename)
+    };
+    let directory = config_workspace(&destination);
+    let lock_id = hex::encode(Sha256::digest(destination.as_os_str().as_encoded_bytes()));
+    let lock_path = directory.join(format!(".agentshield-config-{lock_id}.lock"));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    // Keep the advisory lock file's identity stable across atomic replacements.
+    lock.lock()?;
+
+    let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+    file.write_all(contents.as_bytes())?;
+    if let Some(original) = original {
+        let permissions = std::fs::metadata(&destination)?.permissions();
+        if permissions.readonly() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "config file is read-only",
+            ));
+        }
+        OpenOptions::new().write(true).open(&destination)?;
+        file.as_file().set_permissions(permissions)?;
+        file.as_file().sync_all()?;
+        if path.canonicalize()? != destination || std::fs::read_to_string(&destination)? != original
+        {
+            return Err(io::Error::other(
+                "config file changed during scan; retry the suppression",
+            ));
+        }
+        file.persist(destination).map_err(|error| error.error)?;
+    } else {
+        file.as_file().sync_all()?;
+        file.persist_noclobber(destination)
+            .map_err(|error| error.error)?;
+    }
+    Ok(())
+}
+
+fn display_prefix(value: &str, chars: usize) -> &str {
+    value
+        .char_indices()
+        .nth(chars)
+        .map_or(value, |(end, _)| &value[..end])
+}
+
 pub(super) fn cmd_list_suppressions(
     config: Option<PathBuf>,
 ) -> Result<i32, agentshield::error::ShieldError> {
-    let config_path = config.unwrap_or_else(|| PathBuf::from(".agentshield.toml"));
-    let cfg = Config::load(&config_path)?;
+    let cfg = match config {
+        Some(path) => Config::load_required(&path)?,
+        None => Config::load(Path::new(TARGET_CONFIG_FILE))?,
+    };
     let suppressions = &cfg.policy.suppressions;
 
     if suppressions.is_empty() {
@@ -150,9 +219,9 @@ pub(super) fn cmd_list_suppressions(
     println!("{}", "-".repeat(80));
 
     for s in suppressions {
-        let fp_short = &s.fingerprint[..s.fingerprint.len().min(16)];
-        let reason_truncated = if s.reason.len() > 40 {
-            format!("{}...", &s.reason[..37])
+        let fp_short = display_prefix(&s.fingerprint, 16);
+        let reason_truncated = if s.reason.chars().nth(40).is_some() {
+            format!("{}...", display_prefix(&s.reason, 37))
         } else {
             s.reason.clone()
         };
@@ -205,7 +274,17 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
         eprintln!("{notice}");
     }
     let suppressions = policy.config.policy.suppressions.clone();
-    let report = agentshield::scan_with_resolved_policy(&path, &options, policy, &[], &[])?.0;
+    let (report, coverage) =
+        agentshield::scan_with_resolved_policy_details(&path, &options, policy, &[], &[])?;
+    let mut gaps = coverage.gaps();
+    if let Some(first) = gaps.next() {
+        return Err(agentshield::error::ShieldError::Output(format!(
+            "cannot certify incomplete scan coverage ({} gap(s), including {:?} [{}])",
+            1 + gaps.count(),
+            first.path,
+            first.reason.as_str()
+        )));
+    }
 
     let payload = build_attestation_with_fingerprints(
         &report.scan_root,
@@ -353,8 +432,36 @@ fn read_and_parse_signing_key(
 
 #[cfg(test)]
 mod tests {
-    use super::config_workspace;
+    use super::{config_workspace, save_suppression_config};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn concurrent_suppression_saves_preserve_the_first_update() {
+        let workspace = tempfile::tempdir().unwrap();
+        let config = workspace.path().join(".agentshield.toml");
+        let original = "[policy]\nfail_on = 'high'\n";
+        std::fs::write(&config, original).unwrap();
+        let choices = [
+            "[policy]\nfail_on = 'high'\nignore_rules = ['SAMPLE-A']\n",
+            "[policy]\nfail_on = 'high'\nignore_rules = ['SAMPLE-B']\n",
+        ];
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let config = &config;
+            let barrier = &barrier;
+            choices
+                .map(|contents| {
+                    scope.spawn(move || {
+                        barrier.wait();
+                        save_suppression_config(config, Some(original), contents)
+                    })
+                })
+                .map(|thread| thread.join().unwrap())
+        });
+        let winner = results.iter().position(Result::is_ok).unwrap();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(std::fs::read_to_string(config).unwrap(), choices[winner]);
+    }
 
     #[test]
     fn default_config_path_scans_current_workspace() {

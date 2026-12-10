@@ -10,6 +10,7 @@ pub mod trust;
 
 /// Top-level configuration from `.agentshield.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub policy: Policy,
@@ -23,6 +24,7 @@ pub struct Config {
 
 /// `[rules]` section of the config file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RulesConfig {
     /// Directory containing custom declarative rules (*.yaml, *.yml, *.json).
     #[serde(default)]
@@ -31,6 +33,7 @@ pub struct RulesConfig {
 
 /// `[scan]` section of the config file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScanConfig {
     /// Skip test files when true.
     #[serde(default)]
@@ -239,6 +242,7 @@ fn relative_path(root: &Path, path: &Path) -> String {
 
 /// `[runtime]` section of the config file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeConfig {
     #[serde(default)]
     pub proxy: RuntimeProxyConfig,
@@ -259,6 +263,7 @@ pub enum ProxyFailOn {
 
 /// Per-tool proxy policy override.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProxyToolOverride {
     pub name: String,
     #[serde(default)]
@@ -267,6 +272,7 @@ pub struct ProxyToolOverride {
 
 /// `[runtime.proxy]` section: MCP proxy guard policy.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeProxyConfig {
     #[serde(default)]
     pub fail_on: ProxyFailOn,
@@ -275,20 +281,47 @@ pub struct RuntimeProxyConfig {
 }
 
 impl Config {
-    /// Load config from a TOML file. Returns default if file doesn't exist.
+    /// Load an optionally discovered TOML config, using defaults if it is absent.
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let content = std::fs::read_to_string(path)?;
-        let config: Config = toml::from_str(&content)?;
+        Ok(Self::read_optional(path)?.unwrap_or_default())
+    }
+
+    /// Load a user-selected TOML config. The file must exist and be valid.
+    pub fn load_required(path: &Path) -> Result<Self> {
+        Self::load_optional(path)?.ok_or_else(|| {
+            ShieldError::Config(format!("config file '{}' was not found", path.display()))
+        })
+    }
+
+    /// Discover and validate a TOML config. Only a `NotFound` read is absence.
+    pub fn load_optional(path: &Path) -> Result<Option<Self>> {
+        Self::read_optional(path).map_err(|error| {
+            ShieldError::Config(format!(
+                "could not load config '{}': {error}",
+                path.display()
+            ))
+        })
+    }
+
+    fn read_optional(path: &Path) -> Result<Option<Self>> {
+        let content = match std::fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return match std::fs::symlink_metadata(path) {
+                    Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    _ => Err(error.into()),
+                };
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let config: Self = toml::from_str(&content)?;
         config.validate()?;
-        Ok(config)
+        Ok(Some(config))
     }
 
     /// Validate the loaded configuration.
     ///
-    /// Called automatically by `load()`. Exposed for testing via
+    /// Called automatically by the config loaders. Exposed for testing via
     /// `validate_for_test()`.
     fn validate(&self) -> Result<()> {
         let mut seen_fingerprints = std::collections::HashSet::new();

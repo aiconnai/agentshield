@@ -1,7 +1,12 @@
-import pytest
+import asyncio
+import inspect
+import re
 from pathlib import Path
+
+import pytest
+
 import agentshield
-from agentshield import shield, SecurityBlockError
+from agentshield import SecurityBlockError, shield
 
 
 def test_version():
@@ -64,3 +69,54 @@ def test_shield_decorator_redacts_secrets():
     assert "ghp_1234567890abcdef" not in res
     assert "[REDACTED_BY_AGENTSHIELD]" in res
 
+
+def test_shield_preserves_coroutine_function():
+    async def greet(name: str, *, punctuation: str = "!") -> str:
+        """Return a greeting."""
+        await asyncio.sleep(0)
+        return f"Hello, {name}{punctuation}"
+
+    guarded = shield()(greet)
+
+    assert inspect.iscoroutinefunction(guarded)
+    assert inspect.signature(guarded) == inspect.signature(greet)
+    assert guarded.__wrapped__ is greet
+    assert guarded.__name__ == greet.__name__
+    assert guarded.__doc__ == greet.__doc__
+    assert asyncio.run(guarded("AgentShield", punctuation=".")) == "Hello, AgentShield."
+
+
+@pytest.mark.parametrize("on_block", ["raise", "return_error"])
+def test_async_shield_checks_input_before_running_tool(monkeypatch, on_block):
+    marker = "blocked-input.invalid"
+    monkeypatch.setattr(agentshield, "CLOUD_METADATA_ENDPOINTS", (marker,))
+    called = False
+
+    @shield(on_block=on_block)
+    async def echo(value: str) -> str:
+        nonlocal called
+        called = True
+        return value
+
+    pending_call = echo(value=marker)
+    assert not called
+    if on_block == "raise":
+        with pytest.raises(SecurityBlockError, match="Blocked by AgentShield"):
+            asyncio.run(pending_call)
+    else:
+        assert asyncio.run(pending_call).startswith("Error: Blocked by AgentShield")
+    assert not called
+
+
+@pytest.mark.parametrize("redact_secrets", [True, False])
+def test_async_shield_redacts_resolved_string(monkeypatch, redact_secrets):
+    marker = "SYNTHETIC_REDACTION_MARKER"
+    monkeypatch.setattr(agentshield, "SECRET_PATTERNS", [re.compile(marker)])
+
+    @shield(redact_secrets=redact_secrets)
+    async def read_message() -> str:
+        await asyncio.sleep(0)
+        return f"Message: {marker}"
+
+    replacement = "[REDACTED_BY_AGENTSHIELD]" if redact_secrets else marker
+    assert asyncio.run(read_message()) == f"Message: {replacement}"

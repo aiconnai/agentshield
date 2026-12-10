@@ -152,6 +152,77 @@ fn independent_manifest_sha256(root: &Path, relative_files: &[&str]) -> String {
 }
 
 #[test]
+fn certify_refuses_truncated_input_before_signing_or_writing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    write_file(root, "package.json", PACKAGE_JSON);
+    write_file(root, "server.py", SAFE_SERVER_PY);
+    let large = format!("#{}\n", " ".repeat(9 * 1024 * 1024));
+    write_file(root, "large.py", large);
+    write_file(root, "previous.dsse", "existing attestation");
+
+    for args in [
+        vec!["certify"],
+        vec![
+            "certify",
+            "--sign-key",
+            "missing.key",
+            "--output",
+            "previous.dsse",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("incomplete scan coverage"), "{stderr}");
+        assert!(
+            stderr.contains("large.py") && stderr.contains("truncated"),
+            "{stderr}"
+        );
+        assert!(output.stdout.is_empty());
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("previous.dsse")).unwrap(),
+        "existing attestation"
+    );
+}
+
+#[test]
+fn certify_accepts_deliberately_pruned_directories() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    write_file(root, "package.json", PACKAGE_JSON);
+    write_file(root, "server.py", SAFE_SERVER_PY);
+    write_file(root, "node_modules/ignored/extra.py", "VALUE = 1\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(root)
+        .arg("certify")
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let payload = BASE64
+        .decode(envelope["payload"].as_str().unwrap())
+        .unwrap();
+    let statement: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(
+        statement["subject"][0]["digest"]["sha256"],
+        independent_manifest_sha256(root, &["package.json", "server.py"])
+    );
+}
+
+#[test]
 fn dsse_v1_pae_and_rfc8032_known_answer_vector() {
     let secret_bytes: [u8; 32] = hex::decode(RFC8032_TV1_SECRET_HEX)
         .expect("hex decode secret")

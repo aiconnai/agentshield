@@ -264,6 +264,9 @@ jobs:
 
       - name: "Test 8e: Verify the subdirectory config applied without config input"
         shell: bash
+        env:
+          FILTERED_SARIF: ${{ steps.subdir-filtered-action.outputs.sarif-file }}
+          TARGET_CONFIG_SARIF: ${{ steps.subdir-target-config-action.outputs.sarif-file }}
         run: |
           if [ "${{ steps.subdir-target-config-action.outputs.exit-code }}" != "0" ]; then
             echo "::error::the Action must apply <path>/.agentshield.toml (--trust-target-config), got exit ${{ steps.subdir-target-config-action.outputs.exit-code }}"
@@ -273,12 +276,18 @@ jobs:
             echo "::error::expected zero findings with the subdirectory config applied, got ${{ steps.subdir-target-config-action.outputs.finding-count }}"
             exit 1
           fi
+          test -f "$FILTERED_SARIF"
+          test -f "$TARGET_CONFIG_SARIF"
+          test "$FILTERED_SARIF" != "$TARGET_CONFIG_SARIF"
           echo "PASS: composite action applied the scanned subdirectory's own config"
 
       - name: "Test 9a: Prepare strict-mode fixtures"
         shell: bash
+        env:
+          PREVIOUS_SARIF: ${{ steps.subdir-target-config-action.outputs.sarif-file }}
         run: |
-          mkdir -p "${{ runner.temp }}/agentshield-no-adapter"
+          mkdir -p "$RUNNER_TEMP/agentshield-no-adapter"
+          cp "$PREVIOUS_SARIF" "$RUNNER_TEMP/agentshield-results.sarif"
 
       - name: "Test 9b: strict=false permits no-adapter scans"
         id: no-adapter-permissive
@@ -297,6 +306,7 @@ jobs:
             echo "::error::strict=false should preserve scanner exit code 2, got ${{ steps.no-adapter-permissive.outputs.exit-code }}"
             exit 1
           fi
+          test "${{ steps.no-adapter-permissive.outputs.scan-outcome }}" = "no_adapter_allowed"
           echo "PASS: strict=false made only the no-adapter check non-blocking"
 
       - name: "Test 9d: strict=true blocks no-adapter scans"
@@ -321,6 +331,7 @@ jobs:
             echo "::error::strict=true should preserve scanner exit code 2, got ${{ steps.no-adapter-strict.outputs.exit-code }}"
             exit 1
           fi
+          test "${{ steps.no-adapter-strict.outputs.scan-outcome }}" = "no_adapter_error"
           echo "PASS: strict=true kept no-adapter scans blocking"
 
       - name: "Test 9f: strict=false still blocks invalid config"
@@ -331,12 +342,15 @@ jobs:
           binary-path: ${{ runner.temp }}/agentshield/agentshield
           path: tests/fixtures/mcp_servers/safe_calculator
           config: tests/fixtures
-          format: console
+          format: sarif
           upload-sarif: false
           strict: false
 
       - name: "Test 9g: Verify genuine scan errors remain blocking"
         shell: bash
+        env:
+          ERROR_SARIF: ${{ steps.invalid-config-permissive.outputs.sarif-file }}
+          PREVIOUS_SARIF: ${{ steps.subdir-target-config-action.outputs.sarif-file }}
         run: |
           if [ "${{ steps.invalid-config-permissive.outcome }}" != "failure" ]; then
             echo "::error::strict=false must not suppress invalid config errors, got ${{ steps.invalid-config-permissive.outcome }}"
@@ -346,6 +360,10 @@ jobs:
             echo "::error::invalid config should preserve scanner exit code 2, got ${{ steps.invalid-config-permissive.outputs.exit-code }}"
             exit 1
           fi
+          test "${{ steps.invalid-config-permissive.outputs.scan-outcome }}" = "scan_error"
+          test "${{ steps.invalid-config-permissive.outputs.finding-count }}" = "0"
+          test -z "$ERROR_SARIF"
+          cmp "$PREVIOUS_SARIF" "$RUNNER_TEMP/agentshield-results.sarif"
           echo "PASS: strict=false did not suppress a genuine scan error"
 
       - name: "Test 9h: Prepare stub binary exiting 134 (Issue #79 regression)"
@@ -385,6 +403,245 @@ jobs:
           cp target/release/agentshield "${{ runner.temp }}/agentshield/agentshield"
           chmod +x "${{ runner.temp }}/agentshield/agentshield"
 
+      - name: "Test 10a: Prepare paths with spaces and a locationless finding"
+        shell: bash
+        run: |
+          TEST_ROOT="$RUNNER_TEMP/AgentShield action inputs"
+          mkdir -p "$TEST_ROOT"
+          cp -R tests/fixtures/mcp_servers/safe_calculator "$TEST_ROOT/project directory"
+          cp target/release/agentshield "$TEST_ROOT/scanner binary"
+          printf '[scan]\nexclude = ["tools.json"]\n' > "$TEST_ROOT/project directory/.agentshield.toml"
+          printf '[scan]\n' > "$TEST_ROOT/scan config.toml"
+          cat > "$TEST_ROOT/project directory/tools.json" <<'JSON'
+          {"tools":[{"name":"lookup_example","description":"Request a lookup in the sample catalog."}]}
+          JSON
+          "$TEST_ROOT/scanner binary" scan "$TEST_ROOT/project directory" \
+            --config "$TEST_ROOT/scan config.toml" --fail-on critical \
+            --write-baseline "$TEST_ROOT/known findings.json" --format json \
+            --output "$TEST_ROOT/reference report.json"
+
+      - name: "Test 10b: Scan with spaces in path, config, baseline and binary"
+        id: spaced-baseline
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/AgentShield action inputs/scanner binary
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          baseline: ${{ runner.temp }}/AgentShield action inputs/known findings.json
+          fail-on: low
+          upload-sarif: false
+          require-complete-coverage: true
+
+      - name: "Test 10c: Count findings from SARIF scans"
+        id: sarif-count
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 10d: Count findings from JSON scans"
+        id: json-count
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          format: json
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 10e: Count findings from console scans"
+        id: console-count
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          format: console
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 10f: Verify output contracts across formats"
+        id: verify-format-contracts
+        shell: bash
+        env:
+          BASELINE_SARIF: ${{ steps.spaced-baseline.outputs.sarif-file }}
+          POLICY_SARIF: ${{ steps.sarif-count.outputs.sarif-file }}
+          JSON_SARIF: ${{ steps.json-count.outputs.sarif-file }}
+          CONSOLE_SARIF: ${{ steps.console-count.outputs.sarif-file }}
+          SARIF_COUNT: ${{ steps.sarif-count.outputs.finding-count }}
+          JSON_COUNT: ${{ steps.json-count.outputs.finding-count }}
+          CONSOLE_COUNT: ${{ steps.console-count.outputs.finding-count }}
+        run: |
+          test "${{ steps.spaced-baseline.outputs.scan-outcome }}" = "passed"
+          test "${{ steps.spaced-baseline.outputs.exit-code }}" = "0"
+          test "${{ steps.spaced-baseline.outputs.finding-count }}" = "0"
+          test -f "$BASELINE_SARIF"
+          for outcome in \
+            '${{ steps.sarif-count.outcome }}/${{ steps.sarif-count.outputs.scan-outcome }}/${{ steps.sarif-count.outputs.exit-code }}' \
+            '${{ steps.json-count.outcome }}/${{ steps.json-count.outputs.scan-outcome }}/${{ steps.json-count.outputs.exit-code }}' \
+            '${{ steps.console-count.outcome }}/${{ steps.console-count.outputs.scan-outcome }}/${{ steps.console-count.outputs.exit-code }}'; do
+            test "$outcome" = "failure/failed_policy/1"
+          done
+          test -f "$POLICY_SARIF"
+          test "$BASELINE_SARIF" != "$POLICY_SARIF"
+          test -z "$JSON_SARIF"
+          test -z "$CONSOLE_SARIF"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          reference_path = Path(os.environ["RUNNER_TEMP"]) / "AgentShield action inputs/reference report.json"
+          reference = json.loads(reference_path.read_text(encoding="utf-8"))
+          count = len(reference["findings"])
+          assert any(finding["rule_id"] == "SHIELD-008" for finding in reference["findings"])
+          for name in ("SARIF_COUNT", "JSON_COUNT", "CONSOLE_COUNT"):
+              assert int(os.environ[name]) == count, (name, os.environ[name], count)
+          sarif = json.loads(Path(os.environ["POLICY_SARIF"]).read_text(encoding="utf-8"))
+          assert len(sarif["runs"][0]["results"]) < count
+          PY
+
+      - name: "Test 10g: Prepare a scanner wrapper for SARIF consistency checks"
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/agentshield-sarif-test" <<'PY'
+          #!/usr/bin/env python3
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          args = sys.argv[1:]
+          scan = subprocess.run([os.environ["TEST_SCANNER"], *args])
+          if "--output" in args and scan.returncode in (0, 1):
+              path = Path(args[args.index("--output") + 1])
+              sarif = json.loads(path.read_text(encoding="utf-8"))
+              properties = sarif["runs"][0]["properties"]
+              field = os.environ["TEST_SARIF_FIELD"]
+              if field == "effective_findings":
+                  properties[field] += 1
+              elif field == "pass":
+                  properties[field] = not properties[field]
+              else:
+                  raise ValueError("Unknown SARIF field for consistency test")
+              path.write_text(json.dumps(sarif), encoding="utf-8")
+          sys.exit(scan.returncode)
+          PY
+          chmod +x "$RUNNER_TEMP/agentshield-sarif-test"
+
+      - name: "Test 10h: Withhold SARIF when its finding count disagrees with status"
+        id: inconsistent-count
+        continue-on-error: true
+        uses: ./
+        env:
+          TEST_SCANNER: ${{ runner.temp }}/AgentShield action inputs/scanner binary
+          TEST_SARIF_FIELD: effective_findings
+        with:
+          binary-path: ${{ runner.temp }}/agentshield-sarif-test
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          baseline: ${{ runner.temp }}/AgentShield action inputs/known findings.json
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 10i: Withhold SARIF when its verdict disagrees with status"
+        id: inconsistent-verdict
+        continue-on-error: true
+        uses: ./
+        env:
+          TEST_SCANNER: ${{ runner.temp }}/AgentShield action inputs/scanner binary
+          TEST_SARIF_FIELD: pass
+        with:
+          binary-path: ${{ runner.temp }}/agentshield-sarif-test
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 10j: Verify inconsistent SARIF stays unpublished"
+        id: verify-sarif-consistency
+        shell: bash
+        env:
+          COUNT_SARIF: ${{ steps.inconsistent-count.outputs.sarif-file }}
+          VERDICT_SARIF: ${{ steps.inconsistent-verdict.outputs.sarif-file }}
+        run: |
+          test '${{ steps.inconsistent-count.outcome }}/${{ steps.inconsistent-count.outputs.scan-outcome }}/${{ steps.inconsistent-count.outputs.exit-code }}' = 'failure/scan_error/0'
+          test '${{ steps.inconsistent-verdict.outcome }}/${{ steps.inconsistent-verdict.outputs.scan-outcome }}/${{ steps.inconsistent-verdict.outputs.exit-code }}' = 'failure/scan_error/1'
+          test -z "$COUNT_SARIF"
+          test -z "$VERDICT_SARIF"
+
+      - name: "Test 11a: A pinned v1.2.0 CLI still works for unambiguous no-adapter results"
+        id: legacy-no-adapter
+        uses: ./
+        with:
+          version: '1.2.0'
+          path: ${{ runner.temp }}/agentshield-no-adapter
+          strict: false
+          upload-sarif: false
+
+      - name: "Test 11b: Legacy SARIF still publishes on policy failure"
+        id: legacy-policy
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          fail-on: low
+          upload-sarif: false
+
+      - name: "Test 11c: A legacy scanner error remains blocking under strict=false"
+        id: legacy-error
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: tests/fixtures/mcp_servers/safe_calculator
+          config: tests/fixtures
+          strict: false
+          upload-sarif: false
+
+      - name: "Test 11d: An older binary must reject requested coverage enforcement"
+        id: legacy-coverage
+        continue-on-error: true
+        uses: ./
+        with:
+          binary-path: ${{ runner.temp }}/agentshield/agentshield
+          path: ${{ runner.temp }}/agentshield-no-adapter
+          strict: false
+          require-complete-coverage: true
+          upload-sarif: false
+
+      - name: "Test 11e: Verify legacy classification and coverage opt-in"
+        id: verify-legacy-contracts
+        shell: bash
+        env:
+          NO_ADAPTER_SARIF: ${{ steps.legacy-no-adapter.outputs.sarif-file }}
+          POLICY_SARIF: ${{ steps.legacy-policy.outputs.sarif-file }}
+          ERROR_SARIF: ${{ steps.legacy-error.outputs.sarif-file }}
+        run: |
+          test "${{ steps.legacy-no-adapter.outputs.exit-code }}" = "2"
+          test "${{ steps.legacy-no-adapter.outputs.scan-outcome }}" = "no_adapter_allowed"
+          test -z "$NO_ADAPTER_SARIF"
+          test "${{ steps.legacy-policy.outcome }}" = "failure"
+          test "${{ steps.legacy-policy.outputs.exit-code }}" = "1"
+          test "${{ steps.legacy-policy.outputs.scan-outcome }}" = "failed_policy"
+          test "${{ steps.legacy-policy.outputs.finding-count }}" -gt 0
+          test -f "$POLICY_SARIF"
+          test "${{ steps.legacy-error.outcome }}" = "failure"
+          test "${{ steps.legacy-error.outputs.exit-code }}" = "2"
+          test "${{ steps.legacy-error.outputs.scan-outcome }}" = "scan_error"
+          test -z "$ERROR_SARIF"
+          test "${{ steps.legacy-coverage.outcome }}" = "failure"
+
       # --- Upload SARIF for real Code Scanning integration ---
       - name: Upload SARIF to Code Scanning
         if: always() && matrix.os == 'ubuntu-latest'
@@ -411,5 +668,8 @@ jobs:
             echo "| 7 | list-rules (18 detectors) | Passed |"
             echo "| 8 | Subdirectory path filters | Passed |"
             echo "| 9 | Action strict-mode behavior | Passed |"
-            echo "| 10 | SARIF upload to Code Scanning | Attempted |"
+            echo "| 10 | Action paths, fresh SARIF and finding counts across formats | ${{ steps.verify-format-contracts.outcome }} |"
+            echo "| 11 | Compatibility with pinned v1.2.0 | ${{ steps.verify-legacy-contracts.outcome }} |"
+            echo "| 12 | SARIF upload to Code Scanning | Attempted |"
+            echo "| 13 | SARIF status consistency checks | ${{ steps.verify-sarif-consistency.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"

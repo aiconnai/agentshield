@@ -19,6 +19,7 @@ pub struct PolicyVerdict {
 
 /// A suppression entry that silences a specific finding by fingerprint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Suppression {
     /// SHA-256 fingerprint of the finding to suppress.
     pub fingerprint: String,
@@ -49,6 +50,7 @@ impl Suppression {
 
 /// Policy configuration loaded from `.agentshield.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Minimum severity to fail the scan.
     #[serde(default = "default_fail_on")]

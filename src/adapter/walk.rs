@@ -13,14 +13,21 @@
 //!   read up to the cap. Anything pruned, truncated or unreadable is recorded
 //!   in the scan's [`CoverageRecorder`] instead of being dropped silently.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
+mod rooted;
+
+use std::fs::Metadata;
+use std::io::{self, Read};
+use std::path::Path;
 
 use sha2::Digest;
 
 use crate::config::ScanPathFilter;
-use crate::coverage::{CoverageReason, CoverageRecorder};
+use crate::coverage::{CoverageRecorder, DetailedCoverageReason};
 use crate::ir::{Language, SourceFile};
+use crate::semantics::{is_test_directory_in, is_test_file_in};
+
+pub(super) use rooted::{CheckedDir, EntryKind, lexical_absolute};
+use rooted::{WalkEntry, root_entry};
 
 /// Largest number of bytes read from one source file (8 MiB). Larger files are
 /// scanned up to this size and reported as truncated.
@@ -135,254 +142,471 @@ pub(crate) const PRUNED_DIRS: &[PrunedDir] = &[
     },
 ];
 
-/// Walker for framework detection and other walks that do not report coverage.
-pub(crate) fn source_walker(root: &Path) -> ignore::Walk {
-    build_walker(root, None)
+/// A checked directory for speculative framework probes. A missing optional
+/// path is normal. Other failures can make a negative detection inconclusive.
+pub(super) struct DetectionRoot<'a> {
+    pub(super) checked: CheckedDir,
+    filter: &'a ScanPathFilter,
 }
 
-/// Walker that also honours `[scan] exclude` directory patterns and records
-/// pruned directories and depth-limit hits in the filter's coverage log.
-/// `scan_root` is the root the filter's patterns are relative to.
-pub(crate) fn source_walker_for(
-    walk_root: &Path,
-    scan_root: &Path,
-    filter: &ScanPathFilter,
-) -> ignore::Walk {
-    build_walker(walk_root, Some((scan_root.to_path_buf(), filter.clone())))
-}
+impl<'a> DetectionRoot<'a> {
+    pub(super) fn open(root: &Path, filter: &'a ScanPathFilter) -> Option<Self> {
+        match CheckedDir::open(root) {
+            Ok(checked) => Some(Self::from_checked(checked, filter)),
+            Err(error) => {
+                record_io_error(filter.coverage(), root, &error);
+                None
+            }
+        }
+    }
 
-fn build_walker(root: &Path, scoped: Option<(PathBuf, ScanPathFilter)>) -> ignore::Walk {
-    ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .ignore(false)
-        .git_ignore(false)
-        .git_global(false)
-        .git_exclude(false)
-        .parents(false)
-        .require_git(false)
-        .follow_links(false)
-        .max_depth(Some(MAX_SOURCE_WALK_DEPTH))
-        .filter_entry(move |entry| {
-            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            if is_dir && entry.depth() >= MAX_SOURCE_WALK_DEPTH {
-                if let Some((_, filter)) = &scoped {
-                    filter.coverage().record(
-                        entry.path(),
-                        CoverageReason::DepthLimit,
-                        Some(format!("walk stops at depth {MAX_SOURCE_WALK_DEPTH}")),
-                    );
-                }
+    pub(super) fn from_checked(checked: CheckedDir, filter: &'a ScanPathFilter) -> Self {
+        Self { checked, filter }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        self.checked.path()
+    }
+
+    pub(super) fn ancestor(&self, path: &Path) -> io::Result<Self> {
+        let checked = self.checked.ancestor(path)?;
+        Ok(Self::from_checked(checked, self.filter))
+    }
+
+    pub(super) fn read(&self, path: &Path) -> Option<String> {
+        if self.filter.ignore_tests() && is_test_file_in(self.path(), path) {
+            return None;
+        }
+        let (bytes, _) =
+            read_capped_bytes(&self.checked, path, self.coverage_for(path), true, None)?;
+        Some(decode(bytes))
+    }
+
+    pub(super) fn read_python_source(&self, path: &Path) -> Option<String> {
+        if path.extension().and_then(|extension| extension.to_str()) == Some("py")
+            && !is_test_file_in(self.path(), path)
+        {
+            self.read(path)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_file(&self, path: &Path) -> bool {
+        if self.filter.ignore_tests() && is_test_file_in(self.path(), path) {
+            return false;
+        }
+        match self.checked.kind(path) {
+            Ok(EntryKind::File) => true,
+            Ok(EntryKind::Directory) => false,
+            Ok(_) => {
+                self.record_probe_error(path, &rooted::unsafe_type());
+                false
             }
-            if entry.depth() > 0 && !is_dir && is_gitfile(entry) {
-                return false;
+            Err(error) => {
+                self.record_probe_error(path, &error);
+                false
             }
-            if let Some(pruned) = is_dir
-                .then(|| pruned_dir(entry.path(), entry.depth()))
-                .flatten()
-            {
-                if let Some((_, filter)) = &scoped {
-                    filter.coverage().record(
-                        entry.path(),
-                        CoverageReason::Pruned,
-                        Some(format!("{pruned} (dependency or tooling directory)")),
-                    );
-                }
-                return false;
+        }
+    }
+
+    pub(super) fn entries(&self, path: &Path) -> io::Result<Vec<WalkEntry>> {
+        if self.filter.ignore_tests() && is_test_directory_in(self.path(), path) {
+            return Ok(Vec::new());
+        }
+        self.checked.entries(path).inspect_err(|error| {
+            if !self.filter.excludes_directory(self.path(), path) {
+                self.record_probe_error(path, error);
             }
-            if is_dir && entry.depth() > 0 {
-                if let Some((scan_root, filter)) = &scoped {
-                    if filter.excludes_directory(scan_root, entry.path()) {
-                        return false;
-                    }
-                }
-            }
-            true
         })
-        .build()
+    }
+
+    pub(super) fn walk(&self) -> SourceWalker<'_> {
+        SourceWalker::new(&self.checked, self.path(), self.filter, false)
+    }
+
+    fn coverage_for(&self, path: &Path) -> Option<&CoverageRecorder> {
+        self.filter
+            .allows_path(self.path(), path)
+            .then(|| self.filter.coverage())
+    }
+
+    fn record_probe_error(&self, path: &Path, error: &io::Error) {
+        if !optional_probe_miss(error.kind()) {
+            if let Some(coverage) = self.coverage_for(path) {
+                record_io_error(coverage, path, error);
+            }
+        }
+    }
 }
 
-/// A `.git` file (a gitfile pointing at the real repository) holds no source.
-fn is_gitfile(entry: &ignore::DirEntry) -> bool {
-    entry.file_name() == ".git"
+fn optional_probe_miss(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory
+    )
+}
+
+/// Walk a scan subtree using a boundary anchored at the requested scan root.
+pub(super) fn source_walker_for<'a>(
+    root: &'a CheckedDir,
+    walk_root: &Path,
+    filter: &'a ScanPathFilter,
+) -> SourceWalker<'a> {
+    filter.coverage().record_walk();
+    SourceWalker::new(root, walk_root, filter, true)
+}
+
+pub(super) struct SourceWalker<'a> {
+    root: &'a CheckedDir,
+    filter: &'a ScanPathFilter,
+    loading: bool,
+    pending: Vec<(usize, WalkEntry)>,
+}
+
+impl<'a> SourceWalker<'a> {
+    fn new(
+        root: &'a CheckedDir,
+        walk_root: &Path,
+        filter: &'a ScanPathFilter,
+        loading: bool,
+    ) -> Self {
+        Self {
+            root,
+            filter,
+            loading,
+            pending: vec![(0, root_entry(walk_root))],
+        }
+    }
+
+    fn record(&self, path: &Path, reason: DetailedCoverageReason, detail: String) {
+        if self.loading || reason.is_gap() {
+            self.filter
+                .coverage()
+                .record_detailed(path, reason, Some(detail));
+        }
+    }
+}
+
+impl Iterator for SourceWalker<'_> {
+    type Item = WalkEntry;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some((depth, entry)) = self.pending.pop() {
+            let path = entry.path();
+            let scan_root = self.root.path();
+            if entry.kind == EntryKind::Directory {
+                if self.filter.ignore_tests() && is_test_directory_in(scan_root, path) {
+                    continue;
+                }
+                let excluded = self.filter.excludes_directory(scan_root, path);
+                if depth > 0 && self.loading && excluded {
+                    continue;
+                }
+                if depth >= MAX_SOURCE_WALK_DEPTH {
+                    if !excluded {
+                        self.record(
+                            path,
+                            DetailedCoverageReason::DepthLimit,
+                            format!("walk stops at depth {MAX_SOURCE_WALK_DEPTH}"),
+                        );
+                    }
+                    continue;
+                }
+                if let Some(pruned) = pruned_dir(self.root, path, depth) {
+                    self.record(
+                        path,
+                        DetailedCoverageReason::Pruned,
+                        format!("{pruned} (dependency or tooling directory)"),
+                    );
+                    continue;
+                }
+                match self.root.entries(path) {
+                    Ok(entries) => self
+                        .pending
+                        .extend(entries.into_iter().rev().map(|entry| (depth + 1, entry))),
+                    Err(error)
+                        if depth == 0
+                            && path != scan_root
+                            && error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) if !excluded => {
+                        record_io_error(self.filter.coverage(), path, &error)
+                    }
+                    Err(_) => {}
+                }
+                continue;
+            }
+
+            if self.filter.ignore_tests() && is_test_file_in(scan_root, path) {
+                continue;
+            }
+            let allowed = self.filter.allows_path(scan_root, path);
+            if self.loading && !allowed {
+                continue;
+            }
+            if matches!(entry.kind, EntryKind::Link | EntryKind::Other) {
+                if allowed {
+                    self.record(
+                        path,
+                        DetailedCoverageReason::UnsafePath,
+                        "links and special files are excluded".into(),
+                    );
+                }
+                continue;
+            }
+            if path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            return Some(entry);
+        }
+        None
+    }
 }
 
 /// Maximum size read from small Git pointer files (`.git`, `commondir`, `gitdir`).
 const MAX_GIT_POINTER_BYTES: u64 = 4096;
 
-fn read_small_trimmed_file(path: &Path) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_GIT_POINTER_BYTES {
-        return None;
-    }
+fn read_small_trimmed_file(root: &CheckedDir, path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
+    root.open_file(path)
         .ok()?
-        .take(MAX_GIT_POINTER_BYTES)
+        .0
+        .take(MAX_GIT_POINTER_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
+    if bytes.len() as u64 > MAX_GIT_POINTER_BYTES {
+        return None;
+    }
     let text = std::str::from_utf8(&bytes).ok()?.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// True when `dir` is a genuine linked Git worktree (`git worktree add`,
-/// `.claude/worktrees/<branch>`, `.worktrees/<branch>`), verified against its
-/// enclosing repository's `.git/worktrees/<id>` metadata and backlink.
-fn is_linked_git_worktree(dir: &Path) -> bool {
-    let dot_git = dir.join(".git");
-    let Some(pointer) = read_small_trimmed_file(&dot_git) else {
+/// Prune genuine linked worktrees belonging to a repository within the scan
+/// root. Verify the admin path and its backlink before accepting the marker.
+fn is_linked_git_worktree(root: &CheckedDir, dir: &Path) -> bool {
+    let Some(pointer) = read_small_trimmed_file(root, &dir.join(".git")) else {
         return false;
     };
-    let Some(gitdir_raw) = pointer.strip_prefix("gitdir:").map(str::trim) else {
+    let Some(gitdir) = pointer
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    else {
         return false;
     };
-    if gitdir_raw.is_empty() {
-        return false;
-    }
-
-    let (Ok(canon_dir), Ok(canon_admin)) = (
-        std::fs::canonicalize(dir),
-        std::fs::canonicalize(dir.join(gitdir_raw)),
+    let (Ok(scan_root), Ok(worktree), Ok(admin)) = (
+        lexical_absolute(root.path()),
+        lexical_absolute(dir),
+        lexical_absolute(&dir.join(gitdir)),
     ) else {
         return false;
     };
-    if !canon_admin.is_dir()
-        || canon_admin.starts_with(&canon_dir)
-        || !canon_admin.join("HEAD").is_file()
+    let Some(worktrees) = admin.parent().filter(|path| path.ends_with("worktrees")) else {
+        return false;
+    };
+    let Some(common) = worktrees.parent().filter(|path| path.ends_with(".git")) else {
+        return false;
+    };
+    let Some(repository) = common.parent() else {
+        return false;
+    };
+    if repository == worktree
+        || !worktree.starts_with(repository)
+        || !repository.starts_with(&scan_root)
     {
         return false;
     }
-
-    let Some(commondir_raw) = read_small_trimmed_file(&canon_admin.join("commondir")) else {
+    let (Ok(admin_rel), Ok(common_rel)) = (
+        admin.strip_prefix(&scan_root),
+        common.strip_prefix(&scan_root),
+    ) else {
         return false;
     };
-    let Ok(canon_common) = std::fs::canonicalize(canon_admin.join(commondir_raw)) else {
-        return false;
-    };
-    if canon_common.starts_with(&canon_dir)
-        || !canon_common.join("HEAD").is_file()
-        || canon_admin.parent() != Some(canon_common.join("worktrees").as_path())
+    let admin_path = root.path().join(admin_rel);
+    if !root.is_file(&admin_path.join("HEAD"))
+        || !root.is_file(&root.path().join(common_rel).join("HEAD"))
     {
         return false;
     }
-
-    let Some(backlink_raw) = read_small_trimmed_file(&canon_admin.join("gitdir")) else {
+    let Some(commondir) = read_small_trimmed_file(root, &admin_path.join("commondir")) else {
         return false;
     };
-    let Ok(canon_backlink) = std::fs::canonicalize(canon_admin.join(backlink_raw)) else {
+    if !lexical_absolute(&admin.join(commondir)).is_ok_and(|path| path == common) {
+        return false;
+    }
+    let Some(backlink) = read_small_trimmed_file(root, &admin_path.join("gitdir")) else {
         return false;
     };
-    canon_backlink == canon_dir.join(".git")
+    lexical_absolute(&admin.join(backlink)).is_ok_and(|path| path == worktree.join(".git"))
 }
 
-/// The pruned directory's name if `path` is one, judged by name and marker.
-fn pruned_dir(path: &Path, depth: usize) -> Option<&'static str> {
+fn pruned_dir(root: &CheckedDir, path: &Path, depth: usize) -> Option<&'static str> {
     if depth == 0 {
-        // The scan root is what the user asked to scan, whatever it is named.
         return None;
     }
     if let Some(name) = path.file_name().and_then(|os| os.to_str()) {
         if let Some(rule) = PRUNED_DIRS.iter().find(|rule| rule.name == name) {
             let looks_real = (rule.root_child_always && depth == 1)
-                || rule.markers.iter().any(|marker| has_marker(path, marker));
+                || rule
+                    .markers
+                    .iter()
+                    .any(|marker| has_marker(root, path, marker));
             if looks_real {
                 return Some(rule.name);
             }
         }
     }
-    is_linked_git_worktree(path).then_some("git worktree")
+    is_linked_git_worktree(root, path).then_some("git worktree")
 }
 
-fn has_marker(dir: &Path, marker: &str) -> bool {
+fn has_marker(root: &CheckedDir, dir: &Path, marker: &str) -> bool {
     if let Some(inner) = marker.strip_prefix("*/") {
-        return child_dirs(dir).any(|child| child.join(inner).exists());
-    }
-    if let Some(suffix) = marker.strip_prefix('*') {
-        return std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.file_name().to_string_lossy().ends_with(suffix))
+        return root.entries(dir).is_ok_and(|entries| {
+            entries.into_iter().any(|entry| {
+                entry.kind == EntryKind::Directory && has_marker(root, entry.path(), inner)
+            })
         });
     }
-    dir.join(marker).exists()
-}
-
-fn child_dirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-}
-
-/// Path of the entry a walk error refers to, when it names one.
-pub(crate) fn walk_error_path(err: &ignore::Error) -> Option<PathBuf> {
-    match err {
-        ignore::Error::WithPath { path, .. } => Some(path.clone()),
-        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
-            walk_error_path(err)
-        }
-        ignore::Error::Partial(errors) => errors.iter().find_map(walk_error_path),
-        _ => None,
+    if let Some(suffix) = marker.strip_prefix('*') {
+        return root.entries(dir).is_ok_and(|entries| {
+            entries.into_iter().any(|entry| {
+                matches!(entry.kind, EntryKind::File | EntryKind::Directory)
+                    && entry
+                        .path()
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().ends_with(suffix))
+            })
+        });
     }
+    root.kind(&dir.join(marker))
+        .is_ok_and(|kind| matches!(kind, EntryKind::File | EntryKind::Directory))
 }
 
-/// Record a walk error (for example a directory with mode 000) as a gap.
-pub(crate) fn record_walk_error(coverage: &CoverageRecorder, err: &ignore::Error) {
-    if let Some(path) = walk_error_path(err) {
-        coverage.record(&path, CoverageReason::Unreadable, Some(err.to_string()));
-    }
+pub(super) fn record_io_error(coverage: &CoverageRecorder, path: &Path, error: &io::Error) {
+    let reason = match error.kind() {
+        io::ErrorKind::InvalidInput
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory
+        | io::ErrorKind::Unsupported => DetailedCoverageReason::UnsafePath,
+        _ => DetailedCoverageReason::Unreadable,
+    };
+    coverage.record_detailed(path, reason, Some(error.to_string()));
 }
 
-/// Read at most [`MAX_SOURCE_FILE_BYTES`] of `path`.
-///
-/// Returns the bytes and the file's full size. A larger file is truncated and
-/// recorded in `coverage`; a file that cannot be read is recorded as
-/// unreadable. Nothing is dropped silently.
-pub(crate) fn read_capped_bytes(
+fn read_capped_bytes(
+    root: &CheckedDir,
     path: &Path,
-    coverage: &CoverageRecorder,
+    coverage: Option<&CoverageRecorder>,
+    optional: bool,
+    load_artifact: Option<bool>,
 ) -> Option<(Vec<u8>, u64)> {
-    let result = std::fs::File::open(path).and_then(|file| {
-        let size = file.metadata()?.len();
+    let result = (|| -> io::Result<_> {
+        let (mut file, initial) = root.open_file(path)?;
         let mut bytes = Vec::new();
-        file.take(MAX_SOURCE_FILE_BYTES).read_to_end(&mut bytes)?;
-        Ok((bytes, size))
-    });
+        file.by_ref()
+            .take(MAX_SOURCE_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        let final_metadata = file.metadata()?;
+        let observed_size = initial
+            .len()
+            .max(final_metadata.len())
+            .max(bytes.len() as u64);
+        Ok((
+            bytes,
+            observed_size,
+            metadata_changed(&initial, &final_metadata),
+        ))
+    })();
     match result {
-        Ok((bytes, size)) => {
-            if size > MAX_SOURCE_FILE_BYTES {
-                coverage.record(
-                    path,
-                    CoverageReason::Truncated,
-                    Some(format!(
-                        "scanned the first {MAX_SOURCE_FILE_BYTES} of {size} bytes"
-                    )),
-                );
+        Ok((mut bytes, size, changed)) => {
+            if let Some(coverage) = coverage {
+                if let Some(artifact) = load_artifact {
+                    coverage.record_read(path, bytes.len(), artifact);
+                }
+                if changed {
+                    coverage.record_detailed(
+                        path,
+                        DetailedCoverageReason::Unreadable,
+                        Some("regular file changed while it was being read".into()),
+                    );
+                }
+                if size > MAX_SOURCE_FILE_BYTES {
+                    let analyzed_size = (bytes.len() as u64).min(MAX_SOURCE_FILE_BYTES);
+                    coverage.record_detailed(
+                        path,
+                        DetailedCoverageReason::Truncated,
+                        Some(format!("scanned the first {analyzed_size} of {size} bytes")),
+                    );
+                }
             }
+            if changed && load_artifact.is_none() {
+                return None;
+            }
+            bytes.truncate(MAX_SOURCE_FILE_BYTES as usize);
             Some((bytes, size))
         }
-        Err(err) => {
-            coverage.record(path, CoverageReason::Unreadable, Some(err.to_string()));
+        Err(error) => {
+            if let Some(coverage) = coverage {
+                if !optional || !optional_probe_miss(error.kind()) {
+                    record_io_error(coverage, path, &error);
+                }
+            }
             None
         }
     }
 }
 
-/// Read `path` into a [`SourceFile`], decoding lossily so one non-UTF-8 byte
-/// cannot remove the file from the scan.
-pub(crate) fn read_source_file(
+fn metadata_changed(before: &Metadata, after: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        if (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec()) {
+            return true;
+        }
+    }
+    before.len() != after.len() || before.modified().ok() != after.modified().ok()
+}
+
+pub(super) fn read_optional_text(
+    root: &CheckedDir,
+    path: &Path,
+    coverage: &CoverageRecorder,
+) -> Option<String> {
+    let (bytes, _) = read_capped_bytes(root, path, Some(coverage), true, Some(true))?;
+    Some(decode(bytes))
+}
+
+pub(super) fn code_language(language: Language) -> Option<&'static str> {
+    match language {
+        Language::Python => Some("Python"),
+        Language::TypeScript => Some("TypeScript"),
+        Language::JavaScript => Some("JavaScript"),
+        Language::Shell => Some("Shell"),
+        _ => None,
+    }
+}
+
+pub(super) fn read_source_file(
+    root: &CheckedDir,
     path: &Path,
     language: Language,
     coverage: &CoverageRecorder,
+    optional: bool,
 ) -> Option<SourceFile> {
-    let (bytes, size) = read_capped_bytes(path, coverage)?;
+    let artifact = code_language(language).is_none();
+    let (bytes, size) = read_capped_bytes(root, path, Some(coverage), optional, Some(artifact))?;
     let content_hash = hex::encode(sha2::Sha256::digest(&bytes));
     Some(SourceFile {
         path: path.to_path_buf(),
         language,
         size_bytes: size,
         content_hash,
-        content: String::from_utf8_lossy(&bytes).into_owned(),
+        content: decode(bytes),
     })
+}
+
+fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }

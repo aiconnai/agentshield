@@ -10,7 +10,7 @@ use url::{Host, Url};
 
 use crate::runtime::ProxyPolicy;
 
-pub(crate) const MAX_HTTP_BODY_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_HTTP_HEAD_BYTES: usize = 32 * 1024;
 const MAX_TRACKED_SESSIONS: usize = 4096;
 
 /// Telemetry metrics for the HTTP / SSE & Streamable HTTP proxy.
@@ -30,6 +30,8 @@ pub(crate) struct AtomicMetrics {
     pub(crate) blocked_requests: AtomicU64,
     pub(crate) redacted_events: AtomicU64,
     pub(crate) active_sse_connections: AtomicU64,
+    pub(crate) get_sse_slots: AtomicU64,
+    pub(crate) post_sse_slots: AtomicU64,
     pub(crate) active_sessions: AtomicU64,
 }
 
@@ -41,6 +43,8 @@ impl AtomicMetrics {
             blocked_requests: AtomicU64::new(0),
             redacted_events: AtomicU64::new(0),
             active_sse_connections: AtomicU64::new(0),
+            get_sse_slots: AtomicU64::new(0),
+            post_sse_slots: AtomicU64::new(0),
             active_sessions: AtomicU64::new(0),
         }
     }

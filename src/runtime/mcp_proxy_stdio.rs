@@ -1,5 +1,7 @@
 use std::io::{BufRead, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,11 +12,30 @@ use crate::runtime::mcp_proxy::{self, ProxyDecision, decide};
 
 const DOWNSTREAM_UNAVAILABLE_ERROR_CODE: i64 = -32002;
 const DOWNSTREAM_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
+const STDOUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 enum ReadLine {
     Eof,
-    Empty,
-    Parsed(Result<Value, ()>),
+    Complete,
+    TooLong,
+}
+
+impl ReadLine {
+    fn parse(self, raw: &[u8]) -> Option<Result<Value, ()>> {
+        match self {
+            Self::Eof => None,
+            Self::TooLong => Some(Err(())),
+            Self::Complete => {
+                let line = String::from_utf8_lossy(raw);
+                let line = line.trim_end_matches(['\n', '\r']);
+                if line.trim().is_empty() {
+                    return None;
+                }
+                Some(serde_json::from_str::<Value>(line).map_err(|_| ()))
+            }
+        }
+    }
 }
 
 pub fn run_line_mode(
@@ -31,10 +52,12 @@ pub fn run_line_mode(
 
     loop {
         raw.clear();
-        let parsed = match read_json_line(&mut reader, &mut raw, max_line_bytes)? {
-            ReadLine::Eof => break,
-            ReadLine::Empty => continue,
-            ReadLine::Parsed(parsed) => parsed,
+        let line = read_input_line(&mut reader, &mut raw, max_line_bytes)?;
+        if matches!(line, ReadLine::Eof) {
+            break;
+        }
+        let Some(parsed) = line.parse(&raw) else {
+            continue;
         };
         let response = match parsed {
             Ok(request) => match decide(&request, policy) {
@@ -64,11 +87,51 @@ pub fn run_line_mode(
     Ok(if blocked_any { block_exit_code } else { 0 })
 }
 
+/// Run a stdio bridge with the caller retaining ownership of process stdin.
 pub fn run_transport(
     policy: &ProxyPolicy,
     server: &[String],
     max_line_bytes: usize,
     block_exit_code: i32,
+) -> std::io::Result<i32> {
+    run_with_server(
+        policy,
+        server,
+        max_line_bytes,
+        block_exit_code,
+        ClientInput::Caller,
+    )
+}
+
+/// The CLI owns its standard pipes and can exit while a client read is pending.
+#[doc(hidden)]
+pub fn run_cli_transport(
+    policy: &ProxyPolicy,
+    server: &[String],
+    max_line_bytes: usize,
+    block_exit_code: i32,
+) -> std::io::Result<i32> {
+    run_with_server(
+        policy,
+        server,
+        max_line_bytes,
+        block_exit_code,
+        ClientInput::Worker,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum ClientInput {
+    Caller,
+    Worker,
+}
+
+fn run_with_server(
+    policy: &ProxyPolicy,
+    server: &[String],
+    max_line_bytes: usize,
+    block_exit_code: i32,
+    input: ClientInput,
 ) -> std::io::Result<i32> {
     let Some((program, args)) = server.split_first() else {
         return run_line_mode(policy, max_line_bytes, block_exit_code);
@@ -87,155 +150,361 @@ pub fn run_transport(
         }
     };
 
-    let Some(mut server_stdin) = child.stdin.take() else {
-        eprintln!("agentshield: MCP server stdin unavailable; blocking all calls");
+    let (Some(server_stdin), Some(server_stdout)) = (child.stdin.take(), child.stdout.take())
+    else {
+        eprintln!("agentshield: MCP server pipes unavailable; blocking all calls");
+        terminate_child(&mut child);
         return Ok(block_exit_code);
     };
-    let Some(server_stdout) = child.stdout.take() else {
-        eprintln!("agentshield: MCP server stdout unavailable; blocking all calls");
-        return Ok(block_exit_code);
-    };
 
-    let pump = spawn_stdout_pump(server_stdout);
-    let mut blocked_any = false;
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
-    let mut raw = Vec::new();
-
-    loop {
-        raw.clear();
-        let parsed = match read_json_line(&mut reader, &mut raw, max_line_bytes)? {
-            ReadLine::Eof => break,
-            ReadLine::Empty => continue,
-            ReadLine::Parsed(parsed) => parsed,
-        };
-
-        match parsed {
-            Ok(request) => match decide(&request, policy) {
-                ProxyDecision::Forward => {
-                    if forward_to_server(&mut server_stdin, &raw, &request)? {
-                        break;
-                    }
-                }
-                ProxyDecision::ForwardSuppressed { rule_id } => {
-                    eprintln!(
-                        "agentshield: forwarded a {rule_id} block suppressed by a 'never' override"
-                    );
-                    if forward_to_server(&mut server_stdin, &raw, &request)? {
-                        break;
-                    }
-                }
-                ProxyDecision::Block(error) => {
-                    blocked_any = true;
-                    if has_client_response(&error) {
-                        write_client_line(&error)?;
-                    }
-                }
-            },
-            Err(()) => {
-                blocked_any = true;
-                write_client_line(&invalid_input_error())?;
+    let state = Arc::new(InputState {
+        server_stdin: Mutex::new(Some(server_stdin)),
+        activity: Mutex::new(InputActivity::Idle),
+        blocked: AtomicBool::new(false),
+    });
+    let (finished_tx, finished_rx) = mpsc::channel();
+    let stdout_pump = spawn_stdout_pump(server_stdout, finished_tx.clone());
+    match input {
+        ClientInput::Caller => {
+            let result = pump_client_input(&state, policy, max_line_bytes);
+            state.stop();
+            if let Err(error) = result {
+                terminate_child(&mut child);
+                let _ = stdout_pump.join();
+                return Err(error);
             }
+            let _ = finished_tx.send(PumpFinished::Client(Ok(())));
+            drop(finished_tx);
+        }
+        ClientInput::Worker => {
+            spawn_client_pump(
+                Arc::clone(&state),
+                policy.clone(),
+                max_line_bytes,
+                finished_tx,
+            );
         }
     }
 
-    drop(server_stdin);
-    let status = wait_for_child(&mut child, DOWNSTREAM_EXIT_TIMEOUT, block_exit_code)?;
-    let _ = pump.join();
+    let drain_timeout = matches!(input, ClientInput::Worker).then_some(STDOUT_DRAIN_TIMEOUT);
+    let result = supervise_child(
+        &mut child,
+        &state,
+        &finished_rx,
+        block_exit_code,
+        drain_timeout,
+    );
+    state.stop();
+    if result.is_err() {
+        terminate_child(&mut child);
+    }
+    if matches!(input, ClientInput::Caller) {
+        let _ = stdout_pump.join();
+    }
+    result.map(|status| {
+        if state.blocked.load(Ordering::Acquire) {
+            block_exit_code
+        } else {
+            status
+        }
+    })
+}
 
-    if blocked_any {
-        Ok(block_exit_code)
-    } else {
-        Ok(status)
+enum PumpFinished {
+    Client(std::io::Result<()>),
+    Server(std::io::Result<()>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputActivity {
+    Idle,
+    Processing,
+    Draining,
+    Stopped,
+}
+
+struct InputState {
+    server_stdin: Mutex<Option<ChildStdin>>,
+    activity: Mutex<InputActivity>,
+    blocked: AtomicBool,
+}
+
+impl InputState {
+    fn is_idle(&self) -> bool {
+        *self.activity.lock().unwrap_or_else(|err| err.into_inner()) == InputActivity::Idle
+    }
+
+    fn begin_request(&self) -> Option<ProcessingRequest<'_>> {
+        let mut activity = self.activity.lock().unwrap_or_else(|err| err.into_inner());
+        if *activity != InputActivity::Idle {
+            return None;
+        }
+        *activity = InputActivity::Processing;
+        Some(ProcessingRequest(self))
+    }
+
+    fn stop(&self) -> bool {
+        let processing = {
+            let mut activity = self.activity.lock().unwrap_or_else(|err| err.into_inner());
+            let processing = matches!(
+                *activity,
+                InputActivity::Processing | InputActivity::Draining
+            );
+            *activity = if processing {
+                InputActivity::Draining
+            } else {
+                InputActivity::Stopped
+            };
+            processing
+        };
+        if !processing {
+            self.close_child_input();
+        }
+        processing
+    }
+
+    fn close_child_input(&self) {
+        if let Ok(mut stdin) = self.server_stdin.try_lock() {
+            stdin.take();
+        }
     }
 }
 
-fn read_json_line<R: BufRead>(
+struct ProcessingRequest<'a>(&'a InputState);
+
+impl Drop for ProcessingRequest<'_> {
+    fn drop(&mut self) {
+        let mut activity = self
+            .0
+            .activity
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if *activity == InputActivity::Draining {
+            *activity = InputActivity::Stopped;
+            self.0.close_child_input();
+        } else {
+            *activity = InputActivity::Idle;
+        }
+    }
+}
+
+fn spawn_client_pump(
+    state: Arc<InputState>,
+    policy: ProxyPolicy,
+    max_line_bytes: usize,
+    finished: mpsc::Sender<PumpFinished>,
+) {
+    // Portable stdio reads can block while the client keeps stdin open.
+    // Leave that read on a worker so it cannot delay downstream EOF.
+    thread::spawn(move || {
+        let result = pump_client_input(&state, &policy, max_line_bytes);
+        state.stop();
+        let _ = finished.send(PumpFinished::Client(result));
+    });
+}
+
+fn pump_client_input(
+    state: &InputState,
+    policy: &ProxyPolicy,
+    max_line_bytes: usize,
+) -> std::io::Result<()> {
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    let mut raw = Vec::new();
+    while state.is_idle() {
+        raw.clear();
+        let line = read_input_line(&mut reader, &mut raw, max_line_bytes)?;
+        if matches!(line, ReadLine::Eof) {
+            break;
+        }
+        let Some(_processing) = state.begin_request() else {
+            break;
+        };
+        let Some(parsed) = line.parse(&raw) else {
+            continue;
+        };
+        let request = match parsed {
+            Ok(request) => request,
+            Err(()) => {
+                state.blocked.store(true, Ordering::Release);
+                write_client_line(&invalid_input_error())?;
+                continue;
+            }
+        };
+
+        match decide(&request, policy) {
+            ProxyDecision::Block(error) => {
+                state.blocked.store(true, Ordering::Release);
+                if has_client_response(&error) {
+                    write_client_line(&error)?;
+                }
+                continue;
+            }
+            ProxyDecision::ForwardSuppressed { rule_id } => {
+                eprintln!(
+                    "agentshield: forwarded a {rule_id} block suppressed by a 'never' override"
+                );
+            }
+            ProxyDecision::Forward => {}
+        }
+
+        let write = {
+            let mut pipe = state
+                .server_stdin
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            let Some(pipe) = pipe.as_mut() else {
+                break;
+            };
+            pipe.write_all(&raw).and_then(|()| pipe.flush())
+        };
+        if write.is_err() {
+            write_client_line(&downstream_unavailable_error(&request))?;
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn supervise_child(
+    child: &mut Child,
+    state: &InputState,
+    finished: &mpsc::Receiver<PumpFinished>,
+    block_exit_code: i32,
+    drain_timeout: Option<Duration>,
+) -> std::io::Result<i32> {
+    let mut close_deadline = None;
+    let mut server_finished = false;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let input_processing = state.stop();
+            wait_for_pumps(finished, drain_timeout, !server_finished, input_processing)?;
+            return Ok(status.code().unwrap_or(block_exit_code));
+        }
+        if close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            eprintln!("agentshield: downstream MCP server did not exit before timeout; killing it");
+            let input_processing = state.stop();
+            terminate_child(child);
+            wait_for_pumps(finished, drain_timeout, !server_finished, input_processing)?;
+            return Ok(block_exit_code);
+        }
+        match finished.recv_timeout(CHILD_POLL_INTERVAL) {
+            Ok(PumpFinished::Client(result)) => {
+                result?;
+                close_deadline.get_or_insert_with(|| Instant::now() + DOWNSTREAM_EXIT_TIMEOUT);
+            }
+            Ok(PumpFinished::Server(result)) => {
+                result?;
+                state.stop();
+                server_finished = true;
+                close_deadline.get_or_insert_with(|| Instant::now() + DOWNSTREAM_EXIT_TIMEOUT);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if !server_finished || close_deadline.is_none() {
+                    return Err(missing_stdout_status());
+                }
+                thread::sleep(CHILD_POLL_INTERVAL);
+            }
+        }
+    }
+}
+
+fn wait_for_pumps(
+    finished: &mpsc::Receiver<PumpFinished>,
+    timeout: Option<Duration>,
+    mut output_pending: bool,
+    mut input_processing: bool,
+) -> std::io::Result<()> {
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    while output_pending || input_processing {
+        let event = if let Some(deadline) = deadline {
+            finished
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|error| match error {
+                    mpsc::RecvTimeoutError::Timeout => std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "downstream MCP output was incomplete at the final stdout deadline",
+                    ),
+                    mpsc::RecvTimeoutError::Disconnected => missing_stdout_status(),
+                })?
+        } else {
+            finished.recv().map_err(|_| missing_stdout_status())?
+        };
+        match event {
+            PumpFinished::Server(result) => {
+                result?;
+                output_pending = false;
+            }
+            PumpFinished::Client(result) => {
+                result?;
+                input_processing = false;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn missing_stdout_status() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        "downstream MCP stdout worker ended without reporting completion",
+    )
+}
+
+fn terminate_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn read_input_line<R: BufRead>(
     reader: &mut R,
     raw: &mut Vec<u8>,
     max_line_bytes: usize,
 ) -> std::io::Result<ReadLine> {
     let n = reader
         .by_ref()
-        .take((max_line_bytes + 1) as u64)
+        .take(max_line_bytes.saturating_add(1) as u64)
         .read_until(b'\n', raw)?;
     if n == 0 {
         return Ok(ReadLine::Eof);
     }
     let over_limit = n > max_line_bytes;
     if over_limit {
-        // If line limit was exceeded before reading newline, drain remainder to prevent stream desynchronization
+        // Discard the rest without allocating another buffer.
         if !raw.ends_with(b"\n") {
-            let mut discard = Vec::new();
-            let _ = reader.read_until(b'\n', &mut discard);
+            reader.skip_until(b'\n')?;
         }
-        return Ok(ReadLine::Parsed(Err(())));
+        return Ok(ReadLine::TooLong);
     }
-    let line = String::from_utf8_lossy(raw);
-    let line = line.trim_end_matches(['\n', '\r']);
-    if line.trim().is_empty() {
-        return Ok(ReadLine::Empty);
-    }
-    let parsed = serde_json::from_str::<Value>(line).map_err(|_| ());
-    Ok(ReadLine::Parsed(parsed))
+    Ok(ReadLine::Complete)
 }
 
-fn spawn_stdout_pump<R>(server_stdout: R) -> thread::JoinHandle<()>
+fn spawn_stdout_pump<R>(
+    server_stdout: R,
+    finished: mpsc::Sender<PumpFinished>,
+) -> thread::JoinHandle<()>
 where
-    R: std::io::Read + Send + 'static,
+    R: Read + Send + 'static,
 {
     thread::spawn(move || {
-        let mut reader = std::io::BufReader::new(server_stdout);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let redacted = crate::runtime::redaction::redact_text(&line).redacted_text;
-                    let stdout = std::io::stdout();
-                    let mut out = stdout.lock();
-                    if out.write_all(redacted.as_bytes()).is_err() || out.flush().is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
+        let result = pump_server_output(server_stdout);
+        let _ = finished.send(PumpFinished::Server(result));
     })
 }
 
-fn forward_to_server(
-    server_stdin: &mut impl Write,
-    raw: &[u8],
-    request: &Value,
-) -> std::io::Result<bool> {
-    if server_stdin.write_all(raw).is_err() {
-        write_client_line(&downstream_unavailable_error(request))?;
-        return Ok(true);
+fn pump_server_output(server_stdout: impl Read) -> std::io::Result<()> {
+    let mut reader = std::io::BufReader::new(server_stdout);
+    let stdout = std::io::stdout();
+    let mut line = String::new();
+    while reader.read_line(&mut line)? != 0 {
+        let redacted = crate::runtime::redaction::redact_text(&line).redacted_text;
+        let mut out = stdout.lock();
+        out.write_all(redacted.as_bytes())?;
+        out.flush()?;
+        line.clear();
     }
-    let _ = server_stdin.flush();
-    Ok(false)
-}
-
-fn wait_for_child(
-    child: &mut std::process::Child,
-    timeout: Duration,
-    block_exit_code: i32,
-) -> std::io::Result<i32> {
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status.code().unwrap_or(block_exit_code));
-        }
-        if started.elapsed() >= timeout {
-            eprintln!("agentshield: downstream MCP server did not exit before timeout; killing it");
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(block_exit_code);
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    Ok(())
 }
 
 /// A blocked batch made only of notifications yields an empty batch response,

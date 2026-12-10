@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use agentshield::ScanOptions;
-use agentshield::config::{Config, ScanPathFilterSummary};
+use agentshield::config::{Config, ScanPathFilter};
 use agentshield::doctor::DoctorReport;
 use agentshield::output::OutputFormat;
 use agentshield::rules::Severity;
@@ -64,21 +64,23 @@ pub(super) fn cmd_quickstart(
         trust_target_config: true,
     };
 
-    match agentshield::scan(&path, &options) {
-        Ok(report) => {
-            let rendered =
-                agentshield::ux::render_explain(&report, &ExplainOptions { ignore_tests });
+    let policy = agentshield::resolve_scan_policy(&path, &options)?;
+    let ignore_tests = ignore_tests || policy.config.scan.ignore_tests;
+    let filters = ScanPathFilter::from_scan_config(&policy.config.scan, ignore_tests)?.summary();
+    match agentshield::scan_with_resolved_policy_details(&path, &options, policy, &[], &[]) {
+        Ok((report, coverage)) => {
+            let rendered = agentshield::ux::render_explain_with_coverage(
+                &report,
+                &ExplainOptions { ignore_tests },
+                &coverage,
+            );
             print!("{rendered}");
             Ok(if report.verdict.pass { 0 } else { 1 })
         }
         Err(err) if agentshield::ux::is_no_adapter(&err) => {
             print!(
                 "{}",
-                agentshield::ux::render_no_adapter_explain(
-                    &path,
-                    ignore_tests,
-                    &ScanPathFilterSummary::default(),
-                )
+                agentshield::ux::render_no_adapter_explain(&path, ignore_tests, &filters)
             );
             Ok(0)
         }

@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::analysis::cross_file::apply_cross_file_sanitization;
 use crate::config::ScanPathFilter;
+use crate::coverage::{CoverageRecorder, ParserOutcome};
 use crate::error::Result;
 use crate::ir::capability::{project_declared_description, project_declared_permissions};
 use crate::ir::taint_builder::build_data_surface;
@@ -12,36 +13,53 @@ use crate::ir::{
 };
 use crate::parser;
 
+use super::inventory::FileInventory;
+use super::python_probe::{PythonImportProbe, has_recursive_python_import};
+use super::walk::{DetectionRoot, code_language};
+
 pub(super) type ToolExtractor = fn(&Path, &str) -> Vec<ToolSurface>;
+
+pub(super) trait DetectPythonFramework: super::Adapter {
+    fn detect_with_python_probe(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool;
+}
 
 pub(super) fn detect_python_framework(
     root: &Path,
+    filter: &ScanPathFilter,
     pyproject_needles: &[&str],
     req_matcher: fn(&str) -> bool,
     import_needles: &[&str],
+    probe: Option<&PythonImportProbe<'_>>,
 ) -> bool {
+    let Some(directory) = DetectionRoot::open(root, filter) else {
+        return false;
+    };
     let pyproject = root.join("pyproject.toml");
-    if pyproject.exists() {
-        if let Some(content) = super::read_file_capped_for_detect(&pyproject) {
-            if pyproject_needles
-                .iter()
-                .any(|needle| content.contains(needle))
-            {
-                return true;
-            }
-        }
+    if directory.read(&pyproject).is_some_and(|content| {
+        pyproject_needles
+            .iter()
+            .any(|needle| content.contains(needle))
+    }) {
+        return true;
     }
 
     let requirements = root.join("requirements.txt");
-    if requirements.exists() {
-        if let Some(content) = super::read_file_capped_for_detect(&requirements) {
-            if content.lines().any(|line| req_matcher(line.trim())) {
-                return true;
-            }
-        }
+    if directory
+        .read(&requirements)
+        .is_some_and(|content| content.lines().any(|line| req_matcher(line.trim())))
+    {
+        return true;
     }
 
-    super::mcp::has_recursive_python_import(root, import_needles)
+    probe.map_or_else(
+        || has_recursive_python_import(&directory, import_needles),
+        |probe| probe.has_import(import_needles),
+    )
 }
 
 pub(super) fn build_extracted_tool(
@@ -84,13 +102,11 @@ pub(super) fn load_framework_target(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| default_name.into());
 
-    let mut source_files = Vec::new();
-    super::mcp::collect_source_files_with_filter(root, filter, &mut source_files)?;
-    source_files.retain(|sf| keep_lang(sf.language));
+    let mut inventory = FileInventory::collect_matching(root, filter, keep_lang)?;
 
     let mut tools = Vec::new();
     if let Some(extract_fn) = extractor {
-        for sf in &source_files {
+        for sf in inventory.source_files() {
             tools.extend(extract_fn(&sf.path, &sf.content));
         }
         for tool in &mut tools {
@@ -99,10 +115,13 @@ pub(super) fn load_framework_target(
         }
     }
 
-    let execution = build_execution_surface(&source_files);
+    let execution = build_execution_surface(inventory.source_files(), filter.coverage());
     let data = build_data_surface(&tools, &execution);
-    let dependencies = super::mcp::parse_dependencies(root, filter);
-    let provenance = super::mcp::parse_provenance(root, filter);
+    let dependencies =
+        super::mcp::dependencies::parse_dependency_surface(root, filter, &mut inventory);
+    let provenance =
+        super::mcp::provenance::parse_provenance_with_inventory(root, filter, &mut inventory);
+    let source_files = inventory.into_source_files();
 
     Ok(vec![ScanTarget {
         name,
@@ -117,18 +136,52 @@ pub(super) fn load_framework_target(
     }])
 }
 
-pub(super) fn build_execution_surface(source_files: &[SourceFile]) -> ExecutionSurface {
-    let mut parsed_files = source_files
-        .iter()
-        .filter_map(|source| {
-            parser::parser_for_language(source.language).and_then(|parser| {
-                parser
-                    .parse_file(&source.path, &source.content)
-                    .ok()
-                    .map(|parsed| (source.path.clone(), parsed))
-            })
-        })
-        .collect::<Vec<_>>();
+pub(super) fn parse_source_files(
+    source_files: &[SourceFile],
+    coverage: &CoverageRecorder,
+) -> Vec<(PathBuf, parser::ParsedFile)> {
+    let mut parsed_files = Vec::new();
+    for source in source_files {
+        let Some(language) = code_language(source.language) else {
+            continue;
+        };
+        let Some(parser) = parser::parser_for_language(source.language) else {
+            coverage.record_parser(
+                &source.path,
+                language,
+                ParserOutcome::Unsupported,
+                Some("no code parser is available".into()),
+            );
+            continue;
+        };
+        let (outcome, detail) = match parser.parse_file_with_status(&source.path, &source.content) {
+            Ok((parsed, status)) => {
+                parsed_files.push((source.path.clone(), parsed));
+                match status {
+                    parser::ParseStatus::Complete => (ParserOutcome::Parsed, None),
+                    parser::ParseStatus::Partial(reason) => {
+                        (ParserOutcome::Partial, Some(reason.into()))
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::debug!(file = %source.path.display(), %error, "code parser failed");
+                (
+                    ParserOutcome::Failed,
+                    Some("code parser returned an error".into()),
+                )
+            }
+        };
+        coverage.record_parser(&source.path, language, outcome, detail);
+    }
+    parsed_files
+}
+
+pub(super) fn build_execution_surface(
+    source_files: &[SourceFile],
+    coverage: &CoverageRecorder,
+) -> ExecutionSurface {
+    let mut parsed_files = parse_source_files(source_files, coverage);
 
     super::entry_points::mark_framework_entry_points(source_files, &mut parsed_files);
     apply_cross_file_sanitization(&mut parsed_files);
@@ -158,16 +211,15 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(fixture);
-        let mut source_files = Vec::new();
-        super::super::mcp::collect_source_files_with_filter(
+        let source_files = super::FileInventory::collect_matching(
             &root,
             &ScanPathFilter::for_ignore_tests(false),
-            &mut source_files,
+            |language| language == Language::Python,
         )
-        .unwrap();
-        source_files.retain(|source| source.language == Language::Python);
+        .unwrap()
+        .into_source_files();
 
-        super::build_execution_surface(&source_files)
+        super::build_execution_surface(&source_files, &Default::default())
     }
 
     #[test]

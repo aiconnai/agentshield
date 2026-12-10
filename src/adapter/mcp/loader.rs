@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::analysis::AnalysisBundle;
 use crate::analysis::composite_flow::{SourceUnit, ToolFlowInput, build_composite_flow_candidates};
@@ -8,31 +8,46 @@ use crate::error::Result;
 use crate::ir::capability::{
     project_declared_description, project_declared_permissions, project_observed_execution,
 };
+use crate::ir::dependency_surface::LockfileInfo;
 use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::taint_builder::build_data_surface;
 use crate::ir::*;
 use crate::parser;
 
 use super::binding::bind_mcp_tool_operations;
-use super::dependencies::{parse_dependencies, parse_dependencies_with_inventory};
-use super::filter::is_test_file_in;
-use super::provenance::{parse_provenance, parse_provenance_with_inventory};
+use super::dependencies::parse_dependencies_with_inventory;
+use super::provenance::parse_provenance_with_inventory;
 use super::tools::{
     dedupe_tools_by_name, extract_mcp_tool_declarations_from_source, extract_mcp_tools_from_source,
 };
-use crate::adapter::inventory::{FileInventory, InventoryStats};
-use crate::adapter::walk::source_walker;
+use crate::adapter::inventory::FileInventory;
+use crate::adapter::mcp_metadata::McpProject;
+use crate::adapter::pipeline::parse_source_files;
+use crate::adapter::walk::CheckedDir;
 
-pub(crate) struct ToolDeclForComposite {
-    pub(crate) tool_name: String,
-    pub(crate) handler_location: Option<SourceLocation>,
+struct ToolDeclForComposite {
+    tool_name: String,
+    handler_location: Option<SourceLocation>,
 }
 
-pub(crate) fn load_mcp_analysis(
-    root: &Path,
+struct LoadedMcp {
+    target: ScanTarget,
+    composite_tools: Vec<ToolDeclForComposite>,
+    additional_dependency_lock: Option<LockfileInfo>,
+    #[cfg(test)]
+    inventory_stats: crate::adapter::inventory::InventoryStats,
+}
+
+pub(in crate::adapter) fn load_mcp_analysis(
+    project: McpProject,
     filter: &ScanPathFilter,
-) -> Result<Vec<AnalysisBundle>> {
-    let (target, composite_tools) = load_mcp_target(root, filter)?;
+) -> Vec<AnalysisBundle> {
+    let LoadedMcp {
+        target,
+        composite_tools,
+        additional_dependency_lock,
+        ..
+    } = load_mcp_project(project, filter);
 
     let source_for_composite = target
         .source_files
@@ -59,34 +74,30 @@ pub(crate) fn load_mcp_analysis(
 
     let composite_flows = build_composite_flow_candidates(&tool_flow_inputs, &source_for_composite);
 
-    Ok(vec![AnalysisBundle {
+    vec![AnalysisBundle {
         target,
         composite_flows,
-    }])
+        additional_dependency_lock,
+    }]
 }
 
 /// Load and construct the single [`ScanTarget`] for a given MCP server root.
 ///
-/// Returns `Result<(ScanTarget, Vec<ToolDeclForComposite>)>` — exactly one target
-/// per root directory. The call site in `impl Adapter` wraps it as
-/// `load_mcp_target(root, filter).map(|(target, _)| vec![target])`.
-///
-/// This is intentionally a single-target function: MCP server roots are
-/// self-contained units. Do not refactor back to returning `Vec<(ScanTarget, _)>`.
-pub(crate) fn load_mcp_target(
-    root: &Path,
-    filter: &ScanPathFilter,
-) -> Result<(ScanTarget, Vec<ToolDeclForComposite>)> {
-    let (target, composite_tools, _stats) = load_mcp_target_with_stats(root, filter)?;
-    Ok((target, composite_tools))
+pub(crate) fn load_mcp_target(root: &Path, filter: &ScanPathFilter) -> Result<ScanTarget> {
+    let project = McpProject::for_load(root, filter)?;
+    Ok(load_mcp_project(project, filter).target)
 }
 
-fn load_mcp_target_with_stats(
-    root: &Path,
-    filter: &ScanPathFilter,
-) -> Result<(ScanTarget, Vec<ToolDeclForComposite>, InventoryStats)> {
-    let metadata_root = crate::adapter::mcp_metadata::metadata_root_for_scan(root)
-        .unwrap_or_else(|| root.to_path_buf());
+fn load_mcp_project(project: McpProject, filter: &ScanPathFilter) -> LoadedMcp {
+    let McpProject {
+        scan,
+        ancestor_metadata,
+    } = project;
+    let root = scan.path().to_path_buf();
+    let metadata_root = ancestor_metadata
+        .as_ref()
+        .map_or(root.as_path(), CheckedDir::path)
+        .to_path_buf();
     let name = root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -98,7 +109,7 @@ fn load_mcp_target_with_stats(
     let mut handler_references = std::collections::HashSet::new();
 
     // Collect source files once via shared inventory
-    let mut inventory = FileInventory::collect(root, filter);
+    let mut inventory = FileInventory::collect_checked(scan, filter, |_| true);
     for source_file in inventory.source_files() {
         match source_file.language {
             Language::TypeScript | Language::JavaScript => {
@@ -121,14 +132,7 @@ fn load_mcp_target_with_stats(
     }
 
     // Phase 1: Parse each source file, collecting results for cross-file analysis.
-    let mut parsed_files: Vec<(PathBuf, parser::ParsedFile)> = Vec::new();
-    for sf in inventory.source_files() {
-        if let Some(parser) = parser::parser_for_language(sf.language) {
-            if let Ok(parsed) = parser.parse_file(&sf.path, &sf.content) {
-                parsed_files.push((sf.path.clone(), parsed));
-            }
-        }
-    }
+    let mut parsed_files = parse_source_files(inventory.source_files(), filter.coverage());
 
     // Functions referenced by `server.tool(...)` registrations are invoked by
     // the agent, so cross-file analysis must not treat internal calls as their
@@ -185,7 +189,7 @@ fn load_mcp_target_with_stats(
 
     // Parse tool definitions from JSON if available
     let tools_json = root.join("tools.json");
-    if tools_json.exists() && filter.allows_path(root, &tools_json) {
+    if filter.allows_path(&root, &tools_json) {
         if let Some(content) = inventory.read_text(&tools_json, filter) {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(content) {
                 tools.extend(parser::json_schema::parse_tools_from_json(&value));
@@ -198,29 +202,14 @@ fn load_mcp_target_with_stats(
         project_declared_description(tool);
     }
 
-    let (dependencies, provenance) =
-        if crate::adapter::mcp_metadata::same_path(root, &metadata_root) {
-            (
-                parse_dependencies_with_inventory(root, filter, &mut inventory),
-                parse_provenance_with_inventory(root, filter, &mut inventory),
-            )
-        } else {
-            (
-                parse_dependencies(&metadata_root, filter),
-                parse_provenance(&metadata_root, filter),
-            )
-        };
+    let mut ancestor_inventory = ancestor_metadata.map(FileInventory::for_metadata);
+    let metadata = ancestor_inventory.as_mut().unwrap_or(&mut inventory);
+    let (dependencies, additional_dependency_lock) =
+        parse_dependencies_with_inventory(&metadata_root, filter, metadata);
+    let provenance = parse_provenance_with_inventory(&metadata_root, filter, metadata);
 
-    let stats = {
-        #[cfg(test)]
-        {
-            inventory.stats()
-        }
-        #[cfg(not(test))]
-        {
-            InventoryStats::default()
-        }
-    };
+    #[cfg(test)]
+    let inventory_stats = inventory.stats();
     let source_files = inventory.into_source_files();
     let data = build_data_surface(&tools, &execution);
 
@@ -236,36 +225,13 @@ fn load_mcp_target_with_stats(
         source_files,
     };
 
-    Ok((target, tool_decls_for_composite, stats))
-}
-
-pub(crate) fn has_recursive_python_import(root: &Path, needles: &[&str]) -> bool {
-    for entry in source_walker(root).flatten() {
-        let path = entry.path();
-        if !path.is_file()
-            || path.extension().and_then(|ext| ext.to_str()) != Some("py")
-            || is_test_file_in(root, path)
-        {
-            continue;
-        }
-
-        if crate::adapter::read_file_capped_for_detect(path)
-            .is_some_and(|content| needles.iter().any(|needle| content.contains(needle)))
-        {
-            return true;
-        }
+    LoadedMcp {
+        target,
+        composite_tools: tool_decls_for_composite,
+        additional_dependency_lock,
+        #[cfg(test)]
+        inventory_stats,
     }
-
-    false
-}
-
-pub(crate) fn collect_source_files_with_filter(
-    root: &Path,
-    filter: &ScanPathFilter,
-    files: &mut Vec<SourceFile>,
-) -> Result<()> {
-    files.extend(FileInventory::collect(root, filter).into_source_files());
-    Ok(())
 }
 
 #[cfg(test)]
@@ -316,7 +282,11 @@ def py_tool(x: str) -> str:
         .unwrap();
 
         let filter = ScanPathFilter::for_ignore_tests(false);
-        let (target, _, stats) = load_mcp_target_with_stats(dir.path(), &filter).unwrap();
+        let LoadedMcp {
+            target,
+            inventory_stats: stats,
+            ..
+        } = load_mcp_project(McpProject::for_load(dir.path(), &filter).unwrap(), &filter);
 
         assert_eq!(stats.walks, 1);
         assert_eq!(stats.disk_reads, 7);

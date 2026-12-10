@@ -20,10 +20,10 @@ pub use filter::{is_test_file, is_test_file_in};
 pub use provenance::parse_provenance;
 pub use tools::extract_mcp_tools_from_source;
 
-pub(crate) use loader::{
-    collect_source_files_with_filter, has_recursive_python_import, load_mcp_analysis,
-    load_mcp_target,
-};
+use loader::{load_mcp_analysis, load_mcp_target};
+
+use super::mcp_metadata::McpProject;
+use super::python_probe::PythonImportProbe;
 
 #[cfg(test)]
 use binding::bind_mcp_tool_operations;
@@ -44,7 +44,11 @@ impl super::Adapter for McpAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        super::mcp_metadata::metadata_root_for_scan(root).is_some()
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        McpProject::detect(root, filter).is_some()
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -53,44 +57,23 @@ impl super::Adapter for McpAdapter {
     }
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        load_mcp_target(root, filter).map(|(target, _)| vec![target])
+        load_mcp_target(root, filter).map(|target| vec![target])
     }
 }
 
-impl super::AnalysisAdapter for McpAdapter {
-    fn framework(&self) -> Framework {
-        Framework::Mcp
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        super::mcp_metadata::metadata_root_for_scan(root).is_some()
-    }
-
-    fn load_analysis_with_filter(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-    ) -> Result<Vec<AnalysisBundle>> {
-        load_mcp_analysis(root, filter)
-    }
-}
-
-pub(crate) struct McpAnalysisAdapter;
+pub(super) struct McpAnalysisAdapter;
 
 impl super::AnalysisAdapter for McpAnalysisAdapter {
     fn framework(&self) -> Framework {
         Framework::Mcp
     }
 
-    fn detect(&self, root: &Path) -> bool {
-        super::mcp_metadata::metadata_root_for_scan(root).is_some()
-    }
-
-    fn load_analysis_with_filter(
+    fn detect_and_load_analysis(
         &self,
         root: &Path,
         filter: &ScanPathFilter,
-    ) -> Result<Vec<AnalysisBundle>> {
-        load_mcp_analysis(root, filter)
+        _python: &PythonImportProbe<'_>,
+    ) -> Option<Result<Vec<AnalysisBundle>>> {
+        McpProject::detect(root, filter).map(|project| Ok(load_mcp_analysis(project, filter)))
     }
 }

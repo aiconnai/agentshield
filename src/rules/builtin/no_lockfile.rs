@@ -1,19 +1,23 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ir::dependency_surface::LockfileInfo;
 use crate::ir::{ScanTarget, SourceLocation};
 use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
+pub(crate) const RULE_ID: &str = "SHIELD-012";
+
 /// SHIELD-012: No Lockfile
 ///
-/// Flags when dependencies are declared but no lockfile is present.
-/// Without a lockfile, installs are non-reproducible and vulnerable
-/// to dependency confusion attacks.
+/// Flags dependency ecosystems without a corresponding lockfile.
+/// Without a lockfile, installations may resolve different dependencies.
 pub struct NoLockfileDetector;
 
 impl Detector for NoLockfileDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
-            id: "SHIELD-012".into(),
+            id: RULE_ID.into(),
             name: "No Lockfile".into(),
             description: "Dependencies declared but no lockfile present".into(),
             default_severity: Severity::Low,
@@ -24,69 +28,120 @@ impl Detector for NoLockfileDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        if target.dependencies.dependencies.is_empty() {
-            return findings; // No deps declared — nothing to lock
+        // The public IR records only the target's primary lockfile.
+        let surface = &target.dependencies;
+        if surface.lockfile.is_some() {
+            return Vec::new();
         }
+        let Some(first_dependency) = surface.dependencies.first() else {
+            return Vec::new();
+        };
+        let registries = surface
+            .dependencies
+            .iter()
+            .map(|dep| dep.registry.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
 
-        if target.dependencies.lockfile.is_none() {
-            let dep_count = target.dependencies.dependencies.len();
-            let registries: Vec<_> = target
-                .dependencies
-                .dependencies
-                .iter()
-                .map(|d| d.registry.as_str())
-                .collect::<std::collections::HashSet<_>>()
+        vec![missing_lockfile_finding(
+            format!(
+                "{} dependencies declared ({}) but no lockfile found",
+                surface.dependencies.len(),
+                registries.join(", ")
+            ),
+            first_dependency.location.as_ref(),
+            "Expected lockfile (Pipfile.lock, poetry.lock, uv.lock, \
+                         package-lock.json, yarn.lock, pnpm-lock.yaml) but none found",
+            "Add a lockfile to pin exact dependency versions. \
+             Use `pip freeze > requirements.txt` with hashes, \
+             `poetry lock`, `uv lock`, or `npm install` to generate one.",
+        )]
+    }
+}
+
+impl NoLockfileDetector {
+    pub(crate) fn run_with_lockfile(
+        &self,
+        target: &ScanTarget,
+        additional_lock: Option<&LockfileInfo>,
+    ) -> Vec<Finding> {
+        let primary_lock = target.dependencies.lockfile.as_ref();
+        let mut missing = BTreeMap::<&str, (usize, Option<&SourceLocation>)>::new();
+
+        for dep in &target.dependencies.dependencies {
+            let registry = dep.registry.as_str();
+            if primary_lock
                 .into_iter()
-                .collect();
-
-            // Use the first dependency's manifest file as the location for this
-            // finding, so it appears in SARIF output and GitHub Code Scanning.
-            let manifest_location = target
-                .dependencies
-                .dependencies
-                .first()
-                .and_then(|d| d.location.as_ref())
-                .map(|loc| SourceLocation {
-                    file: loc.file.clone(),
-                    line: 1,
-                    column: 0,
-                    end_line: None,
-                    end_column: None,
-                });
-
-            findings.push(Finding {
-                rule_id: "SHIELD-012".into(),
-                rule_name: "No Lockfile".into(),
-                severity: Severity::Low,
-                confidence: Confidence::High,
-                attack_category: AttackCategory::SupplyChain,
-                message: format!(
-                    "{} dependencies declared ({}) but no lockfile found",
-                    dep_count,
-                    registries.join(", ")
-                ),
-                location: manifest_location.clone(),
-                evidence: vec![Evidence {
-                    description: "Expected lockfile (Pipfile.lock, poetry.lock, uv.lock, \
-                         package-lock.json, yarn.lock, pnpm-lock.yaml) but none found"
-                        .to_string(),
-                    location: manifest_location,
-                    snippet: None,
-                }],
-                taint_path: None,
-                remediation: Some(
-                    "Add a lockfile to pin exact dependency versions. \
-                     Use `pip freeze > requirements.txt` with hashes, \
-                     `poetry lock`, `uv lock`, or `npm install` to generate one."
-                        .into(),
-                ),
-                cwe_id: None,
-            });
+                .chain(additional_lock)
+                .any(|lock| lock.format.registry() == registry)
+            {
+                continue;
+            }
+            let (count, location) = missing.entry(registry).or_default();
+            *count += 1;
+            *location = location.or(dep.location.as_ref());
         }
 
-        findings
+        missing
+            .into_iter()
+            .map(|(registry, (count, location))| {
+                let (expected_locks, remediation) = match registry {
+                    "pypi" => (
+                        "Expected a Python lockfile (Pipfile.lock, poetry.lock, uv.lock)",
+                        "Generate a Python lockfile with `pipenv lock`, `poetry lock`, or `uv lock`.",
+                    ),
+                    "npm" => (
+                        "Expected an npm lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock)",
+                        "Generate an npm lockfile with `npm install`, `pnpm install`, or `yarn install`.",
+                    ),
+                    _ => (
+                        "Expected a lockfile for the declared dependency ecosystem",
+                        "Generate a lockfile to pin exact dependency versions.",
+                    ),
+                };
+                let subject = if count == 1 { "dependency" } else { "dependencies" };
+                missing_lockfile_finding(
+                    format!("{count} {subject} declared ({registry}) but no lockfile found"),
+                    location,
+                    expected_locks,
+                    remediation,
+                )
+            })
+            .collect()
+    }
+}
+
+fn missing_lockfile_finding(
+    message: String,
+    first_dependency_location: Option<&SourceLocation>,
+    expected_locks: &str,
+    remediation: &str,
+) -> Finding {
+    let location = first_dependency_location.map(|loc| SourceLocation {
+        file: loc.file.clone(),
+        line: 1,
+        column: 0,
+        end_line: None,
+        end_column: None,
+    });
+
+    Finding {
+        rule_id: RULE_ID.into(),
+        rule_name: "No Lockfile".into(),
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        attack_category: AttackCategory::SupplyChain,
+        message,
+        location: location.clone(),
+        evidence: vec![Evidence {
+            description: expected_locks.into(),
+            location,
+            snippet: None,
+        }],
+        taint_path: None,
+        remediation: Some(remediation.into()),
+        cwe_id: None,
     }
 }
 

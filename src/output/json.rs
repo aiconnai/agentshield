@@ -2,7 +2,10 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::coverage::{CoverageEntry, MAX_REPORTED_COVERAGE_ENTRIES, ScanCoverage};
+use crate::coverage::{
+    CoverageEntry, DetailedCoverageEntry, MAX_REPORTED_COVERAGE_ENTRIES, ParserCoverage,
+    ScanCoverage, ScanCoverageDetails, ScanLoadWork,
+};
 use crate::error::Result;
 use crate::rules::Finding;
 use crate::rules::policy::PolicyVerdict;
@@ -66,12 +69,59 @@ struct JsonReport<'a> {
     coverage: Option<JsonCoverage<'a>>,
 }
 
-/// Paths the scan pruned, truncated or could not read.
+/// File and parser coverage. Existing skipped-path fields remain stable.
 #[derive(Serialize)]
 struct JsonCoverage<'a> {
-    /// Total number of skipped paths, including any beyond the listed ones.
+    /// Number of coverage records before limiting the list.
     skipped_total: usize,
-    skipped: &'a [CoverageEntry],
+    skipped: CoverageEntries<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parser: Option<&'a ParserCoverage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifacts_read: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lockfiles_detected: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load_work: Option<&'a ScanLoadWork>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum CoverageEntries<'a> {
+    Legacy(&'a [CoverageEntry]),
+    Detailed(&'a [DetailedCoverageEntry]),
+}
+
+pub(crate) enum CoverageView<'a> {
+    Legacy(&'a ScanCoverage),
+    Detailed(&'a ScanCoverageDetails),
+}
+
+impl<'a> From<CoverageView<'a>> for JsonCoverage<'a> {
+    fn from(view: CoverageView<'a>) -> Self {
+        match view {
+            CoverageView::Legacy(coverage) => Self {
+                skipped_total: coverage.skipped.len(),
+                skipped: CoverageEntries::Legacy(coverage_head(&coverage.skipped)),
+                parser: None,
+                artifacts_read: None,
+                lockfiles_detected: None,
+                load_work: None,
+            },
+            CoverageView::Detailed(coverage) => Self {
+                skipped_total: coverage.skipped.len(),
+                skipped: CoverageEntries::Detailed(coverage_head(&coverage.skipped)),
+                parser: Some(&coverage.parser),
+                artifacts_read: Some(coverage.artifacts_read),
+                lockfiles_detected: Some(coverage.lockfiles_detected),
+                load_work: Some(&coverage.load_work),
+            },
+        }
+    }
+}
+
+fn coverage_head<T>(entries: &[T]) -> &[T] {
+    &entries[..entries.len().min(MAX_REPORTED_COVERAGE_ENTRIES)]
 }
 
 /// Render findings as a JSON report, with a `fingerprint` and scan metadata.
@@ -99,7 +149,7 @@ pub fn render_with_coverage(
         verdict,
         target_name,
         scan_root,
-        coverage,
+        coverage.map(CoverageView::Legacy),
     )
 }
 
@@ -111,7 +161,7 @@ pub(crate) fn render_fingerprinted(
     verdict: &PolicyVerdict,
     target_name: &str,
     scan_root: &Path,
-    coverage: Option<&ScanCoverage>,
+    coverage: Option<CoverageView<'_>>,
 ) -> Result<String> {
     let findings_with_fp: Vec<FindingWithFingerprint<'_>> = findings
         .iter()
@@ -133,10 +183,7 @@ pub(crate) fn render_fingerprinted(
         summary,
         verdict,
         findings: findings_with_fp,
-        coverage: coverage.map(|coverage| JsonCoverage {
-            skipped_total: coverage.skipped.len(),
-            skipped: &coverage.skipped[..coverage.skipped.len().min(MAX_REPORTED_COVERAGE_ENTRIES)],
-        }),
+        coverage: coverage.map(JsonCoverage::from),
     };
 
     let json = serde_json::to_string_pretty(&report)?;

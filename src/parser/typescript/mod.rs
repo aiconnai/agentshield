@@ -29,8 +29,7 @@ use scoped::{collect_numeric_params, collect_scoped_sanitizers};
 
 use crate::error::Result;
 use crate::ir::Language;
-use crate::parser::LanguageParser;
-use crate::parser::ParsedFile;
+use crate::parser::{LanguageParser, ParseStatus, ParsedFile};
 
 /// Parser for TypeScript and JavaScript source files (.ts, .tsx, .js, .jsx).
 pub struct TypeScriptParser;
@@ -42,6 +41,15 @@ impl LanguageParser for TypeScriptParser {
     }
 
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile> {
+        self.parse_file_with_status(path, content)
+            .map(|(parsed, _)| parsed)
+    }
+
+    fn parse_file_with_status(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> Result<(ParsedFile, ParseStatus)> {
         let mut parser = tree_sitter::Parser::new();
         let is_tsx = path
             .extension()
@@ -101,7 +109,12 @@ impl LanguageParser for TypeScriptParser {
             &mut parsed,
         );
 
-        Ok(parsed)
+        let status = if tree.root_node().has_error() {
+            ParseStatus::Partial("TypeScript grammar recovered from incomplete or invalid syntax")
+        } else {
+            ParseStatus::Complete
+        };
+        Ok((parsed, status))
     }
 }
 
@@ -113,5 +126,18 @@ impl LanguageParser for TypeScriptParser {
 
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile> {
         parse_file_fallback(path, content)
+    }
+
+    fn parse_file_with_status(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> Result<(ParsedFile, ParseStatus)> {
+        self.parse_file(path, content).map(|parsed| {
+            (
+                parsed,
+                ParseStatus::Partial("TypeScript grammar is disabled; used the fallback parser"),
+            )
+        })
     }
 }

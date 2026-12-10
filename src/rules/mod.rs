@@ -37,6 +37,7 @@ pub(crate) trait ContextDetector: Send + Sync {
 /// The rule engine runs all registered detectors against a target.
 pub struct RuleEngine {
     detectors: Vec<Box<dyn Detector>>,
+    no_lockfile_index: Option<usize>,
     context_detectors: Vec<Box<dyn ContextDetector>>,
     custom_detectors: Vec<CustomRuleDetector>,
 }
@@ -44,8 +45,13 @@ pub struct RuleEngine {
 impl RuleEngine {
     /// Create a new engine with all built-in detectors registered.
     pub fn new() -> Self {
+        let detectors = builtin::all_detectors();
+        let no_lockfile_index = detectors
+            .iter()
+            .position(|detector| detector.metadata().id == builtin::no_lockfile::RULE_ID);
         Self {
-            detectors: builtin::all_detectors(),
+            detectors,
+            no_lockfile_index,
             context_detectors: builtin::all_context_detectors(),
             custom_detectors: Vec::new(),
         }
@@ -72,12 +78,15 @@ impl RuleEngine {
     }
 
     /// Run all detectors against a scan target.
+    ///
+    /// SHIELD-012 uses aggregate lockfile presence for this public IR entry point.
     pub fn run(&self, target: &ScanTarget) -> Vec<Finding> {
         let composite_flows =
             crate::analysis::composite_flow::compute_composite_flows_for_target(target);
         let input = DetectionInput {
             target,
             composite_flows: &composite_flows,
+            dependency_lock_context: None,
         };
         self.run_with_context(&input)
     }
@@ -87,7 +96,16 @@ impl RuleEngine {
         let mut findings = self
             .detectors
             .iter()
-            .flat_map(|detector| detector.run(input.target))
+            .enumerate()
+            .flat_map(|(index, detector)| {
+                if Some(index) == self.no_lockfile_index
+                    && let Some(context) = &input.dependency_lock_context
+                {
+                    return builtin::no_lockfile::NoLockfileDetector
+                        .run_with_lockfile(input.target, context.additional_lock);
+                }
+                detector.run(input.target)
+            })
             .collect::<Vec<_>>();
         findings.extend(
             self.context_detectors

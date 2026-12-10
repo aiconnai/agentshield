@@ -18,7 +18,7 @@ mod insecure_prompt_concat;
 mod insecure_subagent_delegation;
 mod insecure_temp_file;
 pub(crate) mod metadata_ssrf;
-mod no_lockfile;
+pub(super) mod no_lockfile;
 mod overbroad_fs;
 mod prompt_injection;
 mod runtime_install;

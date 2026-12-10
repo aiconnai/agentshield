@@ -59,11 +59,11 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -80,14 +80,81 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: ${{ matrix.target }}
-          args: --release --strip --features full
+          args: --release --strip --features full --locked
           manylinux: auto
+
+      - name: Set up Python for wheel verification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Smoke-test the installed wheel
+        shell: python
+        run: |
+          import os
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          import venv
+          from pathlib import Path
+
+          wheels = list(Path("target/wheels").resolve().glob("*.whl"))
+          assert len(wheels) == 1, f"Expected one built wheel, found {wheels}"
+          smoke_test = """
+          import subprocess
+          import sys
+          import sysconfig
+          from importlib.metadata import distribution
+          from pathlib import Path
+
+          import agentshield
+
+          prefix = Path(sys.prefix).resolve()
+          module_path = Path(agentshield.__file__).resolve()
+          assert prefix in module_path.parents, module_path
+          installed = distribution("agent-shield")
+          assert module_path == Path(installed.locate_file("agentshield/__init__.py")).resolve()
+          expected_version = f"agentshield {agentshield.__version__}"
+
+          binary_name = "agentshield.exe" if sys.platform == "win32" else "agentshield"
+          binary = (Path(sysconfig.get_path("scripts")) / binary_name).resolve()
+          assert binary.is_file(), binary
+          assert Path(agentshield.find_agentshield_bin()).resolve() == binary
+
+          commands = (
+              [binary, "--version"],
+              [sys.executable, "-I", "-m", "agentshield", "--version"],
+          )
+          for command in commands:
+              actual_version = subprocess.check_output(command, text=True).strip()
+              assert actual_version == expected_version, actual_version
+              print(actual_version)
+
+          report = agentshield.scan("safe_calculator", fail_on="high")
+          assert report.passed and report.summary.total == 0, report.summary_str()
+          print(report.summary_str())
+          """
+          with tempfile.TemporaryDirectory(prefix="agentshield-wheel-") as directory:
+              smoke_dir = Path(directory)
+              shutil.copytree("tests/fixtures/mcp_servers/safe_calculator", smoke_dir / "safe_calculator")
+              venv_dir = smoke_dir / "venv"
+              venv.create(venv_dir, with_pip=True)
+              python = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+              env = os.environ.copy()
+              env.pop("AGENTSHIELD_BIN", None)
+              subprocess.run(
+                  [python, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--no-deps", wheels[0]],
+                  cwd=smoke_dir, env=env, check=True,
+              )
+              subprocess.run([python, "-I", "-c", smoke_test], cwd=smoke_dir, env=env, check=True)
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.target }}
           path: target/wheels/*.whl
+          if-no-files-found: error
 
   build-sdist:
     name: Build source distribution

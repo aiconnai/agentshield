@@ -6,13 +6,15 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::config::ScanPathFilter;
+use crate::coverage::ParserOutcome;
 use crate::ir::{Language, SourceFile};
-use crate::semantics::is_test_file_in;
 
-use super::walk::{read_source_file, record_walk_error, source_walker_for};
+use super::walk::{
+    CheckedDir, read_optional_text, read_source_file, record_io_error, source_walker_for,
+};
 
 /// Shared text reader abstraction so manifest/dependency parsers can read from
 /// either a cached [`FileInventory`] or directly from disk with coverage tracking.
@@ -20,12 +22,24 @@ pub(crate) trait TextSource {
     fn read_text(&mut self, path: &Path, filter: &ScanPathFilter) -> Option<Cow<'_, str>>;
 }
 
-/// Uncached reader backed by [`crate::adapter::read_file_capped_with_coverage`].
-pub(crate) struct DirectTextSource;
+/// Uncached reader for metadata in a checked directory.
+pub(crate) struct DirectTextSource(std::io::Result<CheckedDir>);
+
+impl DirectTextSource {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self(CheckedDir::open(root))
+    }
+}
 
 impl TextSource for DirectTextSource {
     fn read_text(&mut self, path: &Path, filter: &ScanPathFilter) -> Option<Cow<'_, str>> {
-        crate::adapter::read_file_capped_with_coverage(path, filter.coverage()).map(Cow::Owned)
+        match &self.0 {
+            Ok(root) => read_optional_text(root, path, filter.coverage()).map(Cow::Owned),
+            Err(error) => {
+                record_io_error(filter.coverage(), path, error);
+                None
+            }
+        }
     }
 }
 
@@ -45,7 +59,7 @@ pub(crate) struct InventoryStats {
 
 /// Cached source and manifest inventory rooted at a scan directory.
 pub(crate) struct FileInventory {
-    root: PathBuf,
+    root: CheckedDir,
     source_files: Vec<SourceFile>,
     by_path: HashMap<PathBuf, usize>,
     extra_texts: HashMap<PathBuf, Option<String>>,
@@ -53,52 +67,69 @@ pub(crate) struct FileInventory {
 }
 
 impl FileInventory {
+    /// Cache known metadata names without walking or reading the tree.
+    pub(super) fn for_metadata(root: CheckedDir) -> Self {
+        Self {
+            root,
+            source_files: Vec::new(),
+            by_path: HashMap::new(),
+            extra_texts: HashMap::new(),
+            stats: InventoryStats::default(),
+        }
+    }
+
     /// Walk `root` once under `filter` and read every allowed source file.
-    pub(crate) fn collect(root: &Path, filter: &ScanPathFilter) -> Self {
+    pub(crate) fn collect_matching(
+        root: &Path,
+        filter: &ScanPathFilter,
+        keep_language: fn(Language) -> bool,
+    ) -> std::io::Result<Self> {
+        let root = CheckedDir::open(root)?;
+        Ok(Self::collect_checked(root, filter, keep_language))
+    }
+
+    pub(super) fn collect_checked(
+        root: CheckedDir,
+        filter: &ScanPathFilter,
+        keep_language: fn(Language) -> bool,
+    ) -> Self {
         let coverage = filter.coverage();
         let mut source_files = Vec::new();
         let mut by_path = HashMap::new();
         let mut disk_reads = 0usize;
 
-        for item in source_walker_for(root, root, filter) {
-            let entry = match item {
-                Ok(entry) => entry,
-                Err(err) => {
-                    record_walk_error(coverage, &err);
-                    continue;
-                }
-            };
+        for entry in source_walker_for(&root, root.path(), filter) {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            if filter.ignore_tests() && is_test_file_in(root, path) {
-                continue;
-            }
-            if !filter.allows_path(root, path) {
-                continue;
-            }
-
             let ext = path
                 .extension()
-                .map(|e| e.to_string_lossy().to_string())
+                .map(|extension| extension.to_string_lossy())
                 .unwrap_or_default();
             let lang = Language::from_extension(&ext);
-            if matches!(lang, Language::Unknown) {
+            if !keep_language(lang) {
+                continue;
+            }
+            if lang == Language::Unknown {
+                if let Some(language) = unsupported_code_language(&ext) {
+                    coverage.record_parser(
+                        path,
+                        language,
+                        ParserOutcome::Unsupported,
+                        Some("no code parser is available".into()),
+                    );
+                }
                 continue;
             }
 
-            if let Some(source_file) = read_source_file(path, lang, coverage) {
+            if let Some(source_file) = read_source_file(&root, path, lang, coverage, false) {
                 disk_reads += 1;
-                let key = inventory_key(root, &source_file.path);
                 let idx = source_files.len();
+                by_path.insert(source_file.path.clone(), idx);
                 source_files.push(source_file);
-                by_path.insert(key, idx);
             }
         }
 
         Self {
-            root: root.to_path_buf(),
+            root,
             source_files,
             by_path,
             extra_texts: HashMap::new(),
@@ -113,22 +144,18 @@ impl FileInventory {
     /// Return the text contents of `path`, serving from the in-memory inventory
     /// when already collected or reading once (capped, with coverage tracking).
     pub(crate) fn read_text(&mut self, path: &Path, filter: &ScanPathFilter) -> Option<&str> {
-        let key = inventory_key(&self.root, path);
-        if let Some(&idx) = self.by_path.get(&key) {
+        if let Some(&idx) = self.by_path.get(path) {
             self.stats.cache_hits += 1;
             return Some(&self.source_files[idx].content);
         }
-        if self.extra_texts.contains_key(&key) {
+        if self.extra_texts.contains_key(path) {
             self.stats.cache_hits += 1;
-            return self.extra_texts.get(&key).and_then(|opt| opt.as_deref());
+            return self.extra_texts.get(path).and_then(|opt| opt.as_deref());
         }
-        if !path.exists() {
-            return None;
-        }
-        let text = crate::adapter::read_file_capped_with_coverage(path, filter.coverage());
-        self.stats.disk_reads += 1;
-        self.extra_texts.insert(key.clone(), text);
-        self.extra_texts.get(&key).and_then(|opt| opt.as_deref())
+        let text = read_optional_text(&self.root, path, filter.coverage());
+        self.stats.disk_reads += usize::from(text.is_some());
+        self.extra_texts.insert(path.to_path_buf(), text);
+        self.extra_texts.get(path).and_then(|opt| opt.as_deref())
     }
 
     pub(crate) fn source_files(&self) -> &[SourceFile] {
@@ -145,9 +172,19 @@ impl FileInventory {
     }
 }
 
-fn inventory_key(root: &Path, path: &Path) -> PathBuf {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    rel.components()
-        .filter(|component| !matches!(component, Component::CurDir))
-        .collect()
+fn unsupported_code_language(extension: &str) -> Option<&'static str> {
+    match extension.to_ascii_lowercase().as_str() {
+        "c" | "h" => Some("C"),
+        "cc" | "cpp" | "cxx" | "hpp" => Some("C++"),
+        "cs" => Some("C#"),
+        "go" => Some("Go"),
+        "java" => Some("Java"),
+        "kt" | "kts" => Some("Kotlin"),
+        "lua" => Some("Lua"),
+        "php" => Some("PHP"),
+        "rb" => Some("Ruby"),
+        "rs" => Some("Rust"),
+        "swift" => Some("Swift"),
+        _ => None,
+    }
 }

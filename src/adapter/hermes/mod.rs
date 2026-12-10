@@ -8,8 +8,10 @@
 pub(crate) mod config;
 pub(crate) mod discovery;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use super::pipeline::parse_source_files;
+use super::walk::{CheckedDir, DetectionRoot};
 use crate::analysis::cross_file::apply_cross_file_sanitization;
 use crate::config::ScanPathFilter;
 use crate::error::Result;
@@ -17,7 +19,6 @@ use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
-use crate::parser;
 
 use config::{
     has_hermes_skill_tree, has_optional_mcp_catalog, has_profile_config, looks_like_hermes_config,
@@ -38,18 +39,29 @@ impl super::Adapter for HermesAgentAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        let has_other_hermes_artifact = root.join(".hermes.md").exists()
-            || has_profile_config(root)
-            || has_hermes_skill_tree(root)
-            || has_optional_mcp_catalog(root);
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        let Some(directory) = DetectionRoot::open(root, filter) else {
+            return false;
+        };
+        let has_other_hermes_artifact = directory.is_file(&root.join(".hermes.md"))
+            || has_profile_config(&directory)
+            || has_hermes_skill_tree(&directory)
+            || has_optional_mcp_catalog(&directory);
 
         // `.hermes/config.yaml` is a Hermes-specific path, so `model:` alone
         // is trusted there. A bare top-level `config.yaml` is generic enough
         // (ML/CI configs use `model:` too) that `model:` only counts when
         // paired with another Hermes artifact already found above.
         has_other_hermes_artifact
-            || looks_like_hermes_config(&root.join("config.yaml"), has_other_hermes_artifact)
-            || looks_like_hermes_config(&root.join(".hermes").join("config.yaml"), true)
+            || looks_like_hermes_config(
+                &directory,
+                &root.join("config.yaml"),
+                has_other_hermes_artifact,
+            )
+            || looks_like_hermes_config(&directory, &root.join(".hermes").join("config.yaml"), true)
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -58,6 +70,7 @@ impl super::Adapter for HermesAgentAdapter {
     }
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
+        let directory = CheckedDir::open(root)?;
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -67,7 +80,7 @@ impl super::Adapter for HermesAgentAdapter {
         let mut execution = ExecutionSurface::default();
         let mut source_files: Vec<SourceFile> = Vec::new();
 
-        collect_hermes_source_files(root, filter, &mut source_files)?;
+        collect_hermes_source_files(&directory, filter, &mut source_files);
 
         for sf in &source_files {
             if is_yaml_file(&sf.path) {
@@ -75,14 +88,7 @@ impl super::Adapter for HermesAgentAdapter {
             }
         }
 
-        let mut parsed_files: Vec<(PathBuf, parser::ParsedFile)> = Vec::new();
-        for sf in &source_files {
-            if let Some(parser) = parser::parser_for_language(sf.language) {
-                if let Ok(parsed) = parser.parse_file(&sf.path, &sf.content) {
-                    parsed_files.push((sf.path.clone(), parsed));
-                }
-            }
-        }
+        let mut parsed_files = parse_source_files(&source_files, filter.coverage());
 
         crate::adapter::entry_points::mark_framework_entry_points(&source_files, &mut parsed_files);
         apply_cross_file_sanitization(&mut parsed_files);
@@ -117,6 +123,8 @@ impl super::Adapter for HermesAgentAdapter {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::adapter::Adapter;
     use config::classify_config_value;

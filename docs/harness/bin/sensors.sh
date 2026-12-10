@@ -434,7 +434,9 @@ fixture_smoke() {
     "$bin" scan tests/fixtures/mcp_servers/safe_filesystem --ignore-tests || return 1
   run_scan_allow_findings "Cursor Rules adapter smoke" \
     "$bin" scan tests/fixtures/cursor_rules --ignore-tests --format json || return 1
-  assert_scan_rules "Hermes Agent emits SHIELD-002" 1 "SHIELD-002" "" \
+  assert_scan_rules "SHIELD-002 confirms credential flow in the MCP fixture" 1 "SHIELD-002" "" \
+    "$bin" scan tests/fixtures/mcp_servers/vuln_cred_exfil --ignore-tests || return 1
+  assert_scan_rules "Hermes keeps credentials on separate server definitions" 0 "" "SHIELD-002" \
     "$bin" scan tests/fixtures/hermes_agent || return 1
   assert_scan_rules "safe_redacted_logging does not emit SHIELD-002" 0 "" "SHIELD-002" \
     "$bin" scan tests/fixtures/mcp_servers/safe_redacted_logging --ignore-tests || return 1

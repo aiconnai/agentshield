@@ -1,143 +1,146 @@
+use std::io;
 use std::path::Path;
 
-use crate::adapter::walk::{read_source_file, record_walk_error, source_walker_for};
+use crate::adapter::walk::{
+    CheckedDir, EntryKind, read_source_file, record_io_error, source_walker_for,
+};
 use crate::config::ScanPathFilter;
-use crate::coverage::CoverageRecorder;
-use crate::error::Result;
 use crate::ir::{Language, SourceFile};
 
-pub(crate) fn collect_hermes_source_files(
-    root: &Path,
+pub(super) fn collect_hermes_source_files(
+    root: &CheckedDir,
     filter: &ScanPathFilter,
     source_files: &mut Vec<SourceFile>,
-) -> Result<()> {
+) {
     for path in [
-        root.join("config.yaml"),
-        root.join(".hermes").join("config.yaml"),
-        root.join(".hermes.md"),
-        root.join("SOUL.md"),
+        root.path().join("config.yaml"),
+        root.path().join(".hermes").join("config.yaml"),
+        root.path().join(".hermes.md"),
+        root.path().join("SOUL.md"),
     ] {
-        push_source_file_if_allowed(root, &path, filter, source_files)?;
+        push_source_file(root, &path, filter, source_files, true);
     }
 
-    collect_profile_configs(root, filter, source_files)?;
+    collect_profile_configs(root, filter, source_files);
 
     for dir in [
-        root.join("skills"),
-        root.join("optional-skills"),
-        root.join("optional-mcps"),
+        root.path().join("skills"),
+        root.path().join("optional-skills"),
+        root.path().join("optional-mcps"),
     ] {
-        collect_artifact_tree(root, &dir, filter, source_files)?;
+        collect_artifact_tree(root, &dir, filter, source_files);
     }
-
-    Ok(())
 }
 
-pub(crate) fn collect_profile_configs(
-    root: &Path,
+fn collect_profile_configs(
+    root: &CheckedDir,
     filter: &ScanPathFilter,
     source_files: &mut Vec<SourceFile>,
-) -> Result<()> {
-    let profiles_dir = root.join("profiles");
-    let Ok(entries) = std::fs::read_dir(profiles_dir) else {
-        return Ok(());
+) {
+    let profiles_dir = root.path().join("profiles");
+    if filter.excludes_directory(root.path(), &profiles_dir) {
+        return;
+    }
+    let entries = match root.entries(&profiles_dir) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return;
+        }
+        Err(error) => {
+            record_io_error(filter.coverage(), &profiles_dir, &error);
+            return;
+        }
     };
 
-    for entry in entries.flatten() {
-        push_source_file_if_allowed(
-            root,
-            &entry.path().join("config.yaml"),
-            filter,
-            source_files,
-        )?;
+    for entry in entries {
+        if entry.kind == EntryKind::Directory {
+            push_source_file(
+                root,
+                &entry.path().join("config.yaml"),
+                filter,
+                source_files,
+                true,
+            );
+        } else if entry.kind == EntryKind::Link
+            && !filter.excludes_directory(root.path(), entry.path())
+        {
+            filter.coverage().record_detailed(
+                entry.path(),
+                crate::coverage::DetailedCoverageReason::UnsafePath,
+                Some("linked profile directories are excluded".into()),
+            );
+        }
     }
-
-    Ok(())
 }
 
-pub(crate) fn collect_artifact_tree(
-    root: &Path,
+fn collect_artifact_tree(
+    root: &CheckedDir,
     dir: &Path,
     filter: &ScanPathFilter,
     source_files: &mut Vec<SourceFile>,
-) -> Result<()> {
-    if !dir.exists() {
-        return Ok(());
+) {
+    if filter.excludes_directory(root.path(), dir) {
+        return;
     }
-
-    for item in source_walker_for(dir, root, filter) {
-        let entry = match item {
-            Ok(entry) => entry,
-            Err(err) => {
-                record_walk_error(filter.coverage(), &err);
-                continue;
-            }
-        };
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
+    match root.kind(dir) {
+        Ok(EntryKind::Directory) => {}
+        Ok(EntryKind::File) => return,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            record_io_error(filter.coverage(), dir, &error);
+            return;
         }
-
-        if filter.ignore_tests() && super::super::mcp::is_test_file_in(root, path) {
-            continue;
-        }
-
-        if !filter.allows_path(root, path) {
-            continue;
-        }
-
-        let Some(file_name) = path.file_name().map(|n| n.to_string_lossy()) else {
-            continue;
-        };
-
-        let language = language_for_path(path);
-        let is_relevant = file_name == "SKILL.md"
-            || file_name == "manifest.yaml"
-            || matches!(
-                language,
-                Language::Python
-                    | Language::Shell
-                    | Language::JavaScript
-                    | Language::TypeScript
-                    | Language::Json
-                    | Language::Yaml
-                    | Language::Markdown
+        Ok(_) => {
+            filter.coverage().record_detailed(
+                dir,
+                crate::coverage::DetailedCoverageReason::UnsafePath,
+                Some("expected a regular artifact directory".into()),
             );
-
-        if is_relevant {
-            push_source_file(path, filter.coverage(), source_files)?;
+            return;
         }
     }
 
-    Ok(())
+    for entry in source_walker_for(root, dir, filter) {
+        let path = entry.path();
+        let language = language_for_path(path);
+        if matches!(
+            language,
+            Language::Python
+                | Language::Shell
+                | Language::JavaScript
+                | Language::TypeScript
+                | Language::Json
+                | Language::Yaml
+                | Language::Markdown
+        ) {
+            push_source_file(root, path, filter, source_files, false);
+        }
+    }
 }
 
-pub(crate) fn push_source_file_if_allowed(
-    root: &Path,
+fn push_source_file(
+    root: &CheckedDir,
     path: &Path,
     filter: &ScanPathFilter,
     source_files: &mut Vec<SourceFile>,
-) -> Result<()> {
-    if filter.allows_path(root, path) {
-        push_source_file(path, filter.coverage(), source_files)?;
+    optional: bool,
+) {
+    if filter.allows_path(root.path(), path) {
+        if let Some(source_file) = read_source_file(
+            root,
+            path,
+            language_for_path(path),
+            filter.coverage(),
+            optional,
+        ) {
+            source_files.push(source_file);
+        }
     }
-    Ok(())
-}
-
-pub(crate) fn push_source_file(
-    path: &Path,
-    coverage: &CoverageRecorder,
-    source_files: &mut Vec<SourceFile>,
-) -> Result<()> {
-    if !path.exists() || !path.is_file() {
-        return Ok(());
-    }
-
-    if let Some(source_file) = read_source_file(path, language_for_path(path), coverage) {
-        source_files.push(source_file);
-    }
-
-    Ok(())
 }
 
 pub(crate) fn language_for_path(path: &Path) -> Language {

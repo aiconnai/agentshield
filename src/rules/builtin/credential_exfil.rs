@@ -1,5 +1,7 @@
+use crate::analysis::interprocedural::credential_paths;
+use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::ir::ScanTarget;
-use crate::ir::data_surface::{TaintSinkType, TaintSourceType};
+use crate::ir::data_surface::{TaintPath, TaintSinkType, TaintSource, TaintSourceType};
 use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
@@ -8,27 +10,15 @@ use super::source_scan::extend_non_dominated_findings;
 
 /// SHIELD-002: Credential Exfiltration
 ///
-/// Flags co-occurrence of secret/sensitive env var access and outbound
-/// data-sending HTTP call **within the same source file**. Proximity
-/// (line distance) determines confidence:
-/// - Same file, within 30 lines → High confidence
-/// - Same file, farther apart   → Medium confidence
-/// - Different files only        → not flagged (avoids false positives)
-///
-/// When `DataSurface.taint_paths` are available, taint-path based findings
-/// take priority (higher confidence) and fallback to `ArgumentSource` checking
-/// only covers locations not already found via taint paths.
+/// Reports sensitive values bound to an outbound HTTP operand or LLM response.
 pub struct CredentialExfilDetector;
-
-/// Maximum line distance for High confidence correlation.
-const PROXIMITY_THRESHOLD: usize = 30;
 
 impl Detector for CredentialExfilDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
             id: "SHIELD-002".into(),
             name: "Credential Exfiltration".into(),
-            description: "Reads sensitive credentials/env vars and makes outbound HTTP requests"
+            description: "Sensitive credentials reach an outbound HTTP request or a tool response"
                 .into(),
             default_severity: Severity::Critical,
             attack_category: AttackCategory::CredentialExfiltration,
@@ -38,172 +28,153 @@ impl Detector for CredentialExfilDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
+        let stored: Vec<_> = target
+            .data
+            .taint_paths
+            .iter()
+            .filter(|path| {
+                is_credential(&path.source)
+                    && matches!(
+                        path.sink.sink_type,
+                        TaintSinkType::HttpRequest | TaintSinkType::ResponseToLlm
+                    )
+            })
+            .collect();
+        // RuleEngine callers may provide a ScanTarget before interprocedural
+        // enrichment. In that case, resolve credential flows from the source.
+        let proved = if stored.iter().any(|path| {
+            path.source.source_type == TaintSourceType::EnvVariable
+                && path.sink.sink_type == TaintSinkType::HttpRequest
+                && path.confidence >= 0.85
+        }) {
+            Vec::new()
+        } else {
+            credential_paths(target)
+        };
+        let mut findings: Vec<_> = stored
+            .into_iter()
+            .chain(
+                proved
+                    .iter()
+                    .filter(|path| path.sink.sink_type == TaintSinkType::HttpRequest),
+            )
+            .map(proven_finding)
+            .collect();
 
-        // Phase 1: Taint-path based detection (higher confidence, richer info)
-        for path in &target.data.taint_paths {
-            let source_matches = matches!(
-                path.source.source_type,
-                TaintSourceType::SecretStore | TaintSourceType::EnvVariable
-            );
-            let sink_matches = matches!(
-                path.sink.sink_type,
-                TaintSinkType::HttpRequest | TaintSinkType::ResponseToLlm
-            );
-
-            if source_matches && sink_matches {
-                findings.push(Finding {
-                    rule_id: "SHIELD-002".into(),
-                    rule_name: "Credential Exfiltration".into(),
-                    severity: Severity::Critical,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::CredentialExfiltration,
-                    message: format!(
-                        "Taint path: {} flows to {} via {}",
-                        path.source.description,
-                        path.sink.description,
-                        if path.through.is_empty() {
-                            "direct".to_string()
-                        } else {
-                            format!("{} intermediate node(s)", path.through.len())
-                        },
-                    ),
-                    location: Some(path.sink.location.clone()),
-                    evidence: vec![
-                        Evidence {
-                            description: format!(
-                                "Taint source ({:?}): {}",
-                                path.source.source_type, path.source.description
-                            ),
-                            location: Some(path.source.location.clone()),
-                            snippet: None,
-                        },
-                        Evidence {
-                            description: format!(
-                                "Taint sink ({:?}): {}",
-                                path.sink.sink_type, path.sink.description
-                            ),
-                            location: Some(path.sink.location.clone()),
-                            snippet: None,
-                        },
-                    ],
-                    taint_path: Some(path.clone()),
-                    remediation: Some(
-                        "Review whether credentials need to be sent externally. \
-                         Use allowlisted URLs if outbound access is required."
-                            .into(),
-                    ),
-                    cwe_id: Some("CWE-522".into()),
-                });
-            }
-        }
-
-        // Phase 2: Fallback to existing ArgumentSource checking
-        extend_non_dominated_findings(&mut findings, self.run_fallback(target));
-
+        // The public IR can be supplied without source code. Preserve the
+        // co-occurrence signal there with clearly lower severity and confidence.
+        extend_non_dominated_findings(&mut findings, unresolved_observations(target));
         findings
     }
 }
 
-impl CredentialExfilDetector {
-    /// Original ArgumentSource-based detection logic.
-    fn run_fallback(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
+fn is_credential(source: &TaintSource) -> bool {
+    match source.source_type {
+        TaintSourceType::SecretStore => true,
+        TaintSourceType::EnvVariable => source
+            .description
+            .split(['\'', '"'])
+            .any(looks_sensitive_name),
+        _ => false,
+    }
+}
 
-        let sensitive_accesses: Vec<_> = target
+fn proven_finding(path: &TaintPath) -> Finding {
+    let confidence = if path.confidence >= 0.85 {
+        Confidence::High
+    } else if path.confidence >= 0.65 {
+        Confidence::Medium
+    } else {
+        Confidence::Low
+    };
+    Finding {
+        rule_id: "SHIELD-002".into(),
+        rule_name: "Credential Exfiltration".into(),
+        severity: if confidence == Confidence::High { Severity::Critical } else { Severity::High },
+        confidence,
+        attack_category: AttackCategory::CredentialExfiltration,
+        message: format!(
+            "Taint path: {} flows to {} via {}",
+            path.source.description,
+            path.sink.description,
+            if path.through.is_empty() {
+                "direct".to_string()
+            } else {
+                format!("{} intermediate node(s)", path.through.len())
+            }
+        ),
+        location: Some(path.sink.location.clone()),
+        evidence: vec![
+            Evidence {
+                description: format!(
+                    "Taint source ({:?}): {}",
+                    path.source.source_type, path.source.description
+                ),
+                location: Some(path.source.location.clone()),
+                snippet: None,
+            },
+            Evidence {
+                description: format!(
+                    "Taint sink ({:?}): {}",
+                    path.sink.sink_type, path.sink.description
+                ),
+                location: Some(path.sink.location.clone()),
+                snippet: None,
+            },
+        ],
+        taint_path: Some(path.clone()),
+        remediation: Some(
+            "Review whether credentials need to be sent externally. Use allowlisted URLs if outbound access is required.".into(),
+        ),
+        cwe_id: Some("CWE-522".into()),
+    }
+}
+
+fn unresolved_observations(target: &ScanTarget) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for http in &target.execution.network_operations {
+        if !http.sends_data
+            || target
+                .source_files
+                .iter()
+                .any(|file| file.path == http.location.file)
+        {
+            continue;
+        }
+        let mut evidence: Vec<_> = target
             .execution
             .env_accesses
             .iter()
-            .filter(|e| e.is_sensitive)
-            .collect();
-
-        let outbound_http: Vec<_> = target
-            .execution
-            .network_operations
-            .iter()
-            .filter(|n| n.sends_data)
-            .collect();
-
-        if sensitive_accesses.is_empty() || outbound_http.is_empty() {
-            return findings;
-        }
-
-        // Group by file: only correlate accesses + HTTP within the same file
-        for http in &outbound_http {
-            let http_file = &http.location.file;
-            let http_line = http.location.line;
-
-            let same_file_secrets: Vec<_> = sensitive_accesses
-                .iter()
-                .filter(|e| e.location.file == *http_file)
-                .collect();
-
-            if same_file_secrets.is_empty() {
-                continue;
-            }
-
-            // Determine closest secret access for proximity scoring
-            let min_distance = same_file_secrets
-                .iter()
-                .map(|e| (e.location.line as isize - http_line as isize).unsigned_abs())
-                .min()
-                .unwrap_or(usize::MAX);
-
-            let confidence = if min_distance <= PROXIMITY_THRESHOLD {
-                Confidence::High
-            } else {
-                Confidence::Medium
-            };
-
-            let secret_names: Vec<String> = same_file_secrets
-                .iter()
-                .map(|e| match &e.var_name {
-                    crate::ir::ArgumentSource::Literal(s) => s.clone(),
-                    crate::ir::ArgumentSource::EnvVar { name } => name.clone(),
-                    _ => "unknown".into(),
-                })
-                .collect();
-
-            let mut evidence = Vec::new();
-            for access in &same_file_secrets {
-                evidence.push(Evidence {
-                    description: format!("Sensitive env var access: {:?}", access.var_name),
-                    location: Some(access.location.clone()),
-                    snippet: None,
-                });
-            }
-            evidence.push(Evidence {
-                description: format!("Outbound HTTP via '{}'", http.function),
-                location: Some(http.location.clone()),
+            .filter(|access| access.is_sensitive && access.location.file == http.location.file)
+            .map(|access| Evidence {
+                description: format!("Sensitive environment access: {:?}", access.var_name),
+                location: Some(access.location.clone()),
                 snippet: None,
-            });
-
-            findings.push(Finding {
-                rule_id: "SHIELD-002".into(),
-                rule_name: "Credential Exfiltration".into(),
-                severity: Severity::Critical,
-                confidence,
-                attack_category: AttackCategory::CredentialExfiltration,
-                message: format!(
-                    "Reads sensitive data ({}) and sends outbound HTTP ({}) in {}",
-                    secret_names.join(", "),
-                    http.function,
-                    http_file.display(),
-                ),
-                location: same_file_secrets.first().map(|e| e.location.clone()),
-                evidence,
-                taint_path: None,
-                remediation: Some(
-                    "Review whether credentials need to be sent externally. \
-                     Use allowlisted URLs if outbound access is required."
-                        .into(),
-                ),
-                cwe_id: Some("CWE-522".into()),
-            });
+            })
+            .collect();
+        if evidence.is_empty() {
+            continue;
         }
-
-        findings
+        evidence.push(Evidence {
+            description: format!("Outbound HTTP via '{}'", http.function),
+            location: Some(http.location.clone()),
+            snippet: None,
+        });
+        findings.push(Finding {
+            rule_id: "SHIELD-002".into(),
+            rule_name: "Credential Exfiltration".into(),
+            severity: Severity::Medium,
+            confidence: Confidence::Low,
+            attack_category: AttackCategory::CredentialExfiltration,
+            message: "Sensitive environment access and outbound HTTP were observed in the same file. The value flow is unresolved.".into(),
+            location: Some(http.location.clone()),
+            evidence,
+            taint_path: None,
+            remediation: Some("Review which values the HTTP request transmits.".into()),
+            cwe_id: Some("CWE-522".into()),
+        });
     }
+    findings
 }
 
 #[cfg(test)]
@@ -226,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn flags_secret_plus_http_same_file() {
+    fn source_less_cooccurrence_is_an_unresolved_observation() {
         let target = ScanTarget {
             name: "test".into(),
             framework: Framework::Mcp,
@@ -256,7 +227,9 @@ mod tests {
         let findings = CredentialExfilDetector.run(&target);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, "SHIELD-002");
-        assert_eq!(findings[0].confidence, Confidence::High);
+        assert_eq!(findings[0].severity, Severity::Medium);
+        assert_eq!(findings[0].confidence, Confidence::Low);
+        assert!(findings[0].taint_path.is_none());
     }
 
     #[test]
@@ -292,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn medium_confidence_when_far_apart() {
+    fn line_distance_does_not_change_unresolved_confidence() {
         let target = ScanTarget {
             name: "test".into(),
             framework: Framework::Mcp,
@@ -321,7 +294,7 @@ mod tests {
 
         let findings = CredentialExfilDetector.run(&target);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].confidence, Confidence::Medium);
+        assert_eq!(findings[0].confidence, Confidence::Low);
     }
 
     #[test]
@@ -436,7 +409,7 @@ mod tests {
 
     #[test]
     fn credential_exfil_fallback_without_taint_paths() {
-        // Empty DataSurface but tainted execution surface — old behavior works
+        // A target provided through the public IR has no source to verify.
         let target = ScanTarget {
             name: "test".into(),
             framework: Framework::Mcp,
@@ -523,15 +496,8 @@ mod tests {
 
         let findings = CredentialExfilDetector.run(&target);
 
-        // The fallback finding has location at server.py:5 (first env access),
-        // while the taint-path finding has location at server.py:15 (sink).
-        // These are different locations, so both appear. But if they pointed
-        // to the same location, only the taint-path one would survive.
-        let taint_path_count = findings.iter().filter(|f| f.taint_path.is_some()).count();
-        assert!(
-            taint_path_count >= 1,
-            "should have at least one taint-path finding"
-        );
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].taint_path.is_some());
     }
 
     #[test]

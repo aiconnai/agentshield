@@ -1,12 +1,15 @@
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use agentshield::ScanOptions;
 use agentshield::baseline::{BaselineEntry, BaselineFile};
 use agentshield::config::ScanPathFilter;
 use agentshield::egress::policy::EgressPolicy;
+use agentshield::error::{Result, ShieldError};
 use agentshield::output::OutputFormat;
 use agentshield::rules::Severity;
 use agentshield::ux::ExplainOptions;
+use serde::Serialize;
 
 pub(super) struct ScanArgs {
     pub(super) path: PathBuf,
@@ -14,6 +17,7 @@ pub(super) struct ScanArgs {
     pub(super) format_str: String,
     pub(super) fail_on_str: Option<String>,
     pub(super) output_path: Option<PathBuf>,
+    pub(super) status_path: Option<PathBuf>,
     pub(super) ignore_tests: bool,
     pub(super) baseline_path: Option<PathBuf>,
     pub(super) include_patterns: Vec<String>,
@@ -21,12 +25,96 @@ pub(super) struct ScanArgs {
     pub(super) write_baseline_path: Option<PathBuf>,
     pub(super) emit_egress_policy_path: Option<PathBuf>,
     pub(super) explain: bool,
+    pub(super) require_complete_coverage: bool,
     pub(super) experimental_risk: bool,
     pub(super) rules_dir: Option<PathBuf>,
     pub(super) trust_target_config: bool,
 }
 
-pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::ShieldError> {
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ScanOutcome {
+    Passed,
+    FailedPolicy,
+    NoAdapter,
+    ScanError,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct ScanStatus {
+    schema_version: &'static str,
+    outcome: ScanOutcome,
+    exit_code: i32,
+    finding_count: usize,
+}
+
+impl ScanStatus {
+    fn new(outcome: ScanOutcome, finding_count: usize) -> Self {
+        let exit_code = match outcome {
+            ScanOutcome::Passed => 0,
+            ScanOutcome::FailedPolicy => 1,
+            ScanOutcome::NoAdapter | ScanOutcome::ScanError => 2,
+        };
+        Self {
+            schema_version: "scan-status-v1",
+            outcome,
+            exit_code,
+            finding_count,
+        }
+    }
+
+    fn from_error(error: &ShieldError) -> Self {
+        let outcome = if matches!(error, ShieldError::NoAdapter(_)) {
+            ScanOutcome::NoAdapter
+        } else {
+            ScanOutcome::ScanError
+        };
+        Self::new(outcome, 0)
+    }
+
+    fn write_new(&self, path: &Path) -> Result<()> {
+        let mut json = serde_json::to_vec(self)?;
+        json.push(b'\n');
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        tempfile::NamedTempFile::new_in(parent)
+            .and_then(|mut file| {
+                file.write_all(&json)?;
+                file.as_file().sync_all()?;
+                file.persist_noclobber(path)
+                    .map(|_| ())
+                    .map_err(|error| error.error)
+            })
+            .map_err(|err| {
+                ShieldError::Output(format!(
+                    "could not write scan status {}: {err}",
+                    path.display()
+                ))
+            })
+    }
+}
+
+pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
+    let status_path = args.status_path.take();
+    let result = run_scan(args);
+    if let Some(path) = status_path {
+        let status = match &result {
+            Ok(status) => *status,
+            Err(error) => ScanStatus::from_error(error),
+        };
+        if let Err(error) = status.write_new(&path) {
+            if result.is_ok() {
+                return Err(error);
+            }
+            eprintln!("Warning: {error}");
+        }
+    }
+    result.map(|status| status.exit_code)
+}
+
+fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     let ScanArgs {
         path,
         config,
@@ -40,9 +128,11 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
         write_baseline_path,
         emit_egress_policy_path,
         explain,
+        require_complete_coverage,
         experimental_risk,
         rules_dir,
         trust_target_config,
+        ..
     } = args;
     let format = OutputFormat::from_str_lenient(&format_str).unwrap_or_else(|| {
         eprintln!("Warning: unknown format '{}', using console", format_str);
@@ -92,7 +182,7 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
     let path_filter_summary =
         ScanPathFilter::from_scan_config(&effective_scan_config, effective_ignore_tests)?.summary();
 
-    let (mut report, coverage) = match agentshield::scan_with_resolved_policy(
+    let (mut report, coverage) = match agentshield::scan_with_resolved_policy_details(
         &path,
         &options,
         policy,
@@ -107,14 +197,20 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
                 &path_filter_summary,
             );
             write_rendered(output_path.as_ref(), &rendered)?;
-            return Ok(2);
+            return Ok(ScanStatus::new(ScanOutcome::NoAdapter, 0));
         }
         Err(err) => return Err(err),
     };
 
     warn_about_coverage_gaps(&coverage);
 
-    if let Some(ref bl_path) = baseline_path {
+    if require_complete_coverage && coverage.gaps().next().is_some() {
+        return Err(ShieldError::Config(
+            "scan coverage incomplete; see coverage warnings above".into(),
+        ));
+    }
+
+    let input_baseline = if let Some(bl_path) = baseline_path.as_deref() {
         let baseline = BaselineFile::load(bl_path)?;
         if baseline.uses_legacy_fingerprints() {
             eprintln!(
@@ -124,6 +220,49 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
                 baseline.schema_version
             );
         }
+        Some(baseline)
+    } else {
+        None
+    };
+
+    if let Some(ref wb_path) = write_baseline_path {
+        let known_since: std::collections::HashMap<_, _> = input_baseline
+            .iter()
+            .flat_map(|baseline| &baseline.entries)
+            .map(|entry| (entry.fingerprint.as_str(), entry.first_seen.as_str()))
+            .collect();
+        let uses_legacy = input_baseline
+            .as_ref()
+            .is_some_and(BaselineFile::uses_legacy_fingerprints);
+        let now = jiff::Timestamp::now().to_string();
+        let entries: Vec<BaselineEntry> = report
+            .findings
+            .iter()
+            .zip(report.finding_fingerprints().iter())
+            .map(|(finding, fingerprint)| {
+                let legacy = uses_legacy.then(|| finding.legacy_fingerprint(&report.scan_root));
+                let input_fingerprint = legacy.as_deref().unwrap_or(fingerprint);
+                BaselineEntry {
+                    fingerprint: fingerprint.clone(),
+                    rule_id: finding.rule_id.clone(),
+                    first_seen: known_since
+                        .get(input_fingerprint)
+                        .copied()
+                        .unwrap_or(&now)
+                        .to_owned(),
+                }
+            })
+            .collect();
+        let baseline = BaselineFile::new(entries);
+        baseline.save(wb_path)?;
+        eprintln!(
+            "Wrote {} findings to baseline: {}",
+            report.findings.len(),
+            wb_path.display()
+        );
+    }
+
+    if let Some(baseline) = input_baseline {
         let scan_root = report.scan_root.clone();
         report.retain_findings(|f, fp| !baseline.matches(f, fp, &scan_root));
         if let Some(fail_on_sev) = fail_on {
@@ -140,27 +279,6 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
         report.verdict = cfg.policy.evaluate(&effective);
     }
 
-    if let Some(ref wb_path) = write_baseline_path {
-        let now = jiff::Timestamp::now().to_string();
-        let entries: Vec<BaselineEntry> = report
-            .findings
-            .iter()
-            .zip(report.finding_fingerprints().iter())
-            .map(|(f, fp)| BaselineEntry {
-                fingerprint: fp.clone(),
-                rule_id: f.rule_id.clone(),
-                first_seen: now.clone(),
-            })
-            .collect();
-        let baseline = BaselineFile::new(entries);
-        baseline.save(wb_path)?;
-        eprintln!(
-            "Wrote {} findings to baseline: {}",
-            report.findings.len(),
-            wb_path.display()
-        );
-    }
-
     if let Some(ref egress_path) = emit_egress_policy_path {
         let policy = EgressPolicy::from_scan_targets(&report.targets);
         policy.save(egress_path)?;
@@ -172,21 +290,29 @@ pub(super) fn cmd_scan(args: ScanArgs) -> Result<i32, agentshield::error::Shield
     }
 
     let rendered = if explain {
-        agentshield::ux::render_explain(
+        agentshield::ux::render_explain_with_coverage(
             &report,
             &ExplainOptions {
                 ignore_tests: effective_ignore_tests,
             },
+            &coverage,
         )
     } else if experimental_risk {
-        agentshield::render_report_with_experimental_risk_and_coverage(&report, format, &coverage)?
+        agentshield::render_report_with_experimental_risk_and_coverage_details(
+            &report, format, &coverage,
+        )?
     } else {
-        agentshield::render_report_with_coverage(&report, format, &coverage)?
+        agentshield::render_report_with_coverage_details(&report, format, &coverage)?
     };
 
     write_rendered(output_path.as_ref(), &rendered)?;
 
-    Ok(if report.verdict.pass { 0 } else { 1 })
+    let outcome = if report.verdict.pass {
+        ScanOutcome::Passed
+    } else {
+        ScanOutcome::FailedPolicy
+    };
+    Ok(ScanStatus::new(outcome, report.findings.len()))
 }
 
 /// Maximum number of skipped paths named in the stderr warning.
@@ -195,7 +321,7 @@ const MAX_WARNED_COVERAGE_PATHS: usize = 10;
 /// Warn on stderr about files and directories that were not fully scanned
 /// (truncated, unreadable or beyond the depth limit). Deliberately pruned
 /// dependency directories are not warned about; the JSON report lists them.
-fn warn_about_coverage_gaps(coverage: &agentshield::coverage::ScanCoverage) {
+fn warn_about_coverage_gaps(coverage: &agentshield::coverage::ScanCoverageDetails) {
     let gaps: Vec<_> = coverage.gaps().collect();
     if gaps.is_empty() {
         return;
@@ -205,9 +331,11 @@ fn warn_about_coverage_gaps(coverage: &agentshield::coverage::ScanCoverage) {
         gaps.len()
     );
     for entry in gaps.iter().take(MAX_WARNED_COVERAGE_PATHS) {
+        let path = entry.path.escape_debug();
+        let reason = entry.reason.as_str();
         match &entry.detail {
-            Some(detail) => eprintln!("  {} [{}]: {detail}", entry.path, entry.reason.as_str()),
-            None => eprintln!("  {} [{}]", entry.path, entry.reason.as_str()),
+            Some(detail) => eprintln!("  {path} [{reason}]: {}", detail.escape_debug()),
+            None => eprintln!("  {path} [{reason}]"),
         }
     }
     if gaps.len() > MAX_WARNED_COVERAGE_PATHS {
@@ -218,9 +346,7 @@ fn warn_about_coverage_gaps(coverage: &agentshield::coverage::ScanCoverage) {
     }
 }
 
-fn parse_optional_severity(
-    value: Option<&str>,
-) -> Result<Option<Severity>, agentshield::error::ShieldError> {
+fn parse_optional_severity(value: Option<&str>) -> Result<Option<Severity>> {
     match value {
         Some(raw) => {
             let sev = Severity::from_str_lenient(raw).ok_or_else(|| {
@@ -234,13 +360,14 @@ fn parse_optional_severity(
     }
 }
 
-fn write_rendered(
-    output_path: Option<&PathBuf>,
-    rendered: &str,
-) -> Result<(), agentshield::error::ShieldError> {
+fn write_rendered(output_path: Option<&PathBuf>, rendered: &str) -> Result<()> {
     match output_path {
         Some(out) => std::fs::write(out, rendered)?,
-        None => print!("{rendered}"),
+        None => {
+            let mut stdout = std::io::stdout().lock();
+            stdout.write_all(rendered.as_bytes())?;
+            stdout.flush()?;
+        }
     }
     Ok(())
 }

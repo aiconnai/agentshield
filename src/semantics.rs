@@ -20,6 +20,20 @@ pub fn is_test_file_in(root: &Path, path: &Path) -> bool {
     is_test_file(relative)
 }
 
+/// A subtree can be excluded when one of its root-relative components is a
+/// conventional test directory. File-name patterns do not apply to directories.
+pub(crate) fn is_test_directory_in(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .is_ok_and(has_test_directory_component)
+}
+
+fn has_test_directory_component(path: &Path) -> bool {
+    path.components().any(|component| {
+        matches!(component, std::path::Component::Normal(name)
+            if matches!(name.to_str(), Some("test" | "tests" | "__tests__" | "__pycache__")))
+    })
+}
+
 /// Check if a file path belongs to a test file or test directory.
 ///
 /// Matches common conventions across Python, TypeScript, and JavaScript:
@@ -28,16 +42,8 @@ pub fn is_test_file_in(root: &Path, path: &Path) -> bool {
 /// - Python conventions: `test_*.py`, `*_test.py`
 /// - Config files: `conftest.py`, `jest.config.*`, `vitest.config.*`, `pytest.ini`, `setup.cfg`
 pub fn is_test_file(path: &Path) -> bool {
-    for component in path.components() {
-        if let std::path::Component::Normal(name) = component {
-            let name = name.to_string_lossy();
-            if matches!(
-                name.as_ref(),
-                "test" | "tests" | "__tests__" | "__pycache__"
-            ) {
-                return true;
-            }
-        }
+    if has_test_directory_component(path) {
+        return true;
     }
 
     let file_name = match path.file_name() {

@@ -16,15 +16,20 @@ pub use types::{HttpAuditEvent, HttpSseProxyConfig, ProxyMetrics};
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
 
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
     use url::Url;
 
+    use super::forward::{MAX_GET_SSE_CONNECTIONS, MAX_POST_SSE_CONNECTIONS};
     use super::server::handle_connection;
     use super::types::{
         AtomicMetrics, HttpSseProxyConfig, SessionRegistry, is_origin_allowed, is_valid_session_id,
+    };
+    use crate::http_transport::{
+        HEADER_TIMEOUT, MAX_HTTP_LINE_BYTES, read_http_head, serve_connections,
     };
     use crate::runtime::ProxyPolicy;
 
@@ -56,6 +61,376 @@ mod tests {
         assert_eq!(snap.blocked_requests, 2);
         assert_eq!(snap.redacted_events, 1);
         assert_eq!(snap.active_sessions, 3);
+    }
+
+    #[tokio::test]
+    async fn unsupported_https_target_is_rejected_before_bind() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = test_config(
+            occupied.local_addr().unwrap(),
+            Url::parse("https://127.0.0.1:9443").unwrap(),
+            None,
+            Vec::new(),
+        );
+        let error = super::run_http_sse_proxy(config).await.unwrap_err();
+        assert!(
+            matches!(&error, crate::error::ShieldError::Config(_)),
+            "{error}"
+        );
+        assert!(error.to_string().contains("must use http://"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn oversized_http_header_is_rejected_without_contacting_upstream() {
+        let metadata = "a".repeat(MAX_HTTP_LINE_BYTES);
+        let wire =
+            format!("GET /mcp HTTP/1.1\r\nHost: localhost\r\nX-Description: {metadata}\r\n\r\n");
+        let (response, contacted) = send_raw_through_proxy(wire.as_bytes()).await;
+        assert!(response.starts_with("HTTP/1.1 431 "), "{response}");
+        assert!(!contacted);
+    }
+
+    #[tokio::test]
+    async fn oversized_upstream_status_is_rejected_before_forwarding_headers() {
+        let (addr, _, _) = spawn_proxy_with_upstream(Vec::new(), None, |stream| async move {
+            let mut stream = BufReader::new(stream);
+            read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            let reason = "a".repeat(MAX_HTTP_LINE_BYTES);
+            let response = format!("HTTP/1.1 200 {reason}\r\nContent-Length: 0\r\n\r\n");
+            let _ = stream.write_all(response.as_bytes()).await;
+        })
+        .await;
+
+        let response = send_wire(addr, b"GET /mcp HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+        assert!(
+            response.starts_with("HTTP/1.1 502 Bad Gateway"),
+            "{response}"
+        );
+    }
+
+    #[tokio::test]
+    async fn post_continue_is_handled_locally_with_correct_upstream_authority() {
+        let request = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let (addr, _, _) = spawn_proxy_with_upstream(Vec::new(), None, move |stream| async move {
+            let authority = stream.local_addr().unwrap();
+            let mut stream = BufReader::new(stream);
+            let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!(head.start_line, "POST /mcp?mode=example HTTP/1.1");
+            assert!(head.headers.contains(&format!("Host: {authority}")));
+            assert!(
+                head.headers
+                    .contains(&"Accept-Encoding: identity".to_owned())
+            );
+            assert!(!head.headers.iter().any(|line| line.starts_with("Expect:")));
+            let mut body = vec![0; request.len()];
+            stream.read_exact(&mut body).await.unwrap();
+            assert_eq!(body, request);
+
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let mut client = BufReader::new(TcpStream::connect(addr).await.unwrap());
+        let head = format!(
+            "POST /mcp?mode=example HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nAccept-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+            request.len()
+        );
+        client.write_all(head.as_bytes()).await.unwrap();
+        let interim = read_http_head(&mut client, 8192, Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert_eq!(interim.start_line, "HTTP/1.1 100 Continue");
+        client.write_all(request).await.unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("{}"));
+    }
+
+    async fn assert_idle_stream_closes(method: &'static str) {
+        let body = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let upstream_closed = Arc::new(AtomicBool::new(false));
+        let closed_flag = Arc::clone(&upstream_closed);
+        let (addr, metrics, _) = spawn_proxy_with_upstream(
+            Vec::new(),
+            None,
+            move |stream| async move {
+                let mut stream = BufReader::new(stream);
+                let request = read_http_head(&mut stream, 8192, HEADER_TIMEOUT).await.unwrap();
+                assert_eq!(request.start_line, format!("{method} /mcp HTTP/1.1"));
+                if method == "POST" {
+                    let mut received_body = vec![0; body.len()];
+                    stream.read_exact(&mut received_body).await.unwrap();
+                    assert_eq!(received_body, body);
+                }
+                stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: session-id\r\n\r\n"
+                ).await.unwrap();
+                let mut buffer = [0; 1];
+                assert_eq!(stream.read(&mut buffer).await.unwrap(), 0);
+                closed_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+
+        let mut client = BufReader::new(TcpStream::connect(addr).await.unwrap());
+        let head = format!(
+            "{method} /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n",
+            if method == "POST" { body.len() } else { 0 }
+        );
+        client.write_all(head.as_bytes()).await.unwrap();
+        if method == "POST" {
+            client.write_all(body).await.unwrap();
+        }
+        let response = read_http_head(&mut client, 8192, Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert_eq!(response.start_line, "HTTP/1.1 200 OK");
+        assert_eq!(metrics.active_sse_connections.load(Ordering::Relaxed), 1);
+        drop(client);
+
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while !upstream_closed.load(Ordering::SeqCst)
+                || metrics.active_sse_connections.load(Ordering::Relaxed) != 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("idle upstream stayed open after the client disconnected");
+        assert_eq!(metrics.active_sessions.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn idle_get_sse_releases_upstream_after_client_disconnect() {
+        assert_idle_stream_closes("GET").await;
+    }
+
+    #[tokio::test]
+    async fn idle_post_sse_releases_upstream_after_client_disconnect() {
+        assert_idle_stream_closes("POST").await;
+    }
+
+    #[tokio::test]
+    async fn legacy_sse_half_closed_client_still_receives_redacted_events() {
+        let allow_event = Arc::new(AtomicBool::new(false));
+        let notify = Arc::clone(&allow_event);
+        let (addr, metrics, _) = spawn_proxy_with_upstream(Vec::new(), None, |stream| async move {
+            let mut stream = BufReader::new(stream);
+            let request = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!(request.start_line, "GET /sse HTTP/1.1");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            while !notify.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let key = ["sk-", "legacyfixture0123456789abcd"].concat();
+            stream
+                .write_all(format!("data: {{\"token\":\"{key}\"}}\n\n").as_bytes())
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let mut client = BufReader::new(TcpStream::connect(addr).await.unwrap());
+        client
+            .write_all(b"GET /sse HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        let response = read_http_head(&mut client, 8192, Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert!(
+            response
+                .headers
+                .contains(&"Content-Type: text/event-stream".to_owned())
+        );
+
+        let mut probe = String::new();
+        tokio::time::timeout(Duration::from_secs(3), client.read_line(&mut probe))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            probe, ":\n",
+            "client can receive events after closing its write half"
+        );
+        allow_event.store(true, Ordering::SeqCst);
+
+        let mut body = String::new();
+        tokio::time::timeout(Duration::from_secs(3), client.read_to_string(&mut body))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(body.contains("data: "), "{body}");
+        assert!(!body.contains("legacyfixture"), "{body}");
+        assert_eq!(metrics.redacted_events.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn legacy_sse_rejects_incompatible_success_and_preserves_ordinary_responses() {
+        for (path, status, expected_status) in [
+            ("/sse?sessionId=demo", "200 OK", "502 Bad Gateway"),
+            ("/sse", "404 Not Found", "404 Not Found"),
+            ("/mcp", "200 OK", "200 OK"),
+        ] {
+            let (addr, _, _) = spawn_proxy_with_upstream(Vec::new(), None, move |stream| async move {
+                let mut stream = BufReader::new(stream);
+                read_http_head(&mut stream, 8192, HEADER_TIMEOUT).await.unwrap();
+                let body = r#"{"status":"example"}"#;
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len(),
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }).await;
+            let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let response = send_wire(addr, request.as_bytes()).await;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {expected_status}")),
+                "{response}"
+            );
+            if expected_status.starts_with("502") {
+                assert!(response.contains("incompatible Content-Type"), "{response}");
+                assert!(!response.contains(r#""status":"example""#), "{response}");
+            } else {
+                assert!(response.contains(r#""status":"example""#), "{response}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_limits_reserve_capacity_before_forwarding_and_allow_control_requests() {
+        const TOOLS_LIST: &[u8] = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let post_count = Arc::new(AtomicU64::new(0));
+            let upstream_posts = Arc::clone(&post_count);
+            let get_count = Arc::new(AtomicU64::new(0));
+            let upstream_gets = Arc::clone(&get_count);
+            let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let upstream_addr = upstream_listener.local_addr().unwrap();
+            let upstream = tokio::spawn(serve_connections(upstream_listener, move |stream, _| {
+                let post_count = Arc::clone(&upstream_posts);
+                let get_count = Arc::clone(&upstream_gets);
+                async move {
+                    let mut stream = BufReader::new(stream);
+                    let request = read_http_head(&mut stream, 8192, HEADER_TIMEOUT).await.unwrap();
+                    if request.start_line.starts_with("GET ") {
+                        get_count.fetch_add(1, Ordering::SeqCst);
+                        if request.start_line.starts_with("GET /catalog ") {
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}").await.unwrap();
+                            return;
+                        }
+                    }
+                    if request.start_line.starts_with("DELETE ") {
+                        stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+                        return;
+                    }
+                    if request.start_line.starts_with("POST ") {
+                        let mut body = vec![0; TOOLS_LIST.len()];
+                        stream.read_exact(&mut body).await.unwrap();
+                        assert_eq!(body, TOOLS_LIST);
+                        post_count.fetch_add(1, Ordering::SeqCst);
+                        if request.start_line.contains("/mcp?response=json") {
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}").await.unwrap();
+                            return;
+                        }
+                    }
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n").await.unwrap();
+                    let mut buffer = [0; 1];
+                    let _ = stream.read(&mut buffer).await;
+                }
+            }));
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let config = Arc::new(test_config(
+                addr,
+                Url::parse(&format!("http://{upstream_addr}")).unwrap(),
+                None,
+                Vec::new(),
+            ));
+            let metrics = Arc::new(AtomicMetrics::new());
+            let sessions = Arc::new(SessionRegistry::new());
+            let proxy = tokio::spawn(serve_connections(listener, move |socket, peer| {
+                let config = Arc::clone(&config);
+                let metrics = Arc::clone(&metrics);
+                let sessions = Arc::clone(&sessions);
+                async move {
+                    let _ = handle_connection(socket, peer, config, metrics, sessions).await;
+                }
+            }));
+
+            let get_sse = b"GET /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n";
+            let post = |path: &str, accept: &str| {
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: localhost\r\nAccept: {accept}\r\nContent-Length: {}\r\n\r\n{}",
+                    TOOLS_LIST.len(), String::from_utf8_lossy(TOOLS_LIST)
+                )
+            };
+            let post_sse = post("/mcp", "application/json, text/event-stream");
+
+            let mut streams = Vec::new();
+            for _ in 0..MAX_GET_SSE_CONNECTIONS {
+                let mut stream = BufReader::new(TcpStream::connect(addr).await.unwrap());
+                stream.write_all(get_sse).await.unwrap();
+                let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT).await.unwrap();
+                assert_eq!(head.start_line, "HTTP/1.1 200 OK");
+                streams.push(stream);
+            }
+            let rejected = send_wire(addr, get_sse).await;
+            assert!(rejected.starts_with("HTTP/1.1 503"), "{rejected}");
+            let rejected_legacy = send_wire(addr, b"GET /sse HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+            assert!(rejected_legacy.starts_with("HTTP/1.1 503"), "{rejected_legacy}");
+            assert_eq!(get_count.load(Ordering::SeqCst), MAX_GET_SSE_CONNECTIONS);
+
+            let ordinary_get = send_wire(
+                addr, b"GET /catalog HTTP/1.1\r\nHost: localhost\r\nAccept: */*\r\n\r\n",
+            ).await;
+            assert!(ordinary_get.starts_with("HTTP/1.1 200 OK"), "{ordinary_get}");
+            assert_eq!(get_count.load(Ordering::SeqCst), MAX_GET_SSE_CONNECTIONS + 1);
+
+            let ordinary_post = post("/mcp?response=json", "application/json, text/event-stream");
+            let response = send_wire(addr, ordinary_post.as_bytes()).await;
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            for _ in 0..MAX_POST_SSE_CONNECTIONS {
+                let mut stream = BufReader::new(TcpStream::connect(addr).await.unwrap());
+                stream.write_all(post_sse.as_bytes()).await.unwrap();
+                let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT).await.unwrap();
+                assert_eq!(head.start_line, "HTTP/1.1 200 OK");
+                streams.push(stream);
+            }
+            let rejected = send_wire(addr, post_sse.as_bytes()).await;
+            assert!(rejected.starts_with("HTTP/1.1 503"), "{rejected}");
+            assert_eq!(post_count.load(Ordering::SeqCst), MAX_POST_SSE_CONNECTIONS + 1);
+
+            let json_only = post("/mcp?response=json", "application/json, text/event-stream;q=0, */*");
+            let response = send_wire(addr, json_only.as_bytes()).await;
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            assert_eq!(post_count.load(Ordering::SeqCst), MAX_POST_SSE_CONNECTIONS + 2);
+            let health = send_wire(addr, b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+            assert!(health.starts_with("HTTP/1.1 200 OK"), "{health}");
+            let terminate = send_wire(
+                addr, b"DELETE /mcp HTTP/1.1\r\nHost: localhost\r\nMcp-Session-Id: session-test\r\n\r\n",
+            ).await;
+            assert!(terminate.starts_with("HTTP/1.1 204"), "{terminate}");
+
+            proxy.abort();
+            upstream.abort();
+        }).await.expect("SSE capacity checks should finish promptly");
     }
 
     #[tokio::test]

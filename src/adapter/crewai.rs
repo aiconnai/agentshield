@@ -4,6 +4,9 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
+use super::pipeline::DetectPythonFramework;
+use super::python_probe::{CREWAI_IMPORTS, PythonImportProbe};
+
 /// CrewAI framework adapter.
 ///
 /// Detects CrewAI projects by looking for:
@@ -12,14 +15,16 @@ use crate::ir::*;
 /// - Python files importing `from crewai` or `from crewai_tools`
 pub struct CrewAiAdapter;
 
-impl super::Adapter for CrewAiAdapter {
-    fn framework(&self) -> Framework {
-        Framework::CrewAi
-    }
-
-    fn detect(&self, root: &Path) -> bool {
+impl DetectPythonFramework for CrewAiAdapter {
+    fn detect_with_python_probe(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool {
         super::pipeline::detect_python_framework(
             root,
+            filter,
             &["crewai"],
             |trimmed| {
                 trimmed == "crewai"
@@ -30,13 +35,23 @@ impl super::Adapter for CrewAiAdapter {
                     || trimmed.starts_with("crewai-tools==")
                     || trimmed.starts_with("crewai-tools>=")
             },
-            &[
-                "from crewai",
-                "import crewai",
-                "from crewai_tools",
-                "import crewai_tools",
-            ],
+            CREWAI_IMPORTS,
+            probe,
         )
+    }
+}
+
+impl super::Adapter for CrewAiAdapter {
+    fn framework(&self) -> Framework {
+        Framework::CrewAi
+    }
+
+    fn detect(&self, root: &Path) -> bool {
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        self.detect_with_python_probe(root, filter, None)
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {

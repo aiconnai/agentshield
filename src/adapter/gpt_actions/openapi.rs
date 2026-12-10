@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::adapter::walk::read_source_file;
+use crate::adapter::walk::{CheckedDir, DetectionRoot, read_source_file};
 use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::{Language, SourceFile};
@@ -30,17 +30,22 @@ pub(crate) const OPENAI_TOOL_FILENAMES: &[&str] = &[
 ];
 
 /// Check whether any plugin manifest file exists under root.
-pub(crate) fn has_plugin_manifest(root: &Path) -> bool {
+pub(in crate::adapter) fn has_plugin_manifest(directory: &DetectionRoot<'_>) -> bool {
+    let root = directory.path();
     for filename in PLUGIN_MANIFEST_FILENAMES {
-        if root.join(filename).exists() {
+        if directory.is_file(&root.join(filename)) {
             return true;
         }
     }
-    root.join(".well-known").join("ai-plugin.json").exists()
+    directory.is_file(&root.join(".well-known").join("ai-plugin.json"))
 }
 
 /// Collect OpenAPI spec files and plugin manifests as `SourceFile` entries.
-pub(crate) fn collect_spec_source_files(root: &Path, filter: &ScanPathFilter) -> Vec<SourceFile> {
+pub(in crate::adapter) fn collect_spec_source_files(
+    directory: &CheckedDir,
+    filter: &ScanPathFilter,
+) -> Vec<SourceFile> {
+    let root = directory.path();
     let mut files = Vec::new();
     let coverage = filter.coverage();
 
@@ -55,9 +60,6 @@ pub(crate) fn collect_spec_source_files(root: &Path, filter: &ScanPathFilter) ->
         .collect();
 
     for path in candidates {
-        if !path.exists() {
-            continue;
-        }
         if !filter.allows_path(root, &path) {
             continue;
         }
@@ -67,7 +69,7 @@ pub(crate) fn collect_spec_source_files(root: &Path, filter: &ScanPathFilter) ->
             .unwrap_or_default();
         let lang = Language::from_extension(&ext);
 
-        if let Some(source_file) = read_source_file(&path, lang, coverage) {
+        if let Some(source_file) = read_source_file(directory, &path, lang, coverage, true) {
             files.push(source_file);
         }
     }

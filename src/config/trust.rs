@@ -10,7 +10,7 @@
 //!   directory (scanning your own repository from its root), or
 //! - the caller opts in explicitly (`--trust-target-config`).
 //!
-//! Explicitly supplied config and rules paths are always honoured.
+//! Explicitly supplied config and rules paths are always honoured and must exist.
 
 use std::path::{Path, PathBuf};
 
@@ -47,7 +47,7 @@ pub fn scan_root_is_current_dir(scan_root: &Path) -> bool {
 /// Caller-supplied inputs that decide where scan policy comes from.
 #[derive(Debug, Clone, Copy)]
 pub struct PolicySources<'a> {
-    /// Explicit config file (`--config`); always honoured.
+    /// Explicit config file (`--config`); must exist and be valid.
     pub explicit_config: Option<&'a Path>,
     /// Explicit custom rules directory (`--rules-dir`); always honoured.
     pub explicit_rules_dir: Option<&'a Path>,
@@ -79,23 +79,22 @@ impl ResolvedPolicy {
         let target_trusted = sources.trust_target_config || scan_root_is_current_dir(scan_root);
         let mut ignored_target_paths = Vec::new();
 
-        let config_path = match sources.explicit_config {
-            Some(path) => Some(path.to_path_buf()),
+        let (config, config_path) = match sources.explicit_config {
+            Some(path) => (Config::load_required(path)?, Some(path.to_path_buf())),
             None => {
                 let default_path = target_config_path(scan_root);
                 if target_trusted {
-                    Some(default_path)
+                    match Config::load_optional(&default_path)? {
+                        Some(config) => (config, Some(default_path)),
+                        None => (Config::default(), None),
+                    }
                 } else {
                     if default_path.exists() {
                         ignored_target_paths.push(default_path);
                     }
-                    None
+                    (Config::default(), None)
                 }
             }
-        };
-        let config = match &config_path {
-            Some(path) => Config::load(path)?,
-            None => Config::default(),
         };
 
         let (rules_dir, rules_dir_explicit) = if let Some(dir) = sources.explicit_rules_dir {

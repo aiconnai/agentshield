@@ -65,6 +65,8 @@ For `v2`, the subject `name` is the scan directory name, for display only, and `
 
 A `\` in a path is written as `\\` and a newline as `\n`. The file set is exactly the source files the scan loaded, after `--ignore-tests` and `[scan] include/exclude` filtering; files the adapters do not read are not covered. Changing, adding, removing or renaming a scanned file changes the digest, while renaming or moving the repository root does not. Finding fingerprints in the predicate use fingerprint scheme v2 (see [BASELINES.md](BASELINES.md#fingerprints-and-schema-versions)).
 
+Deliberate pruning, such as skipping dependency directories, leaves those paths outside the attested scope. If the scan records a coverage gap, such as a truncated read, an unreadable path, a walk-depth limit, or incomplete parsing, `certify` exits with code 2 before reading a signing key or writing an envelope. Run `agentshield scan . --format json` to inspect the coverage details.
+
 `v1` envelopes are not valid DSSE (standard verifiers reject their signatures) and their subject digest does not identify content. The library verifier (`DsseEnvelope::verify_detailed`) still verifies them and reports `VerifiedLegacy`. It accepts the legacy encoding only when the payload's `predicateType` is `v1`, so a `v2` envelope can never be verified with it. Re-run `agentshield certify` to produce a `v2` envelope.
 
 An unsigned envelope has no signatures. It can be archived, inspected, and passed between systems, but consumers must treat it as unauthenticated evidence.

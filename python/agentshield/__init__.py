@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 __version__ = "1.2.0"
 
@@ -299,40 +300,59 @@ def shield(
 ) -> Callable:
     """Runtime decorator protecting tool functions against SSRF and credential leaks.
 
+    Coroutine functions remain awaitable, and their string results are redacted
+    after the coroutine finishes.
+
     Args:
         block_ssrf: Blocks invocations when arguments target cloud metadata endpoints.
-        redact_secrets: Redacts detected API keys and secrets from return values.
+        redact_secrets: Redacts detected API keys and secrets from string results.
         on_block: Action when a call is blocked: 'raise' (raises SecurityBlockError)
                   or 'return_error' (returns error message string to the agent).
     """
 
     def decorator(func: Callable) -> Callable:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            # Check inputs for SSRF to cloud metadata
-            if block_ssrf:
-                str_repr = f"{args} {kwargs}".lower()
-                matched_endpoint = next(
-                    (ep for ep in CLOUD_METADATA_ENDPOINTS if ep in str_repr),
-                    None,
-                )
-                if matched_endpoint is not None:
-                    msg = (
-                        f"Blocked by AgentShield: Tool call '{func.__name__}' targets "
-                        f"prohibited cloud metadata endpoint ({matched_endpoint})."
-                    )
-                    if on_block == "raise":
-                        raise SecurityBlockError(msg)
-                    return f"Error: {msg}"
+        def check_arguments(args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Optional[str]:
+            if not block_ssrf:
+                return None
 
-            result = func(*args, **kwargs)
+            str_repr = f"{args} {kwargs}".lower()
+            matched_endpoint = next(
+                (ep for ep in CLOUD_METADATA_ENDPOINTS if ep in str_repr),
+                None,
+            )
+            if matched_endpoint is None:
+                return None
 
-            # Redact secrets from string outputs
+            msg = (
+                f"Blocked by AgentShield: Tool call '{func.__name__}' targets "
+                f"prohibited cloud metadata endpoint ({matched_endpoint})."
+            )
+            if on_block == "raise":
+                raise SecurityBlockError(msg)
+            return f"Error: {msg}"
+
+        def redact_result(result: Any) -> Any:
             if redact_secrets and isinstance(result, str):
                 for pattern in SECRET_PATTERNS:
                     result = pattern.sub("[REDACTED_BY_AGENTSHIELD]", result)
-
             return result
+
+        if inspect.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                blocked = check_arguments(args, kwargs)
+                if blocked is not None:
+                    return blocked
+                return redact_result(await func(*args, **kwargs))
+
+            return async_wrapper
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            blocked = check_arguments(args, kwargs)
+            if blocked is not None:
+                return blocked
+            return redact_result(func(*args, **kwargs))
 
         return wrapper
 

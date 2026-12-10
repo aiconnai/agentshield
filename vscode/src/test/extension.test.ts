@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Diagnostic } from "vscode";
+import type { AgentShieldReport } from "../types";
+
+const uri = { scheme: "file", fsPath: "/workspace/requirements.txt" };
+const document = { uri, version: 1, isDirty: false };
+const statusBar = { text: "", show: () => undefined };
+const published = new Map<string, Diagnostic[]>();
+const commands = new Map<string, (...args: any[]) => Promise<void>>();
+const finishScans: Array<(report: AgentShieldReport) => void> = [];
+const fixCalls: unknown[] = [];
+const errors: string[] = [];
+const output: string[] = [];
+let versionProbeCalls = 0;
+
+type Change = { document: typeof document; contentChanges: unknown[] };
+let changeListener: (event: Change) => void;
+let saveListener: () => void;
+const disposable = { dispose: () => undefined };
+const vscodeMock = {
+  workspace: {
+    workspaceFolders: [{ uri: { fsPath: "/workspace" } }],
+    textDocuments: [document],
+    getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === "scanOnOpen" ? false : fallback }),
+    onDidChangeTextDocument: (listener: typeof changeListener) => {
+      changeListener = listener;
+      return disposable;
+    },
+    onDidSaveTextDocument: (listener: typeof saveListener) => {
+      saveListener = listener;
+      return disposable;
+    },
+  },
+  commands: {
+    registerCommand: (name: string, handler: (...args: any[]) => Promise<void>) => {
+      commands.set(name, handler);
+      return disposable;
+    },
+  },
+  languages: {
+    registerCodeActionsProvider: () => disposable,
+    createDiagnosticCollection: () => ({
+      clear: () => published.clear(),
+      delete: (target: typeof uri) => published.delete(target.fsPath),
+      get: (target: typeof uri) => published.get(target.fsPath),
+      set: (target: typeof uri, findings: Diagnostic[]) => published.set(target.fsPath, findings),
+    }),
+  },
+  window: {
+    createStatusBarItem: () => statusBar,
+    createOutputChannel: () => ({ appendLine: (line: string) => output.push(line) }),
+    showErrorMessage: (message: string) => errors.push(message),
+    showInformationMessage: () => undefined,
+  },
+  Uri: { file: (fsPath: string) => ({ fsPath, scheme: "file" }), parse: (value: string) => value },
+  StatusBarAlignment: { Left: 1 },
+  DiagnosticSeverity: { Warning: 1 },
+  CodeActionKind: { QuickFix: "quickfix" },
+  Diagnostic: class {},
+  Range: class {},
+  ThemeColor: class {},
+};
+const scannerMock = {
+  runScan: () => new Promise<AgentShieldReport>((resolve) => finishScans.push(resolve)),
+  resolveFilePath: (file: string) => file,
+  runFix: async (_workspace: string, _output: unknown, selection: unknown) => {
+    fixCalls.push(selection);
+    return { success: true };
+  },
+  readCliVersion: async () => { versionProbeCalls++; },
+};
+const Module = require("node:module");
+const originalLoad = Module._load;
+Module._load = function (request: string, parent: unknown, isMain: boolean) {
+  if (request === "vscode") return vscodeMock;
+  if (request === "./scanner") return scannerMock;
+  return originalLoad.call(this, request, parent, isMain);
+};
+const { activate } = require("../extension") as typeof import("../extension");
+const { diagnosticContext } = require("../diagnostics") as typeof import("../diagnostics");
+
+function scanReport(): AgentShieldReport {
+  return {
+    tool_version: "1.2.1",
+    verdict: { pass: true, total_findings: 1, effective_findings: 1, highest_severity: "medium", fail_threshold: "high" },
+    findings: [{
+      rule_id: "SHIELD-009", rule_name: "Unpinned Dependency", severity: "medium", confidence: "high",
+      attack_category: "supply_chain", message: "Unpinned dependency",
+      location: { file: uri.fsPath, line: 2, column: 0, end_line: null, end_column: null },
+      evidence: [], taint_path: null, remediation: null, cwe_id: null, fingerprint: "a".repeat(64),
+    }],
+  };
+}
+
+test("keeps activation passive, validates editor revisions, and drains queued scans", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  activate({ subscriptions: [] } as never);
+  assert.equal(versionProbeCalls, 0);
+  assert.equal(finishScans.length, 0);
+  const scan = commands.get("agentshield.scan")!;
+  const fix = commands.get("agentshield.fixFinding")!;
+
+  const firstScan = scan();
+  finishScans.shift()!(scanReport());
+  await firstScan;
+  assert.match(statusBar.text, /AgentShield 1\.2\.1/);
+  assert.ok(output.includes("AgentShield CLI: 1.2.1"));
+  const oldEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(oldEntry.revision?.version, 1);
+
+  const pendingScan = scan();
+  document.version++;
+  changeListener({ document, contentChanges: [{}] });
+  assert.equal(published.has(uri.fsPath), false);
+  saveListener();
+  t.mock.timers.tick(1500);
+  assert.equal(finishScans.length, 1);
+  // The saved content can yield the same line and fingerprint for another occurrence.
+  finishScans.shift()!(scanReport());
+  await Promise.resolve();
+  assert.equal(finishScans.length, 1);
+  assert.equal(published.has(uri.fsPath), false);
+  await fix(uri.fsPath, oldEntry.id);
+  assert.deepEqual(fixCalls, []);
+  assert.match(errors.at(-1)!, /Rescan and select a current finding/);
+
+  await Promise.all([scan(), scan()]);
+  finishScans.shift()!(scanReport());
+  await Promise.resolve();
+  assert.equal(finishScans.length, 1);
+  finishScans.shift()!(scanReport());
+  await pendingScan;
+  assert.equal(finishScans.length, 0);
+  const currentEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(currentEntry.revision?.version, 2);
+  assert.notEqual(currentEntry.id, oldEntry.id);
+  const applyFix = fix(uri.fsPath, currentEntry.id);
+  await Promise.resolve();
+  finishScans.shift()!(scanReport());
+  await applyFix;
+  assert.deepEqual(fixCalls, [{ filePath: uri.fsPath, ruleId: "SHIELD-009", fingerprint: "a".repeat(64), line: 2 }]);
+
+  vscodeMock.workspace.textDocuments.pop();
+  const closedScan = scan();
+  finishScans.shift()!(scanReport());
+  await closedScan;
+  const closedEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(closedEntry.revision, undefined);
+  document.version++;
+  vscodeMock.workspace.textDocuments.push(document);
+  await fix(uri.fsPath, closedEntry.id);
+  assert.equal(fixCalls.length, 1);
+  assert.match(errors.at(-1)!, /Rescan and select a current finding/);
+
+  vscodeMock.workspace.textDocuments.pop();
+  const openingAfterScanStart = scan();
+  vscodeMock.workspace.textDocuments.push(document);
+  finishScans.shift()!(scanReport());
+  await openingAfterScanStart;
+  const openedEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(openedEntry.revision, undefined);
+});

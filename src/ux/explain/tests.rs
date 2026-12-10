@@ -70,13 +70,22 @@ fn report(findings: Vec<Finding>) -> ScanReport {
 
 #[test]
 fn explain_separates_runtime_and_supply_chain_findings() {
-    let output = render_explain(
+    let coverage = ScanCoverageDetails {
+        parser: crate::coverage::ParserCoverage {
+            parsed: 1,
+            languages: ["Python"].into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let output = render_explain_with_coverage(
         &report(vec![finding(
             "SHIELD-009",
             Severity::Medium,
             AttackCategory::SupplyChain,
         )]),
         &ExplainOptions { ignore_tests: true },
+        &coverage,
     );
 
     assert!(output.contains("Gate: PASS"));

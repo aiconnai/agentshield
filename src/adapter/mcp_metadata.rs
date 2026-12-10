@@ -1,118 +1,122 @@
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
-pub(super) fn metadata_root_for_scan(scan_root: &Path) -> Option<PathBuf> {
-    if has_mcp_metadata(scan_root) {
-        return Some(scan_root.to_path_buf());
-    }
+use crate::config::ScanPathFilter;
 
-    if let Some(metadata_root) = ancestor_metadata_root(scan_root) {
-        if contains_mcp_tool_source(scan_root) {
-            return Some(metadata_root);
-        }
-    }
+use super::walk::{CheckedDir, DetectionRoot, lexical_absolute};
 
-    contains_mcp_sdk_source(scan_root).then(|| scan_root.to_path_buf())
+pub(super) struct McpProject {
+    pub(super) scan: CheckedDir,
+    pub(super) ancestor_metadata: Option<CheckedDir>,
 }
 
-pub(super) fn same_path(left: &Path, right: &Path) -> bool {
-    let normalized_left = left.canonicalize().unwrap_or_else(|_| left.to_path_buf());
-    let normalized_right = right.canonicalize().unwrap_or_else(|_| right.to_path_buf());
-    normalized_left == normalized_right
+impl McpProject {
+    pub(super) fn detect(root: &Path, filter: &ScanPathFilter) -> Option<Self> {
+        let scan = DetectionRoot::open(root, filter)?;
+        let (matched, ancestor_metadata) = find_metadata(&scan);
+        matched.then_some(Self {
+            scan: scan.checked,
+            ancestor_metadata,
+        })
+    }
+
+    pub(super) fn for_load(root: &Path, filter: &ScanPathFilter) -> io::Result<Self> {
+        let scan = DetectionRoot::from_checked(CheckedDir::open(root)?, filter);
+        let (_, ancestor_metadata) = find_metadata(&scan);
+        Ok(Self {
+            scan: scan.checked,
+            ancestor_metadata,
+        })
+    }
 }
 
-fn ancestor_metadata_root(scan_root: &Path) -> Option<PathBuf> {
-    scan_root
+fn find_metadata(scan: &DetectionRoot<'_>) -> (bool, Option<CheckedDir>) {
+    if has_mcp_metadata(scan) {
+        return (true, None);
+    }
+    let (sdk, tool_surface) = contains_mcp_source(scan);
+    let ancestor_metadata = tool_surface.then(|| ancestor_metadata_root(scan)).flatten();
+    (sdk || ancestor_metadata.is_some(), ancestor_metadata)
+}
+
+fn ancestor_metadata_root(scan: &DetectionRoot<'_>) -> Option<CheckedDir> {
+    if has_git_boundary(&scan.checked) {
+        return None;
+    }
+    let absolute = lexical_absolute(scan.path()).ok()?;
+    for path in absolute
         .ancestors()
         .skip(1)
-        .find(|ancestor| has_mcp_metadata(ancestor))
-        .map(Path::to_path_buf)
+        .take_while(|path| path.parent().is_some())
+    {
+        let ancestor = scan.ancestor(path).ok()?;
+        if has_mcp_metadata(&ancestor) {
+            return Some(ancestor.checked);
+        }
+        if has_git_boundary(&ancestor.checked) {
+            break;
+        }
+    }
+    None
 }
 
-fn has_mcp_metadata(root: &Path) -> bool {
-    package_json_declares_mcp(root)
-        || pyproject_declares_mcp(root)
-        || requirements_declare_mcp(root)
-        || root.join("mcp.json").exists()
-        || root.join("mcp-config.json").exists()
-}
-
-fn package_json_declares_mcp(root: &Path) -> bool {
-    let path = root.join("package.json");
-    crate::adapter::read_file_capped_for_detect(&path).is_some_and(|content| {
-        content.contains("@modelcontextprotocol/sdk") || content.contains("mcp-server")
-    })
-}
-
-fn pyproject_declares_mcp(root: &Path) -> bool {
-    crate::adapter::read_file_capped_for_detect(&root.join("pyproject.toml"))
-        .is_some_and(|content| content.contains("mcp"))
-}
-
-fn requirements_declare_mcp(root: &Path) -> bool {
-    crate::adapter::read_file_capped_for_detect(&root.join("requirements.txt")).is_some_and(
-        |content| {
-            content
-                .lines()
-                .map(str::trim)
-                .any(|line| line.starts_with("mcp"))
-        },
+fn has_git_boundary(directory: &CheckedDir) -> bool {
+    !matches!(
+        directory.kind(&directory.path().join(".git")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
     )
 }
 
-fn contains_mcp_tool_source(root: &Path) -> bool {
-    contains_mcp_source(root, SourceDetectionMode::ToolSurface)
+fn has_mcp_metadata(directory: &DetectionRoot<'_>) -> bool {
+    let root = directory.path();
+    directory
+        .read(&root.join("package.json"))
+        .is_some_and(|content| {
+            content.contains("@modelcontextprotocol/sdk") || content.contains("mcp-server")
+        })
+        || directory
+            .read(&root.join("pyproject.toml"))
+            .is_some_and(|content| content.contains("mcp"))
+        || directory
+            .read(&root.join("requirements.txt"))
+            .is_some_and(|content| {
+                content
+                    .lines()
+                    .map(str::trim)
+                    .any(|line| line.starts_with("mcp"))
+            })
+        || directory.is_file(&root.join("mcp.json"))
+        || directory.is_file(&root.join("mcp-config.json"))
 }
 
-fn contains_mcp_sdk_source(root: &Path) -> bool {
-    contains_mcp_source(root, SourceDetectionMode::SdkUsage)
-}
-
-#[derive(Debug, Clone, Copy)]
-enum SourceDetectionMode {
-    SdkUsage,
-    ToolSurface,
-}
-
-fn contains_mcp_source(root: &Path, mode: SourceDetectionMode) -> bool {
-    for entry in super::walk::source_walker(root).flatten() {
+fn contains_mcp_source(root: &DetectionRoot<'_>) -> (bool, bool) {
+    let mut tool_surface = false;
+    for entry in root.walk() {
         let path = entry.path();
-        if !path.is_file() || super::mcp::is_test_file_in(root, path) {
+        if super::mcp::is_test_file_in(root.path(), path) {
             continue;
         }
-        if !is_mcp_source_candidate(path) {
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if !matches!(
+            extension,
+            Some("py" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs")
+        ) {
             continue;
         }
-        if crate::adapter::read_file_capped_for_detect(path)
-            .is_some_and(|content| source_mentions_mcp(path, &content, mode))
-        {
-            return true;
+        let Some(content) = root.read(path) else {
+            continue;
+        };
+        if extension == Some("py") {
+            if content.contains("from mcp") || content.contains("import mcp") {
+                return (true, true);
+            }
+            tool_surface |= content.contains("@server.tool");
+        } else {
+            if content.contains("@modelcontextprotocol/sdk") || content.contains("McpServer") {
+                return (true, true);
+            }
+            tool_surface |= content.contains(".registerTool(") || content.contains(".tool(");
         }
     }
-
-    false
-}
-
-fn is_mcp_source_candidate(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|extension| extension.to_str()),
-        Some("py" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs")
-    )
-}
-
-fn source_mentions_mcp(path: &Path, content: &str, mode: SourceDetectionMode) -> bool {
-    match path.extension().and_then(|extension| extension.to_str()) {
-        Some("py") => {
-            content.contains("from mcp")
-                || content.contains("import mcp")
-                || matches!(mode, SourceDetectionMode::ToolSurface)
-                    && content.contains("@server.tool")
-        }
-        Some("ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs") => {
-            content.contains("@modelcontextprotocol/sdk")
-                || content.contains("McpServer")
-                || matches!(mode, SourceDetectionMode::ToolSurface)
-                    && (content.contains(".registerTool(") || content.contains(".tool("))
-        }
-        Some(_) | None => false,
-    }
+    (false, tool_surface)
 }

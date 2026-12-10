@@ -22,11 +22,12 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
 | `wrap` | — | — | Policy load / override merge / listener bind error | — | Propagates wrapped child exit code |
 
 ### GitHub Action (`action.yml`) Contract
-- **Primary & additive outputs:**
-  - `scan-outcome`: `passed` | `failed_policy` | `no_adapter_allowed` | `no_adapter_error` | `scan_error`.
-  - `effective-findings`: parsed from SARIF `runs[0].properties`, ensuring location-less rules (such as `SHIELD-008`) are counted even though SARIF omits location-less result entries.
-- **PR comment gating:** never posts a false-green comment when exit `!= 0`, when `effective-findings > 0`, or when `strict=false` hits `no_adapter_allowed`.
-- **Fail-closed strictness:** `strict=false` suppresses exit `2` **only** when stderr reports `No suitable adapter found`; config errors, crashes (`134`), and policy failures (`1`) fail the Action step.
+
+- `exit-code` preserves the scanner process exit code. `scan-outcome` reports `passed`, `failed_policy`, `no_adapter_allowed`, `no_adapter_error`, or `scan_error` for both the check and the PR summary.
+- `finding-count` is the post-policy and post-baseline count from `scan --status-file`. It includes locationless findings such as `SHIELD-008` across console, JSON, and SARIF. Older binaries supply the count through their report format when available.
+- `sarif-file` points to a validated report in a temporary directory created for the scan. With a typed status, the SARIF effective count and verdict must agree with scan status and the process exit code. Results are available after pass and policy-fail exits, so optional upload can run before the final check.
+- `strict: false` permits exit `2` only when `scan-status-v1` reports `no_adapter`. For an older binary, the sole stderr diagnostic must match the scanned path and stdout must be empty.
+- `require-complete-coverage: true` requires the CLI coverage gate and classifies unexpected gaps as `scan_error`.
 
 ---
 
@@ -51,9 +52,9 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
   - Dependency/tooling pruning requires marker verification (e.g., `.git/HEAD`, `pyvenv.cfg`, linked worktree backlink validation).
 - **Single-walk inventory (`src/adapter/inventory.rs`):** `FileInventory` walks once per `McpAdapter` target and caches capped manifest/lockfile reads (`tools.json`, `package.json`, `package-lock.json`, `pyproject.toml`, `requirements.txt`, etc.) for dependencies and provenance.
 - **Unified coverage accounting:**
-  - `read_file_capped_with_coverage` records `Truncated` / `Unreadable` into the scan's `CoverageRecorder`.
-  - `read_file_capped_for_detect` enforces the same `8 MiB` cap during speculative `detect()` probes without recording false `Unreadable` entries on absent optional files.
-  - All 11 adapters (including `CursorRules` and `GptActions`) use `walk::read_source_file`, keeping `ScanCoverage` and `certify`'s `source_files` manifest identical.
+  - Readers open files relative to a checked root and verify regular-file type. Discovery uses the same read cap and records an incomplete probe when it encounters a real gap. Absent optional inputs and deliberate filters remain out of scope.
+  - Detailed coverage records files read as artifacts, parser outcomes, and work limits reached during analysis. A scan can opt into error exit `2` on unexpected gaps.
+  - `certify` checks coverage before signing the v2 manifest built from the report's source files.
 
 ---
 
@@ -64,7 +65,7 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
 - **Transport invariants:**
   - `--stdin`: capped at `1 MiB` (`GUARD_STDIN_MAX_BYTES`), fail-closed (`AGENTSHIELD-RUNTIME-INVALID-INPUT`, exit `3`).
   - `--mcp-proxy`: stdio JSON-RPC bridge; blocked `tools/call` returns JSON-RPC error `-32001` without forwarding, redacts downstream stdout secrets, and returns exit `3` at shutdown if any block occurred.
-  - `--listen --target`: Streamable HTTP (`/mcp`) + HTTP/SSE reverse proxy enforcing RFC 9112 (`Transfer-Encoding` rejected, strict `Content-Length <= 10 MiB`), `Origin` DNS-rebinding protection (`403`), `Mcp-Session-Id` validation (`400`), raw forwarding for non-SSE bodyless methods, SSE `data:` frame redaction, and clean shutdown response to operator.
+  - `--listen --target`: the proxy validates the HTTP origin before binding and preserves its authority, including a non-default port. It enforces RFC 9112 request framing, checks `Origin` and `Mcp-Session-Id`, and redacts SSE `data:` frames. Connection and stream limits reserve capacity for ordinary requests during SSE traffic.
 
 ---
 
@@ -77,7 +78,7 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
   - `CONNECT` enforces IDNA UTS #46 normalization, DNS re-resolution with IP pinning to the dial target, and forwarding of any buffered trailing bytes.
 - **Audit guarantees (`AuditEntry`):**
   - Additive optional `outcome` and `http_status` fields (`skip_serializing_if = "Option::is_none"`).
-  - Policy denials (`403`) and upstream/DNS failures (`502`: `dns_unresolvable`, `connect_failed`) are always written when audit logging is enabled, even if allowed-request logging is off.
+  - Policy denials (`403`) and generated gateway errors (`502`), including DNS, connection, and upstream framing errors, are written when audit logging is enabled, even if allowed-request logging is off.
 
 ---
 

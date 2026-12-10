@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::ScanReport;
 use crate::config::ScanPathFilterSummary;
+use crate::coverage::ScanCoverageDetails;
 use crate::error::ShieldError;
 use crate::rules::{AttackCategory, Finding, Severity};
 
@@ -34,9 +35,9 @@ impl CoverageConfidence {
 
     fn reason(self) -> &'static str {
         match self {
-            Self::High => "known adapter(s) matched and source files were parsed",
-            Self::Medium => "known adapter(s) matched, but code parsing coverage is limited",
-            Self::Low => "no supported agent extension surface was detected",
+            Self::High => "code was parsed with no reported coverage gaps",
+            Self::Medium => "known adapter(s) matched and confirmed code coverage is limited",
+            Self::Low => "confirmed coverage is insufficient",
         }
     }
 }
@@ -64,8 +65,25 @@ fail_on = "block"
 }
 
 pub fn render_explain(report: &ScanReport, options: &ExplainOptions) -> String {
+    render_explain_inner(report, options, None)
+}
+
+/// Explain a scan alongside the file and parser coverage it observed.
+pub fn render_explain_with_coverage(
+    report: &ScanReport,
+    options: &ExplainOptions,
+    coverage: &ScanCoverageDetails,
+) -> String {
+    render_explain_inner(report, options, Some(coverage))
+}
+
+fn render_explain_inner(
+    report: &ScanReport,
+    options: &ExplainOptions,
+    scan_coverage: Option<&ScanCoverageDetails>,
+) -> String {
     let coverage = coverage_summary(report);
-    let confidence = confidence_for_report(report);
+    let confidence = confidence_for_report(report, scan_coverage);
     let runtime_findings: Vec<&Finding> = report
         .findings
         .iter()
@@ -98,17 +116,42 @@ pub fn render_explain(report: &ScanReport, options: &ExplainOptions) -> String {
     ));
     output.push_str(&roots::render(report));
     output.push_str(&format!("- Targets: {}\n", coverage.targets));
-    output.push_str(&format!(
-        "- Source files parsed: {} ({})\n",
-        coverage.source_files,
-        display_list(&coverage.languages, "no code parser coverage")
-    ));
+    if let Some(scan_coverage) = scan_coverage {
+        let parser = &scan_coverage.parser;
+        let languages = parser
+            .languages
+            .iter()
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        output.push_str(&format!("- Source files parsed: {}\n", parser.parsed));
+        if !languages.is_empty() {
+            output.push_str(&format!("- Code parser languages: {languages}\n"));
+        }
+        output.push_str(&format!("- Partial code parses: {}\n", parser.partial));
+        output.push_str(&format!("- Failed code parses: {}\n", parser.failed));
+        output.push_str(&format!(
+            "- Unsupported code files: {}\n",
+            parser.unsupported
+        ));
+        output.push_str(&format!(
+            "- Artifacts read: {}\n",
+            scan_coverage.artifacts_read
+        ));
+        output.push_str(&format!(
+            "- Coverage gaps: {}\n",
+            scan_coverage.gaps().count()
+        ));
+    } else {
+        output.push_str("- Code parser coverage: unavailable\n");
+    }
     output.push_str(&format!("- Tools discovered: {}\n", coverage.tools));
     output.push_str(&format!(
         "- Dependencies checked: {}\n",
         coverage.dependencies
     ));
-    output.push_str(&format!("- Lockfiles detected: {}\n", coverage.lockfiles));
+    let lockfiles = scan_coverage.map_or(coverage.lockfiles, |details| details.lockfiles_detected);
+    output.push_str(&format!("- Lockfiles detected: {lockfiles}\n"));
     output.push_str(&format!(
         "- Test file exclusion: {}\n",
         if options.ignore_tests {

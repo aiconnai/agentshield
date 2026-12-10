@@ -16,6 +16,8 @@ use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
 
+use super::walk::{CheckedDir, DetectionRoot, read_source_file};
+
 /// Cursor Rules adapter.
 ///
 /// Detects Cursor IDE configuration by looking for:
@@ -29,7 +31,14 @@ impl super::Adapter for CursorRulesAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
-        root.join(".cursorrules").exists() || root.join(".cursor").join("mcp.json").exists()
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        DetectionRoot::open(root, filter).is_some_and(|directory| {
+            directory.is_file(&root.join(".cursorrules"))
+                || directory.is_file(&root.join(".cursor").join("mcp.json"))
+        })
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -38,6 +47,7 @@ impl super::Adapter for CursorRulesAdapter {
     }
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
+        let directory = CheckedDir::open(root)?;
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -49,11 +59,13 @@ impl super::Adapter for CursorRulesAdapter {
 
         // Load .cursorrules as a plain-text source file (no structured parsing needed)
         let cursorrules_path = root.join(".cursorrules");
-        if cursorrules_path.exists() && filter.allows_path(root, &cursorrules_path) {
-            if let Some(sf) = super::walk::read_source_file(
+        if filter.allows_path(root, &cursorrules_path) {
+            if let Some(sf) = read_source_file(
+                &directory,
                 &cursorrules_path,
                 Language::Markdown,
                 filter.coverage(),
+                true,
             ) {
                 source_files.push(sf);
             }
@@ -61,10 +73,14 @@ impl super::Adapter for CursorRulesAdapter {
 
         // Load .cursor/mcp.json — MCP server definitions (read once for IR + source_files)
         let mcp_json_path = root.join(".cursor").join("mcp.json");
-        if mcp_json_path.exists() && filter.allows_path(root, &mcp_json_path) {
-            if let Some(sf) =
-                super::walk::read_source_file(&mcp_json_path, Language::Json, filter.coverage())
-            {
+        if filter.allows_path(root, &mcp_json_path) {
+            if let Some(sf) = read_source_file(
+                &directory,
+                &mcp_json_path,
+                Language::Json,
+                filter.coverage(),
+                true,
+            ) {
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(&sf.content) {
                     parse_mcp_servers(&value, &mcp_json_path, &mut tools, &mut execution);
                 }

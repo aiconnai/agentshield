@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { diagnosticFindingMap } from "./diagnostics";
+import { diagnosticContext } from "./diagnostics";
 
 export const FIXABLE_RULES = new Set(["SHIELD-016", "SHIELD-009"]);
 
@@ -15,7 +15,7 @@ export class AgentShieldCodeActionProvider implements vscode.CodeActionProvider 
     _token: vscode.CancellationToken
   ): vscode.CodeAction[] {
     const config = vscode.workspace.getConfiguration("agentshield");
-    if (!config.get<boolean>("enableQuickFix", true)) {
+    if (!config.get<boolean>("enableQuickFix", true) || document.isDirty) {
       return [];
     }
 
@@ -31,10 +31,18 @@ export class AgentShieldCodeActionProvider implements vscode.CodeActionProvider 
           ? String(diagnostic.code.value)
           : String(diagnostic.code || "");
 
-      const finding = diagnosticFindingMap.get(diagnostic);
+      const entry = diagnosticContext.get(diagnostic);
+      if (
+        !entry?.revision
+        || entry.revision.document !== document
+        || entry.revision.version !== document.version
+      ) {
+        continue;
+      }
+      const { finding } = entry;
 
       // 1. Auto-fix action for fixable rules
-      if (FIXABLE_RULES.has(ruleId)) {
+      if (FIXABLE_RULES.has(ruleId) && finding.fingerprint && finding.location) {
         const fixAction = new vscode.CodeAction(
           `Fix with AgentShield: ${ruleId}`,
           vscode.CodeActionKind.QuickFix
@@ -42,7 +50,7 @@ export class AgentShieldCodeActionProvider implements vscode.CodeActionProvider 
         fixAction.command = {
           command: "agentshield.fixFinding",
           title: "Fix with AgentShield",
-          arguments: [document.uri.fsPath, ruleId],
+          arguments: [document.uri.fsPath, entry.id],
         };
         fixAction.diagnostics = [diagnostic];
         fixAction.isPreferred = true;
@@ -50,7 +58,7 @@ export class AgentShieldCodeActionProvider implements vscode.CodeActionProvider 
       }
 
       // 2. Suppress finding in .agentshield.toml
-      if (finding && finding.fingerprint) {
+      if (finding.fingerprint) {
         const suppressAction = new vscode.CodeAction(
           `Suppress ${ruleId} (${finding.fingerprint.slice(0, 8)}) in .agentshield.toml`,
           vscode.CodeActionKind.QuickFix

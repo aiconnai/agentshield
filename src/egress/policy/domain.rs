@@ -6,6 +6,7 @@ use super::host::normalize_host;
 
 /// Domain-level allow/deny policy using glob-style patterns.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DomainPolicy {
     /// Allowed domain patterns (glob-style: `"*.example.com"`, `"api.github.com"`).
     #[serde(default)]

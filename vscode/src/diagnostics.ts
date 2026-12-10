@@ -40,12 +40,22 @@ function makeRange(
   return new vscode.Range(startLine, startCol, eLine, eCol);
 }
 
-export const diagnosticFindingMap = new WeakMap<vscode.Diagnostic, Finding>();
+interface DiagnosticContext {
+  id: number;
+  finding: Finding;
+  readonly revision?: { document: vscode.TextDocument; version: number };
+}
+
+let nextDiagnosticId = 0;
+export const diagnosticContext = new WeakMap<vscode.Diagnostic, DiagnosticContext>();
 
 /**
  * Convert a single Finding into a VS Code Diagnostic.
  */
-export function findingToDiagnostic(finding: Finding): vscode.Diagnostic {
+export function findingToDiagnostic(
+  finding: Finding,
+  document?: vscode.TextDocument
+): vscode.Diagnostic {
   const loc = finding.location!;
   const range = makeRange(loc.line, loc.column, loc.end_line, loc.end_column);
 
@@ -56,7 +66,11 @@ export function findingToDiagnostic(finding: Finding): vscode.Diagnostic {
   );
 
   diag.source = "AgentShield";
-  diagnosticFindingMap.set(diag, finding);
+  diagnosticContext.set(diag, {
+    id: nextDiagnosticId++,
+    finding,
+    revision: document ? { document, version: document.version } : undefined,
+  });
   diag.code = {
     value: finding.rule_id,
     target: vscode.Uri.parse(RULES_URL),
@@ -103,23 +117,38 @@ export function findingToDiagnostic(finding: Finding): vscode.Diagnostic {
 export function updateDiagnostics(
   report: AgentShieldReport,
   collection: vscode.DiagnosticCollection,
-  workspacePath: string
+  workspacePath: string,
+  scannedVersions: ReadonlyMap<vscode.TextDocument, number>,
+  invalidatedPaths: ReadonlySet<string>
 ): void {
   collection.clear();
 
   // Group findings by absolute file path
   const byFile = new Map<string, vscode.Diagnostic[]>();
+  const documents = new Map(vscode.workspace.textDocuments
+    .filter((document) => document.uri.scheme === "file")
+    .map((document) => [document.uri.fsPath, document]));
 
   for (const finding of report.findings) {
     if (!finding.location) {
       continue;
     }
 
-    const absPath = resolveFilePath(finding.location.file, workspacePath);
+    const absPath = vscode.Uri.file(resolveFilePath(finding.location.file, workspacePath)).fsPath;
+    const document = documents.get(absPath);
+    const scannedVersion = document && scannedVersions.get(document);
+    if (
+      invalidatedPaths.has(absPath)
+      || document?.isDirty
+      || (scannedVersion !== undefined && document?.version !== scannedVersion)
+    ) {
+      continue;
+    }
     // Update the file path in-place so related info uses absolute path
     finding.location.file = absPath;
 
-    const diag = findingToDiagnostic(finding);
+    // Only documents open for the whole scan have a verified editor revision.
+    const diag = findingToDiagnostic(finding, scannedVersion === undefined ? undefined : document);
     const existing = byFile.get(absPath) || [];
     existing.push(diag);
     byFile.set(absPath, existing);

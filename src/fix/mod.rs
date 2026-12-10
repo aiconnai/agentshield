@@ -30,6 +30,15 @@ impl FilePatch {
 
     /// Write modified content to disk atomically.
     pub fn write_to_disk(&self) -> std::io::Result<()> {
+        self.write(false)
+    }
+
+    /// Write a scoped patch if its canonical target still matches the original content.
+    pub fn write_if_unchanged(&self) -> std::io::Result<()> {
+        self.write(true)
+    }
+
+    fn write(&self, require_unchanged: bool) -> std::io::Result<()> {
         let parent = self.file_path.parent().unwrap_or_else(|| Path::new("."));
         let mut temp_file = tempfile::NamedTempFile::new_in(parent)?;
 
@@ -39,6 +48,15 @@ impl FilePatch {
 
         if let Ok(metadata) = std::fs::metadata(&self.file_path) {
             let _ = temp_file.as_file().set_permissions(metadata.permissions());
+        }
+
+        if require_unchanged
+            && (self.file_path.canonicalize()? != self.file_path
+                || std::fs::read_to_string(&self.file_path)? != self.original_content)
+        {
+            return Err(std::io::Error::other(
+                "The selected file changed during remediation. Rescan before retrying.",
+            ));
         }
 
         temp_file.persist(&self.file_path).map_err(|e| e.error)?;
@@ -75,14 +93,8 @@ impl FixEngine {
             std::collections::HashMap::new();
 
         for finding in findings {
-            if let Some(rules) = filter_rules {
-                if !rules.is_empty()
-                    && !rules
-                        .iter()
-                        .any(|r| r.eq_ignore_ascii_case(&finding.rule_id))
-                {
-                    continue;
-                }
+            if !rule_is_selected(&finding.rule_id, filter_rules.unwrap_or_default()) {
+                continue;
             }
 
             if let Some(ref loc) = finding.location {
@@ -105,53 +117,97 @@ impl FixEngine {
             }
         }
 
-        let mut patches = Vec::new();
-
-        for (file_path, file_findings) in file_map {
-            if !file_path.exists() || !file_path.is_file() {
-                continue;
-            }
-
-            let content = match std::fs::read_to_string(&file_path) {
-                Ok(c) => c,
-                Err(_) => continue,
-            };
-
-            let mut current_content = content.clone();
-            let mut applied_fixes = Vec::new();
-
-            // Run deserializer fixer on SHIELD-016 findings
-            if file_findings.iter().any(|f| f.rule_id == "SHIELD-016") {
-                if let Some(patched) =
-                    deserializer::fix_unsafe_deserializers(&current_content, &file_path)
-                {
-                    current_content = patched.content;
-                    applied_fixes.extend(patched.fixes);
-                }
-            }
-
-            // Run dependency pinning fixer on SHIELD-009 findings
-            if file_findings.iter().any(|f| f.rule_id == "SHIELD-009") {
-                if let Some(patched) =
-                    dependencies::fix_unpinned_dependencies(&current_content, &file_path)
-                {
-                    current_content = patched.content;
-                    applied_fixes.extend(patched.fixes);
-                }
-            }
-
-            if current_content != content {
-                patches.push(FilePatch {
-                    file_path,
-                    original_content: content,
-                    modified_content: current_content,
-                    applied_fixes,
-                });
-            }
-        }
-
-        Ok(patches)
+        Ok(file_map
+            .into_iter()
+            .filter_map(|(file, findings)| generate_file_patch(file, &findings))
+            .collect())
     }
+
+    /// Generate a patch confined to a single canonical file path.
+    pub fn generate_file_patch(
+        &self,
+        findings: &[Finding],
+        file: &Path,
+        rules: &[String],
+    ) -> Option<FilePatch> {
+        let findings: Vec<_> = findings
+            .iter()
+            .filter(|finding| {
+                rule_is_selected(&finding.rule_id, rules) && finding_is_in_file(finding, file)
+            })
+            .collect();
+        generate_file_patch(file.to_path_buf(), &findings)
+    }
+
+    /// Generate a patch for one finding in the requested canonical file.
+    pub fn generate_finding_patch(
+        &self,
+        finding: &Finding,
+        file: &Path,
+    ) -> Result<Option<FilePatch>> {
+        if !finding_is_in_file(finding, file) {
+            return Ok(None);
+        }
+        let content = std::fs::read_to_string(file)?;
+        let fix = match finding.rule_id.as_str() {
+            "SHIELD-016" => deserializer::fix_selected(&content, file, finding),
+            "SHIELD-009" => dependencies::fix_selected(&content, file, finding),
+            _ => None,
+        };
+        Ok(fix
+            .filter(|fix| fix.content != content)
+            .map(|fix| FilePatch {
+                file_path: file.to_path_buf(),
+                original_content: content,
+                modified_content: fix.content,
+                applied_fixes: fix.fixes,
+            }))
+    }
+}
+
+pub fn finding_is_in_file(finding: &Finding, canonical_file: &Path) -> bool {
+    finding.location.as_ref().is_some_and(|location| {
+        location
+            .file
+            .canonicalize()
+            .is_ok_and(|path| path == canonical_file)
+    })
+}
+
+pub fn rule_is_selected(rule_id: &str, rules: &[String]) -> bool {
+    rules.is_empty() || rules.iter().any(|rule| rule.eq_ignore_ascii_case(rule_id))
+}
+
+fn generate_file_patch(file_path: PathBuf, findings: &[&Finding]) -> Option<FilePatch> {
+    if findings.is_empty() || !file_path.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&file_path).ok()?;
+    let mut current_content = content.clone();
+    let mut applied_fixes = Vec::new();
+
+    if findings.iter().any(|f| f.rule_id == "SHIELD-016") {
+        if let Some(patched) = deserializer::fix_unsafe_deserializers(&current_content, &file_path)
+        {
+            current_content = patched.content;
+            applied_fixes.extend(patched.fixes);
+        }
+    }
+
+    if findings.iter().any(|f| f.rule_id == "SHIELD-009") {
+        if let Some(patched) = dependencies::fix_unpinned_dependencies(&current_content, &file_path)
+        {
+            current_content = patched.content;
+            applied_fixes.extend(patched.fixes);
+        }
+    }
+
+    (current_content != content).then_some(FilePatch {
+        file_path,
+        original_content: content,
+        modified_content: current_content,
+        applied_fixes,
+    })
 }
 
 /// Helper struct returned by individual fixer modules.
@@ -159,6 +215,23 @@ impl FixEngine {
 pub struct FixOutput {
     pub content: String,
     pub fixes: Vec<AppliedFix>,
+}
+
+/// Isolate a specific source line, excluding its line ending.
+fn source_line(content: &str, line_number: usize) -> Option<(usize, &str)> {
+    let preceding_lines = line_number.checked_sub(1)?;
+    let offset = content
+        .split_inclusive('\n')
+        .take(preceding_lines)
+        .map(str::len)
+        .sum();
+    Some((offset, content[offset..].lines().next()?))
+}
+
+fn replace_source_line(content: &str, offset: usize, line: &str, replacement: &str) -> String {
+    let mut updated = content.to_owned();
+    updated.replace_range(offset..offset + line.len(), replacement);
+    updated
 }
 
 /// Simple line-based unified diff generator.

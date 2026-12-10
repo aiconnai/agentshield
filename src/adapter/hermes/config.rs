@@ -3,6 +3,7 @@ use std::path::Path;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+use crate::adapter::walk::{DetectionRoot, EntryKind};
 use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::ir::execution_surface::{
     CommandInvocation, EnvAccess, ExecutionSurface, NetworkOperation,
@@ -37,8 +38,12 @@ pub(crate) fn classify_config_value(value: &str) -> ArgumentSource {
 /// configs use it too) and is only trusted when `trust_model_alone` is set
 /// by the caller — i.e. the path itself is Hermes-specific (`.hermes/`,
 /// `profiles/*/`) or another Hermes artifact was already found.
-pub(crate) fn looks_like_hermes_config(path: &Path, trust_model_alone: bool) -> bool {
-    let Some(content) = crate::adapter::read_file_capped_for_detect(path) else {
+pub(super) fn looks_like_hermes_config(
+    root: &DetectionRoot<'_>,
+    path: &Path,
+    trust_model_alone: bool,
+) -> bool {
+    let Some(content) = root.read(path) else {
         return false;
     };
 
@@ -64,48 +69,47 @@ pub(crate) fn has_top_level_key(content: &str, key: &str) -> bool {
     })
 }
 
-pub(crate) fn has_profile_config(root: &Path) -> bool {
-    let profiles_dir = root.join("profiles");
-    let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+pub(super) fn has_profile_config(root: &DetectionRoot<'_>) -> bool {
+    let profiles_dir = root.path().join("profiles");
+    let Ok(entries) = root.entries(&profiles_dir) else {
         return false;
     };
 
-    entries
-        .flatten()
-        .any(|entry| looks_like_hermes_config(&entry.path().join("config.yaml"), true))
+    entries.into_iter().any(|entry| {
+        entry.kind == EntryKind::Directory
+            && looks_like_hermes_config(root, &entry.path().join("config.yaml"), true)
+    })
 }
 
-pub(crate) fn has_hermes_skill_tree(root: &Path) -> bool {
-    has_skill_md_under(&root.join("skills")) || has_skill_md_under(&root.join("optional-skills"))
+pub(super) fn has_hermes_skill_tree(root: &DetectionRoot<'_>) -> bool {
+    has_skill_md_under_depth(root, &root.path().join("skills"), 0)
+        || has_skill_md_under_depth(root, &root.path().join("optional-skills"), 0)
 }
 
-pub(crate) fn has_optional_mcp_catalog(root: &Path) -> bool {
-    let catalog_dir = root.join("optional-mcps");
-    let Ok(entries) = std::fs::read_dir(catalog_dir) else {
+pub(super) fn has_optional_mcp_catalog(root: &DetectionRoot<'_>) -> bool {
+    let catalog_dir = root.path().join("optional-mcps");
+    let Ok(entries) = root.entries(&catalog_dir) else {
         return false;
     };
 
-    entries
-        .flatten()
-        .any(|entry| entry.path().join("manifest.yaml").exists())
+    entries.into_iter().any(|entry| {
+        entry.kind == EntryKind::Directory && root.is_file(&entry.path().join("manifest.yaml"))
+    })
 }
 
-pub(crate) fn has_skill_md_under(dir: &Path) -> bool {
-    has_skill_md_under_depth(dir, 0)
-}
-
-fn has_skill_md_under_depth(dir: &Path, depth: usize) -> bool {
+fn has_skill_md_under_depth(root: &DetectionRoot<'_>, dir: &Path, depth: usize) -> bool {
     if depth > 4 {
         return false;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = root.entries(dir) else {
         return false;
     };
 
-    entries.flatten().any(|entry| {
+    entries.into_iter().any(|entry| {
         let path = entry.path();
-        path.join("SKILL.md").exists()
-            || (path.is_dir() && !path.is_symlink() && has_skill_md_under_depth(&path, depth + 1))
+        entry.kind == EntryKind::Directory
+            && (root.is_file(&path.join("SKILL.md"))
+                || has_skill_md_under_depth(root, path, depth + 1))
     })
 }
 

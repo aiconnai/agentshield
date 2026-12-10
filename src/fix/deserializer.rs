@@ -2,10 +2,110 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::path::Path;
 
-use super::{AppliedFix, FixOutput};
+use crate::parser::python::calls::{first_unclosed_paren, join_call_arguments};
+use crate::parser::python::classify::split_top_level_args;
+use crate::parser::python::defs::mask_strings_and_comments;
+use crate::rules::Finding;
+
+use super::{AppliedFix, FixOutput, replace_source_line, source_line};
 
 static LOADER_ARG_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"Loader=[A-Za-z0-9_.]+").expect("valid regex"));
+
+pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Option<FixOutput> {
+    if path.extension()?.to_str()? != "py" {
+        return None;
+    }
+    let line_number = finding.location.as_ref()?.line;
+    let evidence = finding.evidence.first()?;
+    let (offset, line) = source_line(content, line_number)?;
+    if evidence
+        .snippet
+        .as_ref()
+        .is_some_and(|snippet| snippet != line.trim())
+    {
+        return None;
+    }
+    let code = mask_strings_and_comments(content);
+    let (_, code_line) = source_line(&code, line_number)?;
+    let (function, replacement) = match evidence.description.as_str() {
+        "yaml.load without SafeLoader" => ("yaml.load", "yaml.safe_load"),
+        "Unsafe deserializer 'pickle.loads' found in source"
+        | "Unsafe deserializer 'pickle.loads' found in dynamic execution" => {
+            ("pickle.loads", "json.loads")
+        }
+        _ => return None,
+    };
+    let call = format!("{function}(");
+    let code_start = unique_match(code_line, &call)?;
+    if code_line[..code_start]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch == '.' || ch == '_' || ch.is_alphanumeric())
+    {
+        return None;
+    }
+    let start = unique_match(line, &call)?;
+    let open = start + function.len();
+    if first_unclosed_paren(&line[open..]).is_some() {
+        return None;
+    }
+    let (arguments, _) = join_call_arguments(&[line], 0, open);
+    let args = split_top_level_args(&arguments);
+    let mut updated_line = line.to_owned();
+    let description = match args.as_slice() {
+        [data] if !data.trim().is_empty() && !data.trim_start().starts_with('*') => {
+            updated_line.replace_range(start..open, replacement);
+            format!("Replaced '{function}' with '{replacement}'")
+        }
+        [_, loader] if function == "yaml.load" => {
+            let loader = loader.trim();
+            let loader_arg = LOADER_ARG_RE.find(loader)?;
+            if loader_arg.as_str() != loader {
+                return None;
+            }
+            unique_match(code_line, loader)?;
+            let loader_start = unique_match(line, loader)?;
+            updated_line.replace_range(
+                loader_start..loader_start + loader.len(),
+                "Loader=yaml.SafeLoader",
+            );
+            "Set 'yaml.load' to use SafeLoader".into()
+        }
+        _ => return None,
+    };
+    let mut updated = replace_source_line(content, offset, line, &updated_line);
+    if replacement == "json.loads" && !code.lines().any(|line| line.trim_end() == "import json") {
+        let pickle_import = code
+            .lines()
+            .position(|line| line.trim_end() == "import pickle")?;
+        let (import_offset, import_line) = source_line(content, pickle_import + 1)?;
+        let after_import = import_offset + import_line.len();
+        let import = if content[after_import..].starts_with("\r\n") {
+            "import json\r\n"
+        } else {
+            "import json\n"
+        };
+        if import_offset > offset {
+            return None;
+        }
+        updated.insert_str(import_offset, import);
+    }
+    Some(FixOutput {
+        content: updated,
+        fixes: vec![AppliedFix {
+            rule_id: "SHIELD-016".into(),
+            description,
+            line_number,
+        }],
+    })
+}
+
+fn unique_match(line: &str, pattern: &str) -> Option<usize> {
+    let mut matches = line.match_indices(pattern);
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
 
 /// Fix unsafe deserializer patterns in Python source code (SHIELD-016).
 pub fn fix_unsafe_deserializers(content: &str, path: &Path) -> Option<FixOutput> {

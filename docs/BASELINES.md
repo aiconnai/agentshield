@@ -26,6 +26,8 @@ agentshield scan . --baseline .agentshield-baseline.json
 
 Findings whose fingerprints match the baseline are removed from the report before the final policy verdict is evaluated. Findings not present in the baseline remain visible and can still fail the scan according to policy.
 
+When you combine `--baseline` and `--write-baseline`, the report shows new findings and the updated baseline records every current finding that remains after scan policy is applied. Findings that match the input baseline keep their `first_seen` timestamps.
+
 ## Recommended CI pattern
 
 For GitHub Code Scanning or similar SARIF consumers, keep the baseline committed and scan with test-file exclusion enabled:

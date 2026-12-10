@@ -11,6 +11,7 @@ use super::host::{normalize_host, parse_ip_literal, six_to_four_gateway};
 /// address, and a 6to4 address (`2002::/16`) is also judged as its embedded
 /// gateway. Zone identifiers (`fe80::1%eth0`) are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NetworkPolicy {
     /// Block private ranges: RFC 1918 (10/8, 172.16/12, 192.168/16), carrier-grade
     /// NAT (100.64/10) and IPv6 unique-local (fc00::/7). Default: true.

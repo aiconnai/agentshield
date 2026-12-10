@@ -29,9 +29,12 @@ pub(crate) fn build_taint_paths(
         }
     }
 
-    // Network operations with tainted URL args
+    // Environment classifications can refer to a nested expression rather
+    // than the transmitted value. Scoped binding analysis handles those URLs.
     for net in &execution.network_operations {
-        if net.url_arg.is_tainted_for_sink(SinkClass::NetworkUrl) {
+        if !matches!(net.url_arg, ArgumentSource::EnvVar { .. })
+            && net.url_arg.is_tainted_for_sink(SinkClass::NetworkUrl)
+        {
             let source = resolve_source(sources, &net.url_arg, &net.location);
             paths.push(TaintPath {
                 source,

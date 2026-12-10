@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ScanReport;
 use crate::config::ScanPathFilterSummary;
-use crate::ir::Language;
+use crate::coverage::ScanCoverageDetails;
 use crate::rules::{Finding, Severity};
 
 use super::CoverageConfidence;
@@ -10,9 +10,7 @@ use super::CoverageConfidence;
 #[derive(Debug, Default)]
 pub(super) struct CoverageSummary {
     pub(super) frameworks: BTreeSet<String>,
-    pub(super) languages: BTreeSet<String>,
     pub(super) targets: usize,
-    pub(super) source_files: usize,
     pub(super) tools: usize,
     pub(super) dependencies: usize,
     pub(super) lockfiles: usize,
@@ -26,33 +24,35 @@ pub(super) fn coverage_summary(report: &ScanReport) -> CoverageSummary {
 
     for target in &report.targets {
         summary.frameworks.insert(target.framework.to_string());
-        summary.source_files += target.source_files.len();
         summary.tools += target.tools.len();
         summary.dependencies += target.dependencies.dependencies.len();
         if target.dependencies.lockfile.is_some() {
             summary.lockfiles += 1;
-        }
-        for source in &target.source_files {
-            summary
-                .languages
-                .insert(display_language(source.language).into());
         }
     }
 
     summary
 }
 
-pub(super) fn confidence_for_report(report: &ScanReport) -> CoverageConfidence {
+pub(super) fn confidence_for_report(
+    report: &ScanReport,
+    coverage: Option<&ScanCoverageDetails>,
+) -> CoverageConfidence {
     if report.targets.is_empty() {
-        CoverageConfidence::Low
-    } else if report
-        .targets
-        .iter()
-        .any(|target| !target.source_files.is_empty())
-    {
-        CoverageConfidence::High
-    } else {
-        CoverageConfidence::Medium
+        return CoverageConfidence::Low;
+    }
+    match coverage {
+        Some(coverage) if coverage.gaps().next().is_none() && coverage.parser.parsed > 0 => {
+            CoverageConfidence::High
+        }
+        Some(coverage)
+            if coverage.gaps().next().is_some()
+                && coverage.parser.parsed == 0
+                && coverage.parser.partial == 0 =>
+        {
+            CoverageConfidence::Low
+        }
+        _ => CoverageConfidence::Medium,
     }
 }
 
@@ -234,18 +234,4 @@ pub(super) fn format_path_filters(summary: &ScanPathFilterSummary) -> String {
     };
 
     format!("include {include}; exclude {exclude}")
-}
-
-fn display_language(language: Language) -> &'static str {
-    match language {
-        Language::Python => "Python",
-        Language::TypeScript => "TypeScript",
-        Language::JavaScript => "JavaScript",
-        Language::Shell => "Shell",
-        Language::Json => "JSON",
-        Language::Toml => "TOML",
-        Language::Yaml => "YAML",
-        Language::Markdown => "Markdown",
-        Language::Unknown => "Unknown",
-    }
 }

@@ -7,6 +7,9 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
+use super::pipeline::DetectPythonFramework;
+use super::python_probe::{AUTOGEN_IMPORTS, PythonImportProbe};
+
 static AUTOGEN_REGISTER_FN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)(?:register_function|@user_proxy\.register_for_execution|@assistant\.register_for_llm)\s*\(\s*(?:(?:f=)?(\w+))?(?:[^\)]*?description\s*=\s*["'`]([^"'`]+)["'`])?"#)
         .expect("static regex pattern is valid")
@@ -24,14 +27,16 @@ static AUTOGEN_DEF_DOC_RE: Lazy<Regex> = Lazy::new(|| {
 /// - Python files importing `from autogen` or `import autogen`
 pub struct AutoGenAdapter;
 
-impl super::Adapter for AutoGenAdapter {
-    fn framework(&self) -> Framework {
-        Framework::AutoGen
-    }
-
-    fn detect(&self, root: &Path) -> bool {
+impl DetectPythonFramework for AutoGenAdapter {
+    fn detect_with_python_probe(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool {
         super::pipeline::detect_python_framework(
             root,
+            filter,
             &["autogen", "pyautogen"],
             |trimmed| {
                 trimmed.starts_with("autogen")
@@ -39,13 +44,23 @@ impl super::Adapter for AutoGenAdapter {
                     || trimmed.starts_with("autogen-agentchat")
                     || trimmed.starts_with("autogen-ext")
             },
-            &[
-                "from autogen",
-                "import autogen",
-                "from autogen.agentchat",
-                "from autogen_agentchat",
-            ],
+            AUTOGEN_IMPORTS,
+            probe,
         )
+    }
+}
+
+impl super::Adapter for AutoGenAdapter {
+    fn framework(&self) -> Framework {
+        Framework::AutoGen
+    }
+
+    fn detect(&self, root: &Path) -> bool {
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        self.detect_with_python_probe(root, filter, None)
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scan --require-complete-coverage` lets automation reject scans with unexpected
+  coverage gaps. `scan --status-file` supplies a versioned outcome and finding
+  count independently of the report format.
+- Scan coverage distinguishes artifacts read, code parsed, and partial,
+  failed, or unsupported analysis. Rust callers can opt into detailed
+  coverage. The end-to-end benchmark covers a mixed Python and TypeScript target.
+
+### Fixed
+
+- Explicit policy files must load successfully. Policy sections that control
+  enforcement reject unknown keys. Baseline refresh retains all current findings,
+  and suppression listings handle UTF-8.
+- Fixing one file confines changes to that file. VS Code Quick Fix selects a
+  finding by fingerprint in the scanned document revision. The extension
+  reports the CLI version it uses.
+- The MCP HTTP proxy validates its destination before listening, preserves the
+  upstream authority, and bounds connection and buffering costs.
+- Scans enforce the file intake boundary during reads, and v2 certification
+  refuses incomplete coverage.
+- The dependency scan reads PEP 621 project dependencies and matches locks to
+  their ecosystem. SHIELD-002 and SHIELD-036 use value flow to distinguish
+  evidence from unrelated calls and formatting.
+- Repeated Python framework probes and binding analysis for identical source
+  inputs share work within one scan.
+- The Action preserves paths as individual arguments and exposes a fresh SARIF
+  result per invocation. The Python SDK preserves async tools and redacts
+  resolved returns. The wheel workflow verifies installed artifacts before upload.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

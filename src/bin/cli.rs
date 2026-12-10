@@ -91,6 +91,10 @@ enum Commands {
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
 
+        /// Write versioned scan status to a new JSON file
+        #[arg(long, value_name = "PATH")]
+        status_file: Option<PathBuf>,
+
         /// Skip test files (test/, tests/, __tests__/, *.test.ts, *.spec.ts, etc.)
         #[arg(long)]
         ignore_tests: bool,
@@ -120,6 +124,10 @@ enum Commands {
         /// This is console-only so JSON, SARIF, and HTML output contracts stay stable.
         #[arg(long)]
         explain: bool,
+
+        /// Fail the scan when unexpected gaps prevent complete coverage
+        #[arg(long)]
+        require_complete_coverage: bool,
 
         /// Add an experimental informational risk index (console or JSON only)
         #[arg(long)]
@@ -272,7 +280,7 @@ enum Commands {
 
     /// Automatically fix deterministic security issues (unsafe deserializers, unpinned dependencies)
     Fix {
-        /// Path to the extension directory or file
+        /// Path to the extension directory or to the only file to modify
         #[arg(default_value = ".")]
         path: PathBuf,
 
@@ -283,6 +291,34 @@ enum Commands {
         /// Limit fixes to specific rule IDs (e.g., SHIELD-016, SHIELD-009)
         #[arg(long, value_name = "RULE")]
         rules: Vec<String>,
+
+        /// Fix the finding with this fingerprint in the selected file
+        #[arg(long, value_name = "SHA256", value_parser = fix::parse_fingerprint)]
+        fingerprint: Option<String>,
+
+        /// Require the selected finding to still be on this 1-based line
+        #[arg(long, value_name = "LINE", requires = "fingerprint")]
+        line: Option<std::num::NonZeroUsize>,
+
+        /// Directory used for the original scan (defaults to the file's parent)
+        #[arg(long, value_name = "DIR", requires = "fingerprint")]
+        scan_root: Option<PathBuf>,
+
+        /// Configuration file used for the original scan
+        #[arg(long, value_name = "PATH", requires = "fingerprint")]
+        config: Option<PathBuf>,
+
+        /// Directory containing custom rules used for the original scan
+        #[arg(long, value_name = "DIR", requires = "fingerprint")]
+        rules_dir: Option<PathBuf>,
+
+        /// Exclude test files when revalidating the selected finding
+        #[arg(long, requires = "fingerprint")]
+        ignore_tests: bool,
+
+        /// Omit findings recorded in the original scan's baseline
+        #[arg(long, value_name = "PATH", requires = "fingerprint")]
+        baseline: Option<PathBuf>,
     },
 
     /// Generate a DSSE attestation envelope for scan results
@@ -388,6 +424,7 @@ fn main() {
             format,
             fail_on,
             output,
+            status_file,
             ignore_tests,
             baseline,
             include: include_patterns,
@@ -395,6 +432,7 @@ fn main() {
             write_baseline,
             emit_egress_policy,
             explain,
+            require_complete_coverage,
             experimental_risk,
             rules_dir,
             trust_target_config,
@@ -404,6 +442,7 @@ fn main() {
             format_str: format,
             fail_on_str: fail_on,
             output_path: output,
+            status_path: status_file,
             ignore_tests,
             baseline_path: baseline,
             include_patterns,
@@ -411,6 +450,7 @@ fn main() {
             write_baseline_path: write_baseline,
             emit_egress_policy_path: emit_egress_policy,
             explain,
+            require_complete_coverage,
             experimental_risk,
             rules_dir,
             trust_target_config,
@@ -461,10 +501,27 @@ fn main() {
             path,
             dry_run,
             rules,
+            fingerprint,
+            line,
+            scan_root,
+            config,
+            rules_dir,
+            ignore_tests,
+            baseline,
         } => fix::cmd_fix(fix::FixArgs {
             path,
             dry_run,
             rules,
+            fingerprint,
+            expected_line: line.map(std::num::NonZeroUsize::get),
+            scan_root,
+            baseline_path: baseline,
+            scan_options: agentshield::ScanOptions {
+                config_path: config,
+                custom_rules_dir: rules_dir,
+                ignore_tests,
+                ..Default::default()
+            },
         }),
         #[cfg(feature = "runtime-guard")]
         Commands::Guard {

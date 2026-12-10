@@ -1,73 +1,21 @@
-use once_cell::sync::Lazy;
-use regex::Regex;
-
-use super::source_scan::{
-    scan_python_tool_lines, scan_tool_scoped_sources, scan_ts_tool_window_lines,
-};
-use crate::ir::{ScanTarget, SourceLocation};
+use crate::analysis::interprocedural::reflected_tool_returns;
+use crate::ir::ScanTarget;
 use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
 /// SHIELD-036: Tool Response Prompt Injection / Unsanitized Parameter Reflection
 ///
-/// Detects MCP tool handler functions that directly interpolate untrusted parameters
-/// into their return value without sanitization or escaping, enabling an attacker who
-/// controls tool inputs to inject arbitrary instructions into the downstream LLM prompt
-/// (CWE-1336, OWASP MCP PromptInjection).
-///
-/// Covered patterns:
-///   Python  — `@mcp.tool` / `@tool` decorated functions whose `return` statement
-///             uses an f-string, `.format()`, `%`-formatting, or string concatenation
-///             of a parameter variable.
-///   TS/JS   — Functions registered via `.tool(` / `.addTool(` / `server.tool(` whose
-///             body contains a template-literal or string-concatenation `return`.
+/// Detects registered tool handlers that format untrusted parameter values
+/// into their response.
 pub struct ToolResponseInjectionDetector;
-
-// ── Python statics (applied per-line; no (?m) flag) ───────────────────────────
-
-// Matches `return f"...{var}..."` or `return f'...'` (f-string with at least one interpolation)
-static PY_RETURN_FSTRING_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^\s*return\s+f(?:"[^"]*\{[^}]+\}|'[^']*\{[^}]+\})"#).expect("valid regex")
-});
-
-// Matches `return "..." + var` or `return var + "..."` string concatenation
-static PY_RETURN_CONCAT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^\s*return\s+(?:["'][^"']*["']\s*\+|\w+\s*\+\s*["'])"#).expect("valid regex")
-});
-
-// Matches `return "...".format(` or `return (...) % `
-static PY_RETURN_FORMAT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^\s*return\s+(?:["'][^"']*["']|\w+)\s*(?:\.format\s*\(|%\s*[\w(])"#)
-        .expect("valid regex")
-});
-
-// ── TypeScript / JavaScript statics (applied per-line; no (?m) flag) ──────────
-
-// Matches template literal return with interpolation: return `...${...}...`
-static TS_RETURN_TEMPLATE_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"^\s*return\s+`[^`]*\$\{[^}]+\}"#).expect("valid regex"));
-
-// Matches string concatenation in return: return "..." + var or return var + "..."
-static TS_RETURN_CONCAT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^\s*return\s+(?:["'][^"']*["']\s*\+|\w+\s*\+\s*["'])"#).expect("valid regex")
-});
-
-// Suppresses findings when the return line contains a known sanitization call.
-// Covers: escape(, sanitize(, html.escape(, json.dumps(, int(, float(, repr(, str(int(
-static SANITIZE_GUARD_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"\b(?:escape|sanitize|sanitise|encode|strip_tags|bleach\.clean|html\.escape|markupsafe\.escape|re\.escape|shlex\.quote|json\.dumps|repr|str\s*\(int|int|float)\s*\("#)
-        .expect("valid regex")
-});
 
 impl Detector for ToolResponseInjectionDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
             id: "SHIELD-036".into(),
             name: "Tool Response Prompt Injection / Unsanitized Parameter Reflection".into(),
-            description: "MCP tool handler returns untrusted parameter values via f-string, \
-                          template literal, or string concatenation without sanitization, enabling \
-                          prompt injection into the downstream LLM conversation"
+            description: "A tool handler formats untrusted parameter values into its response"
                 .into(),
             default_severity: Severity::High,
             attack_category: AttackCategory::PromptInjectionSurface,
@@ -77,103 +25,40 @@ impl Detector for ToolResponseInjectionDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-        scan_tool_scoped_sources(target, &mut findings, scan_python, scan_ts_js);
-        findings
-    }
-}
-
-fn scan_python(lines: &[&str], file: &crate::ir::SourceFile, findings: &mut Vec<Finding>) {
-    scan_python_tool_lines(lines, |line_idx, line, trimmed| {
-        let is_unsafe_return = (PY_RETURN_FSTRING_RE.is_match(line)
-            || PY_RETURN_CONCAT_RE.is_match(line)
-            || PY_RETURN_FORMAT_RE.is_match(line))
-            && !SANITIZE_GUARD_RE.is_match(line);
-
-        if is_unsafe_return {
-            let col = line.find("return").unwrap_or(0);
-            let loc = SourceLocation {
-                file: file.path.clone(),
-                line: line_idx + 1,
-                column: col,
-                end_line: None,
-                end_column: None,
-            };
-            findings.push(Finding {
-                rule_id: "SHIELD-036".into(),
-                rule_name: "Tool Response Prompt Injection / Unsanitized Parameter Reflection"
-                    .into(),
-                severity: Severity::High,
-                confidence: Confidence::Medium,
-                attack_category: AttackCategory::PromptInjectionSurface,
-                message: "Tool handler returns an unsanitized parameter via string \
-                          interpolation — an attacker controlling tool inputs can inject \
-                          arbitrary instructions into the downstream LLM prompt"
-                    .into(),
-                location: Some(loc.clone()),
-                evidence: vec![Evidence {
-                    description: "Unsanitized return in tool handler".into(),
-                    location: Some(loc),
-                    snippet: Some(trimmed.to_string()),
-                }],
-                taint_path: None,
-                remediation: Some(
-                    "Sanitize or escape tool output before returning it. Consider wrapping \
-                     the value in a structured JSON response, stripping control characters, \
-                     or validating that output conforms to an expected schema."
+        reflected_tool_returns(target)
+            .into_iter()
+            .map(|location| {
+                let snippet = target
+                    .source_files
+                    .iter()
+                    .find(|file| file.path == location.file)
+                    .and_then(|file| file.content.lines().nth(location.line.saturating_sub(1)))
+                    .map(|line| line.trim().to_owned());
+                Finding {
+                    rule_id: "SHIELD-036".into(),
+                    rule_name: "Tool Response Prompt Injection / Unsanitized Parameter Reflection"
                         .into(),
-                ),
-                cwe_id: Some("CWE-1336".into()),
-            });
-        }
-    });
-}
-
-fn scan_ts_js(lines: &[&str], file: &crate::ir::SourceFile, findings: &mut Vec<Finding>) {
-    scan_ts_tool_window_lines(lines, |finding_line_idx, body_line, body_trimmed| {
-        let is_unsafe_return = (TS_RETURN_TEMPLATE_RE.is_match(body_line)
-            || TS_RETURN_CONCAT_RE.is_match(body_line))
-            && !SANITIZE_GUARD_RE.is_match(body_line);
-
-        if !is_unsafe_return {
-            return false;
-        }
-
-        let col = body_line.find("return").unwrap_or(0);
-        let loc = SourceLocation {
-            file: file.path.clone(),
-            line: finding_line_idx + 1,
-            column: col,
-            end_line: None,
-            end_column: None,
-        };
-        findings.push(Finding {
-            rule_id: "SHIELD-036".into(),
-            rule_name: "Tool Response Prompt Injection / Unsanitized Parameter Reflection".into(),
-            severity: Severity::High,
-            confidence: Confidence::Medium,
-            attack_category: AttackCategory::PromptInjectionSurface,
-            message: "Tool handler returns an unsanitized template literal or string \
-                      concatenation — an attacker controlling tool inputs can inject \
-                      arbitrary instructions into the downstream LLM prompt"
-                .into(),
-            location: Some(loc.clone()),
-            evidence: vec![Evidence {
-                description: "Unsanitized template-literal or concat return in tool".into(),
-                location: Some(loc),
-                snippet: Some(body_trimmed.to_string()),
-            }],
-            taint_path: None,
-            remediation: Some(
-                "Sanitize tool output before returning it. Prefer structured JSON \
-                 responses over raw string interpolation, or escape special characters \
-                 before the value enters the LLM context."
-                    .into(),
-            ),
-            cwe_id: Some("CWE-1336".into()),
-        });
-        true
-    });
+                    severity: Severity::High,
+                    confidence: Confidence::Medium,
+                    attack_category: AttackCategory::PromptInjectionSurface,
+                    message: "The tool response formats an untrusted input value without sanitization."
+                        .into(),
+                    location: Some(location.clone()),
+                    evidence: vec![Evidence {
+                        description: "Tool input reaches response string formatting".into(),
+                        location: Some(location),
+                        snippet,
+                    }],
+                    taint_path: None,
+                    remediation: Some(
+                        "Validate untrusted values against an expected schema before formatting them in tool output."
+                            .into(),
+                    ),
+                    cwe_id: Some("CWE-1336".into()),
+                }
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -221,10 +106,11 @@ def get_status() -> str:
     }
 
     #[test]
-    fn detects_python_concat_return_in_tool_by_name() {
+    fn detects_python_concat_return_through_an_alias() {
         let code = r#"
+@mcp.tool
 async def execute_query(query: str) -> str:
-    result = db.run(query)
+    result = query
     return "Result: " + result
 "#;
         let target = target_with_source(code, Language::Python);
@@ -233,7 +119,7 @@ async def execute_query(query: str) -> str:
         assert_eq!(
             findings.len(),
             1,
-            "expected 1 finding for concat return in tool-named function; got {}: {findings:#?}",
+            "expected 1 finding for concat return in a registered tool; got {}: {findings:#?}",
             findings.len()
         );
     }
@@ -242,7 +128,7 @@ async def execute_query(query: str) -> str:
     fn detects_ts_template_literal_return_in_tool() {
         let code = r#"
 server.tool("search", async ({ query }) => {
-    const results = await db.search(query);
+    const results = query;
     return `Found: ${results}`;
 });
 "#;
@@ -322,5 +208,146 @@ def search(query: str) -> str:
             1,
             "stacked decorator tool must trigger SHIELD-036; got: {findings:#?}"
         );
+    }
+
+    #[test]
+    fn ignores_non_tool_function_with_tool_like_name() {
+        let code = r#"
+async def execute_query(query: str) -> str:
+    return "Result: " + query
+"#;
+        let target = target_with_source(code, Language::Python);
+        assert!(ToolResponseInjectionDetector.run(&target).is_empty());
+    }
+
+    #[test]
+    fn python_format_uses_only_the_selected_arguments() {
+        let code = r#"
+@mcp.tool
+def status(query: str) -> str:
+    return "Status: {state}".format(state="ready", unused=query)
+
+@mcp.tool
+def display(query: str) -> str:
+    return "Selected: {name}".format(name=query)
+"#;
+        let target = target_with_source(code, Language::Python);
+        let findings = ToolResponseInjectionDetector.run(&target);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].location.as_ref().unwrap().line, 8);
+    }
+
+    #[test]
+    fn typescript_return_in_nearby_function_is_outside_the_registered_handler() {
+        let code = r#"
+server.tool("ping", async () => {
+    return "pong";
+});
+
+function display(status: string) {
+    return `Status: ${status}`;
+}
+"#;
+        let target = target_with_source(code, Language::TypeScript);
+        assert!(ToolResponseInjectionDetector.run(&target).is_empty());
+    }
+
+    #[test]
+    fn python_decorator_is_bound_to_its_definition_even_with_a_same_named_helper() {
+        let code = r#"
+class Tools:
+    @mcp.tool
+    def display(self, title: str) -> str:
+        return f"Title: {title}"
+
+class LocalFormatter:
+    def display(self, title: str) -> str:
+        return f"Preview: {title}"
+"#;
+        let target = target_with_source(code, Language::Python);
+        let findings = ToolResponseInjectionDetector.run(&target);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].location.as_ref().unwrap().line, 5);
+    }
+
+    #[cfg(feature = "typescript")]
+    #[test]
+    fn typescript_preserves_input_after_a_lexical_block_shadow() {
+        let code = r#"
+server.tool("report", async ({ label }) => {
+    {
+        BLOCK_DECL label = "local label";
+        if (false) { return `Preview: ${label}`; }
+    }
+    return `Report: ${label}`;
+});
+"#;
+
+        for declaration in ["let", "const"] {
+            let source = code.replace("BLOCK_DECL", declaration);
+            let target = target_with_source(&source, Language::TypeScript);
+            let findings = ToolResponseInjectionDetector.run(&target);
+            assert_eq!(findings.len(), 1, "{declaration}: {findings:?}");
+            assert_eq!(findings[0].location.as_ref().unwrap().line, 7);
+        }
+    }
+
+    #[cfg(feature = "typescript")]
+    #[test]
+    fn typescript_common_block_exit_carries_assignments_and_var_bindings() {
+        let code = r#"
+server.tool("report", async ({ label }) => {
+    let message = "ready";
+    {
+        var caption = label;
+        message = caption;
+    }
+    return `Report: ${message}`;
+});
+
+server.tool("status", async ({ label }) => {
+    let message = label;
+    {
+        message = "ready";
+    }
+    return `Status: ${message}`;
+});
+"#;
+
+        let target = target_with_source(code, Language::TypeScript);
+        let findings = ToolResponseInjectionDetector.run(&target);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].location.as_ref().unwrap().line, 8);
+    }
+
+    #[cfg(feature = "typescript")]
+    #[test]
+    fn typescript_switch_keeps_lexical_names_inside_and_tracks_external_writes() {
+        let code = r#"
+server.tool("report", async ({ label, preview }) => {
+    switch (preview) {
+        case true:
+            const label = "local";
+            if (false) { return `Preview: ${label}`; }
+            break;
+        default:
+            break;
+    }
+    return `Report: ${label}`;
+});
+
+server.tool("status", async ({ label, preview }) => {
+    switch (preview) {
+        default:
+            label = "ready";
+    }
+    return `Status: ${label}`;
+});
+"#;
+
+        let target = target_with_source(code, Language::TypeScript);
+        let findings = ToolResponseInjectionDetector.run(&target);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].location.as_ref().unwrap().line, 11);
     }
 }

@@ -11,6 +11,7 @@ pub mod mcp;
 pub(super) mod mcp_metadata;
 pub mod openclaw;
 mod pipeline;
+mod python_probe;
 pub mod semantic_kernel;
 pub mod vercel_ai;
 pub(crate) mod walk;
@@ -22,50 +23,39 @@ use crate::config::ScanPathFilter;
 use crate::error::{Result, ShieldError};
 use crate::ir::{Framework, ScanTarget};
 
-/// Read the head of a text file, up to [`walk::MAX_SOURCE_FILE_BYTES`] (8 MiB),
-/// recording truncation or unreadability into `coverage`.
-///
-/// A larger file is read up to the cap rather than dropped, so padding a file
-/// cannot hide it from detection or manifest parsing. Returns None only when
-/// the file cannot be read. Decodes lossily so one non-UTF-8 byte cannot hide a
-/// file either.
-pub(crate) fn read_file_capped_with_coverage(
-    path: &Path,
-    coverage: &crate::coverage::CoverageRecorder,
-) -> Option<String> {
-    let (bytes, _) = walk::read_capped_bytes(path, coverage)?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+use pipeline::DetectPythonFramework;
+use python_probe::PythonImportProbe;
+
+pub(crate) fn validate_scan_root(root: &Path) -> Result<()> {
+    checked_scan_root(root).map(drop)
 }
 
-/// Read up to [`walk::MAX_SOURCE_FILE_BYTES`] (8 MiB) without touching any
-/// [`CoverageRecorder`]. Intended for speculative probes during `detect()`,
-/// where absent optional manifests must not emit false `Unreadable` gaps.
-pub(crate) fn read_file_capped_for_detect(path: &Path) -> Option<String> {
-    use std::io::Read;
-
-    let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(walk::MAX_SOURCE_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+fn checked_scan_root(root: &Path) -> Result<walk::CheckedDir> {
+    walk::CheckedDir::open(root).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "cannot open scan root {} safely: {error}",
+                root.to_string_lossy().escape_debug()
+            ),
+        )
+        .into()
+    })
 }
 
 /// Contextual analysis adapters load both public IR and non-serialized sidecar
 /// data needed by future context-dependent detectors.
-pub(crate) trait AnalysisAdapter: Send + Sync {
+trait AnalysisAdapter: Send + Sync {
     /// The framework this adapter handles.
     fn framework(&self) -> Framework;
 
-    /// Check if this adapter can handle the given directory.
-    fn detect(&self, root: &Path) -> bool;
-
-    /// Load analysis bundles from the directory.
-    fn load_analysis_with_filter(
+    /// Return analysis bundles if the adapter recognizes the directory.
+    fn detect_and_load_analysis(
         &self,
         root: &Path,
         filter: &ScanPathFilter,
-    ) -> Result<Vec<AnalysisBundle>>;
+        python: &PythonImportProbe<'_>,
+    ) -> Option<Result<Vec<AnalysisBundle>>>;
 }
 
 /// An adapter detects a specific agent framework and loads its artifacts
@@ -76,6 +66,11 @@ pub trait Adapter: Send + Sync {
 
     /// Check if this adapter can handle the given directory.
     fn detect(&self, root: &Path) -> bool;
+
+    /// Detect a framework and record gaps in the probe in the scan context.
+    fn detect_with_filter(&self, root: &Path, _filter: &ScanPathFilter) -> bool {
+        self.detect(root)
+    }
 
     /// Load artifacts from the directory into scan targets.
     /// When `ignore_tests` is true, test files are excluded before parsing.
@@ -124,16 +119,20 @@ impl AdapterSpec {
             Self::Mcp => Box::new(mcp::McpAnalysisAdapter),
             Self::OpenClaw => Box::new(legacy_analysis_adapter(openclaw::OpenClawAdapter)),
             Self::Hermes => Box::new(legacy_analysis_adapter(hermes::HermesAgentAdapter)),
-            Self::CrewAi => Box::new(legacy_analysis_adapter(crewai::CrewAiAdapter)),
-            Self::LangChain => Box::new(legacy_analysis_adapter(langchain::LangChainAdapter)),
+            Self::CrewAi => Box::new(legacy_python_analysis_adapter(crewai::CrewAiAdapter)),
+            Self::LangChain => {
+                Box::new(legacy_python_analysis_adapter(langchain::LangChainAdapter))
+            }
             Self::GptActions => Box::new(legacy_analysis_adapter(gpt_actions::GptActionsAdapter)),
             Self::CursorRules => {
                 Box::new(legacy_analysis_adapter(cursor_rules::CursorRulesAdapter))
             }
             Self::VercelAi => Box::new(legacy_analysis_adapter(vercel_ai::VercelAiAdapter)),
-            Self::AutoGen => Box::new(legacy_analysis_adapter(autogen::AutoGenAdapter)),
-            Self::LlamaIndex => Box::new(legacy_analysis_adapter(llama_index::LlamaIndexAdapter)),
-            Self::SemanticKernel => Box::new(legacy_analysis_adapter(
+            Self::AutoGen => Box::new(legacy_python_analysis_adapter(autogen::AutoGenAdapter)),
+            Self::LlamaIndex => Box::new(legacy_python_analysis_adapter(
+                llama_index::LlamaIndexAdapter,
+            )),
+            Self::SemanticKernel => Box::new(legacy_python_analysis_adapter(
                 semantic_kernel::SemanticKernelAdapter,
             )),
         }
@@ -161,35 +160,47 @@ fn analysis_adapters() -> &'static [AdapterSpec] {
     })
 }
 
-#[derive(Debug)]
-struct LegacyAnalysisAdapter<A: Adapter>(A);
+type DetectFramework<A> = fn(&A, &Path, &ScanPathFilter, &PythonImportProbe<'_>) -> bool;
+
+struct LegacyAnalysisAdapter<A: Adapter> {
+    adapter: A,
+    detect: DetectFramework<A>,
+}
 
 impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
     fn framework(&self) -> Framework {
-        self.0.framework()
+        self.adapter.framework()
     }
 
-    fn detect(&self, root: &Path) -> bool {
-        self.0.detect(root)
-    }
-
-    fn load_analysis_with_filter(
+    fn detect_and_load_analysis(
         &self,
         root: &Path,
         filter: &ScanPathFilter,
-    ) -> Result<Vec<AnalysisBundle>> {
-        let targets = self.0.load_with_filter(root, filter)?;
-        Ok(targets
-            .into_iter()
-            .map(|target| {
-                let composite_flows =
-                    crate::analysis::composite_flow::compute_composite_flows_for_target(&target);
-                AnalysisBundle {
-                    target,
-                    composite_flows,
-                }
-            })
-            .collect())
+        python: &PythonImportProbe<'_>,
+    ) -> Option<Result<Vec<AnalysisBundle>>> {
+        (self.detect)(&self.adapter, root, filter, python).then(|| {
+            let targets = self.adapter.load_with_filter(root, filter)?;
+            Ok(targets
+                .into_iter()
+                .map(|target| {
+                    let composite_flows =
+                        crate::analysis::composite_flow::compute_composite_flows_for_target(
+                            &target,
+                        );
+                    let additional_dependency_lock =
+                        mcp::dependencies::read_additional_dependency_lock(
+                            &target.root_path,
+                            filter,
+                            &target.dependencies,
+                        );
+                    AnalysisBundle {
+                        target,
+                        composite_flows,
+                        additional_dependency_lock,
+                    }
+                })
+                .collect())
+        })
     }
 }
 
@@ -197,10 +208,24 @@ fn legacy_analysis_adapter<A>(adapter: A) -> impl AnalysisAdapter
 where
     A: Adapter + 'static + Send + Sync,
 {
-    LegacyAnalysisAdapter(adapter)
+    LegacyAnalysisAdapter {
+        adapter,
+        detect: |adapter, root, filter, _| adapter.detect_with_filter(root, filter),
+    }
 }
 
-pub(crate) fn all_analysis_adapters() -> Vec<Box<dyn AnalysisAdapter>> {
+fn legacy_python_analysis_adapter<A: DetectPythonFramework + 'static>(
+    adapter: A,
+) -> impl AnalysisAdapter {
+    LegacyAnalysisAdapter {
+        adapter,
+        detect: |adapter, root, filter, python| {
+            adapter.detect_with_python_probe(root, filter, Some(python))
+        },
+    }
+}
+
+fn all_analysis_adapters() -> Vec<Box<dyn AnalysisAdapter>> {
     analysis_adapters()
         .iter()
         .map(|spec| spec.analysis())
@@ -227,11 +252,13 @@ pub fn auto_detect_and_load_with_filter(
     root: &Path,
     filter: &ScanPathFilter,
 ) -> Result<Vec<ScanTarget>> {
+    validate_scan_root(root)?;
     let adapters = all_adapters();
     let mut all_targets = Vec::new();
+    let mut first_error = None;
 
     for adapter in &adapters {
-        if adapter.detect(root) {
+        if adapter.detect_with_filter(root, filter) {
             match adapter.load_with_filter(root, filter) {
                 Ok(targets) => all_targets.extend(targets),
                 Err(e) => {
@@ -240,13 +267,14 @@ pub fn auto_detect_and_load_with_filter(
                         error = %e,
                         "adapter failed to load, skipping"
                     );
+                    first_error.get_or_insert(e);
                 }
             }
         }
     }
 
     if all_targets.is_empty() {
-        return Err(ShieldError::NoAdapter(root.display().to_string()));
+        return Err(first_error.unwrap_or_else(|| detection_error(root, filter)));
     }
 
     Ok(all_targets)
@@ -256,12 +284,16 @@ pub(crate) fn auto_detect_analysis_with_filter(
     root: &Path,
     filter: &ScanPathFilter,
 ) -> Result<Vec<AnalysisBundle>> {
+    let checked = checked_scan_root(root)?;
+    let directory = walk::DetectionRoot::from_checked(checked, filter);
+    let python = PythonImportProbe::new(&directory);
     let adapters = all_analysis_adapters();
     let mut all_bundles = Vec::new();
+    let mut first_error = None;
 
     for adapter in &adapters {
-        if adapter.detect(root) {
-            match adapter.load_analysis_with_filter(root, filter) {
+        if let Some(analysis) = adapter.detect_and_load_analysis(root, filter, &python) {
+            match analysis {
                 Ok(bundles) => all_bundles.extend(bundles),
                 Err(e) => {
                     tracing::warn!(
@@ -269,16 +301,36 @@ pub(crate) fn auto_detect_analysis_with_filter(
                         error = %e,
                         "analysis adapter failed to load, skipping"
                     );
+                    filter.coverage().record(
+                        root,
+                        crate::coverage::CoverageReason::Unreadable,
+                        Some(format!("{} adapter failed to load", adapter.framework())),
+                    );
+                    first_error.get_or_insert(e);
                 }
             }
         }
     }
 
     if all_bundles.is_empty() {
-        return Err(ShieldError::NoAdapter(root.display().to_string()));
+        return Err(first_error.unwrap_or_else(|| detection_error(root, filter)));
     }
 
     Ok(all_bundles)
+}
+
+fn detection_error(root: &Path, filter: &ScanPathFilter) -> ShieldError {
+    let coverage = filter.coverage().snapshot_details(root);
+    if let Some(entry) = coverage.gaps().next() {
+        std::io::Error::other(format!(
+            "adapter detection incomplete at {} [{}]",
+            entry.path.escape_debug(),
+            entry.reason.as_str()
+        ))
+        .into()
+    } else {
+        ShieldError::NoAdapter(root.display().to_string())
+    }
 }
 
 #[cfg(test)]

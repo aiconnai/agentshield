@@ -1,10 +1,12 @@
+import { dirname } from "path";
 import * as vscode from "vscode";
-import { runScan, runFix, runSuppress } from "./scanner";
-import { updateDiagnostics } from "./diagnostics";
+import { readCliVersion, runScan, runFix, runSuppress } from "./scanner";
+import { diagnosticContext, updateDiagnostics } from "./diagnostics";
 import { AgentShieldCodeActionProvider } from "./codeActions";
 
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
-let isScanning = false;
+let activeScanChanges: Set<string> | undefined;
+let rescanPending = false;
 
 export function activate(context: vscode.ExtensionContext): void {
   const diagnostics = vscode.languages.createDiagnosticCollection("agentshield");
@@ -14,6 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
     100
   );
   statusBar.command = "agentshield.scan";
+  statusBar.text = "$(shield) AgentShield";
   statusBar.show();
 
   context.subscriptions.push(diagnostics, output, statusBar);
@@ -27,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
     { scheme: "file", language: "yaml" },
     { scheme: "file", language: "toml" },
     { scheme: "file", language: "markdown" },
+    { scheme: "file", pattern: "**/{requirements.txt,*.requirements.txt}" },
   ];
 
   context.subscriptions.push(
@@ -55,12 +59,12 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const workspacePath = workspaceFolders[0].uri.fsPath;
       vscode.window.showInformationMessage("AgentShield: Running automated remediation...");
-      const success = await runFix(workspacePath, output);
-      if (success) {
+      const result = await runFix(workspacePath, output);
+      if (result.success) {
         vscode.window.showInformationMessage("AgentShield: Remediation completed.");
         await scan(diagnostics, output, statusBar);
       } else {
-        vscode.window.showErrorMessage("AgentShield: Remediation failed — check Output panel.");
+        vscode.window.showErrorMessage(`AgentShield: ${result.message}`);
       }
     })
   );
@@ -69,21 +73,49 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "agentshield.fixFinding",
-      async (filePath: string, ruleId: string) => {
-        const workspaceFolders = vscode.workspace.workspaceFolders;
-        const workspacePath = workspaceFolders && workspaceFolders.length > 0
-          ? workspaceFolders[0].uri.fsPath
-          : filePath;
+      async (filePath: string, diagnosticId: number) => {
+        const document = vscode.workspace.textDocuments.find((doc) =>
+          doc.uri.scheme === "file" && doc.uri.fsPath === filePath
+        );
+        if (document?.isDirty) {
+          vscode.window.showErrorMessage(
+            "AgentShield: Save the file and rescan before applying a fix."
+          );
+          return;
+        }
+        const entry = document && diagnostics.get(document.uri)
+          ?.map((diagnostic) => diagnosticContext.get(diagnostic))
+          .find((candidate) => candidate?.id === diagnosticId);
+        if (
+          !entry?.finding.fingerprint
+          || !entry.finding.location
+          || entry.revision?.document !== document
+          || entry.revision?.version !== document?.version
+        ) {
+          vscode.window.showErrorMessage("AgentShield: Rescan and select a current finding.");
+          return;
+        }
 
-        const success = await runFix(workspacePath, output, filePath, ruleId);
-        if (success) {
+        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? dirname(filePath);
+        const { rule_id: ruleId, fingerprint, location: { line } } = entry.finding;
+        const result = await runFix(workspacePath, output, { filePath, ruleId, fingerprint, line });
+        if (result.success) {
           vscode.window.showInformationMessage(`AgentShield: Applied fix for ${ruleId}.`);
           await scan(diagnostics, output, statusBar);
         } else {
-          vscode.window.showErrorMessage(`AgentShield: Failed to apply fix for ${ruleId}.`);
+          vscode.window.showErrorMessage(`AgentShield: ${result.message}`);
         }
       }
     )
+  );
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+      if (document.uri.scheme === "file" && contentChanges.length > 0) {
+        diagnostics.delete(document.uri);
+        activeScanChanges?.add(document.uri.fsPath);
+      }
+    })
   );
 
   // Command: suppress finding
@@ -161,10 +193,16 @@ async function scan(
     return;
   }
 
-  if (isScanning) {
+  if (activeScanChanges) {
+    rescanPending = true;
     return;
   }
-  isScanning = true;
+  const openDocuments = vscode.workspace.textDocuments.filter((document) => document.uri.scheme === "file");
+  const scannedVersions = new Map(openDocuments.map((document) => [document, document.version]));
+  const changedFiles = new Set(openDocuments
+    .filter((document) => document.isDirty)
+    .map((document) => document.uri.fsPath));
+  activeScanChanges = changedFiles;
 
   const workspacePath = workspaceFolders[0].uri.fsPath;
 
@@ -173,23 +211,28 @@ async function scan(
 
   try {
     const report = await runScan(workspacePath, output);
+    const version = report?.tool_version || (await readCliVersion(workspacePath, output));
+    const label = version ? `AgentShield ${version}` : "AgentShield";
+    if (report?.tool_version) {
+      output.appendLine(`AgentShield CLI: ${report.tool_version}`);
+    }
 
     if (!report) {
-      statusBar.text = "$(error) AgentShield";
+      statusBar.text = `$(error) ${label}`;
       statusBar.tooltip = "Scan failed — check Output panel";
       diagnostics.clear();
       return;
     }
 
-    updateDiagnostics(report, diagnostics, workspacePath);
+    updateDiagnostics(report, diagnostics, workspacePath, scannedVersions, changedFiles);
 
     const count = report.verdict.effective_findings;
     if (count === 0) {
-      statusBar.text = "$(check) AgentShield";
+      statusBar.text = `$(check) ${label}`;
       statusBar.tooltip = "No security findings";
       statusBar.color = undefined;
     } else {
-      statusBar.text = `$(warning) AgentShield: ${count} finding${count !== 1 ? "s" : ""}`;
+      statusBar.text = `$(warning) ${label}: ${count} finding${count !== 1 ? "s" : ""}`;
       statusBar.tooltip = `${count} security finding${count !== 1 ? "s" : ""} — click to rescan`;
       statusBar.color = new vscode.ThemeColor(
         report.verdict.pass
@@ -202,11 +245,16 @@ async function scan(
       `Scan complete: ${count} finding(s), verdict: ${report.verdict.pass ? "PASS" : "FAIL"}`
     );
   } finally {
-    isScanning = false;
+    activeScanChanges = undefined;
+    if (rescanPending) {
+      rescanPending = false;
+      await scan(diagnostics, output, statusBar);
+    }
   }
 }
 
 export function deactivate(): void {
+  rescanPending = false;
   if (scanTimer) {
     clearTimeout(scanTimer);
   }

@@ -8,7 +8,7 @@ use super::SourceLocation;
 pub struct DependencySurface {
     /// Parsed dependencies.
     pub dependencies: Vec<Dependency>,
-    /// Lockfile information.
+    /// Primary lockfile. In mixed projects an npm lockfile takes precedence here.
     pub lockfile: Option<LockfileInfo>,
     /// Issues found in dependency analysis.
     pub issues: Vec<DependencyIssue>,
@@ -17,6 +17,8 @@ pub struct DependencySurface {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Dependency {
     pub name: String,
+    /// The manifest version expression, including any extras and environment
+    /// marker for a dependency read from `pyproject.toml`.
     pub version_constraint: Option<String>,
     pub locked_version: Option<String>,
     pub locked_hash: Option<String>,
@@ -44,6 +46,15 @@ pub enum LockfileFormat {
     NpmLock,
     PnpmLock,
     YarnLock,
+}
+
+impl LockfileFormat {
+    pub(crate) const fn registry(self) -> &'static str {
+        match self {
+            Self::PipRequirements | Self::PipenvLock | Self::PoetryLock | Self::UvLock => "pypi",
+            Self::NpmLock | Self::PnpmLock | Self::YarnLock => "npm",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

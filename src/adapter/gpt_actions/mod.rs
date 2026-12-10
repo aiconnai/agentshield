@@ -17,8 +17,10 @@ use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
 
+use super::walk::{CheckedDir, DetectionRoot};
+
 pub(crate) use endpoints::{extract_openai_tools_json, extract_path_tools, extract_server_urls};
-pub(crate) use openapi::{
+use openapi::{
     OPENAI_TOOL_FILENAMES, OPENAPI_FILENAMES, collect_spec_source_files, has_plugin_manifest,
     parse_openapi_content,
 };
@@ -39,25 +41,30 @@ impl super::Adapter for GptActionsAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        let Some(directory) = DetectionRoot::open(root, filter) else {
+            return false;
+        };
         // Legacy plugin manifest at root or .well-known/
-        if has_plugin_manifest(root) {
+        if has_plugin_manifest(&directory) {
             return true;
         }
 
         // OpenAPI / Swagger specs
         for filename in OPENAPI_FILENAMES {
             let path = root.join(filename);
-            if path.exists() {
-                if let Some(content) = super::read_file_capped_for_detect(&path) {
-                    if content.contains("x-openai-")
-                        || content.contains("x-openai")
-                        || content.contains("\"openapi\"")
-                        || content.contains("openapi:")
-                        || content.contains("\"swagger\"")
-                        || content.contains("swagger:")
-                    {
-                        return true;
-                    }
+            if let Some(content) = directory.read(&path) {
+                if content.contains("x-openai-")
+                    || content.contains("x-openai")
+                    || content.contains("\"openapi\"")
+                    || content.contains("openapi:")
+                    || content.contains("\"swagger\"")
+                    || content.contains("swagger:")
+                {
+                    return true;
                 }
             }
         }
@@ -65,14 +72,12 @@ impl super::Adapter for GptActionsAdapter {
         // OpenAI tools/functions definitions
         for filename in OPENAI_TOOL_FILENAMES {
             let path = root.join(filename);
-            if path.exists() {
-                if let Some(content) = super::read_file_capped_for_detect(&path) {
-                    if content.contains("\"function\"")
-                        || content.contains("\"parameters\"")
-                        || content.contains("parameters:")
-                    {
-                        return true;
-                    }
+            if let Some(content) = directory.read(&path) {
+                if content.contains("\"function\"")
+                    || content.contains("\"parameters\"")
+                    || content.contains("parameters:")
+                {
+                    return true;
                 }
             }
         }
@@ -86,6 +91,7 @@ impl super::Adapter for GptActionsAdapter {
     }
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
+        let directory = CheckedDir::open(root)?;
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -94,7 +100,7 @@ impl super::Adapter for GptActionsAdapter {
         let mut tools: Vec<ToolSurface> = Vec::new();
         let mut execution = ExecutionSurface::default();
 
-        let source_files = collect_spec_source_files(root, filter);
+        let source_files = collect_spec_source_files(&directory, filter);
 
         // Find the OpenAPI spec (prefer openapi.json, then others) from already-collected source files
         let spec_file = OPENAPI_FILENAMES.iter().find_map(|filename| {

@@ -188,7 +188,12 @@ request. Batches follow the rules above.
 In transport mode, if an allowed request cannot be written to the downstream MCP
 server, the proxy returns JSON-RPC error `-32002` with message
 `Downstream MCP server unavailable` for that request instead of dropping it
-silently.
+silently. When the downstream process exits, the CLI finishes even if the
+client keeps stdin open. It gives in-flight replies up to one second to
+reach the client and reports an error if output is incomplete. Closing
+downstream stdout triggers closure of downstream stdin and gives the server
+up to 10 seconds to exit. The CLI preserves the downstream exit code when
+output completes and no requests were blocked.
 
 ### MCP Streamable HTTP & HTTP/SSE proxy
 
@@ -201,6 +206,11 @@ servers over both MCP Streamable HTTP (`/mcp`) and legacy HTTP+SSE (`/sse` +
 agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000 \
   [--allowed-origin <ORIGIN>] [--config .agentshield.toml] [--audit-log audit.jsonl]
 ```
+
+The upstream target must use `http://`. The guard validates the target before
+binding its listener. It preserves the client request path and query string.
+The upstream `Host` header uses the target authority, including a nondefault port
+and IPv6 brackets when present.
 
 Supported endpoints and methods:
 
@@ -243,6 +253,33 @@ Security and session controls:
   close-delimited) pass `data:` payloads through `redact_text` in real time,
   incrementing `redacted_events` in `/metrics` and stripping stale
   `Content-Length` headers on rewritten streams.
+
+The HTTP guard admits up to 64 concurrent connections. It has separate
+limits of 32 GET and 16 POST SSE slots. A GET reserves a slot before
+forwarding when it uses the legacy `/sse` endpoint or explicitly accepts
+`text/event-stream`. A POST reserves a slot before forwarding whenever
+its `Accept` header permits SSE or is absent. An ordinary response releases
+the reservation as soon as its headers arrive. The guard responds with
+`503 Service Unavailable` when a limit is reached.
+
+An HTTP request or response head has a 32 KiB total limit, an 8 KiB line limit
+and up to 128 header fields. The guard allows 10 seconds for a request or
+response head, 5 seconds total for upstream resolution and connect, and 30
+seconds to receive a request body of at most 10 MiB. Responses can keep
+transferring as long as data arrives within 30 seconds and the client keeps
+reading. The process permits up to 16 simultaneous system DNS queries. A
+query retains its slot until the OS resolver finishes, even if the guard has
+already returned a timeout to the client.
+
+SSE remains open between events. The guard bounds each SSE line to 1 MiB
+across HTTP chunk boundaries and each HTTP chunk to 16 MiB. It requests
+identity encoding so it can inspect SSE data. A successful legacy SSE
+response can declare `text/event-stream` or omit the media type. The guard
+responds with `502 Bad Gateway` if the upstream declares another type.
+When a client half-closes its connection, the guard uses SSE comments to
+check whether the client can still read. A failed write closes the upstream
+stream and releases its SSE slot. An MCP session can still be resumed or
+terminated after its SSE connection closes.
 
 Client compatibility matrix:
 

@@ -24,6 +24,8 @@ pub mod doctor;
 pub mod egress;
 pub mod error;
 pub mod fix;
+#[cfg(feature = "runtime")]
+mod http_transport;
 pub mod ir;
 pub mod output;
 pub mod parser;
@@ -182,12 +184,12 @@ pub fn scan_with_path_filter_overrides(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<ScanReport> {
-    scan_with_coverage(path, options, include_patterns, exclude_patterns).map(|(report, _)| report)
+    scan_with_coverage_details(path, options, include_patterns, exclude_patterns)
+        .map(|(report, _)| report)
 }
 
 /// Like [`scan_with_path_filter_overrides`], also returning the
-/// [`ScanCoverage`](coverage::ScanCoverage): the files and directories the file
-/// walker pruned, truncated or could not read.
+/// [`ScanCoverage`](coverage::ScanCoverage) in the original library API shape.
 ///
 /// Coverage is returned beside the report rather than inside it so
 /// [`ScanReport`] keeps its shape. Render it into the JSON report with
@@ -198,11 +200,22 @@ pub fn scan_with_coverage(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<(ScanReport, coverage::ScanCoverage)> {
+    scan_with_coverage_details(path, options, include_patterns, exclude_patterns)
+        .map(|(report, coverage)| (report, coverage.into()))
+}
+
+/// Scan with filesystem gaps, parser outcomes, and artifact reads.
+pub fn scan_with_coverage_details(
+    path: &Path,
+    options: &ScanOptions,
+    include_patterns: &[String],
+    exclude_patterns: &[String],
+) -> Result<(ScanReport, coverage::ScanCoverageDetails)> {
     let policy = resolve_scan_policy(path, options)?;
     if let Some(notice) = policy.ignored_notice() {
         tracing::info!("{notice}");
     }
-    scan_with_resolved_policy(path, options, policy, include_patterns, exclude_patterns)
+    scan_with_resolved_policy_details(path, options, policy, include_patterns, exclude_patterns)
 }
 
 /// Like [`scan_with_coverage`], using an already-resolved [`ResolvedPolicy`] so
@@ -214,6 +227,18 @@ pub fn scan_with_resolved_policy(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<(ScanReport, coverage::ScanCoverage)> {
+    scan_with_resolved_policy_details(path, options, policy, include_patterns, exclude_patterns)
+        .map(|(report, coverage)| (report, coverage.into()))
+}
+
+/// Scan with detailed coverage after the caller has resolved the policy.
+pub fn scan_with_resolved_policy_details(
+    path: &Path,
+    options: &ScanOptions,
+    policy: ResolvedPolicy,
+    include_patterns: &[String],
+    exclude_patterns: &[String],
+) -> Result<(ScanReport, coverage::ScanCoverageDetails)> {
     let rules_dir = policy.rules_dir;
     let rules_dir_explicit = policy.rules_dir_explicit;
     let mut config = policy.config;
@@ -237,10 +262,12 @@ pub fn scan_with_resolved_policy(
     let path_filter = ScanPathFilter::from_scan_config(&config.scan, ignore_tests)?;
     let path_filter_summary = path_filter.summary();
     let mut bundles = adapter::auto_detect_analysis_with_filter(path, &path_filter)?;
-    let coverage = path_filter.coverage().snapshot(path);
 
-    // Perform interprocedural call-graph taint propagation
-    crate::analysis::interprocedural::analyze_and_enrich_targets(&mut bundles);
+    crate::analysis::interprocedural::analyze_and_enrich_targets(
+        &mut bundles,
+        path_filter.coverage(),
+    );
+    let mut coverage = path_filter.coverage().snapshot_details(path);
 
     // Run detectors on all targets (built-in + custom)
     let mut engine = RuleEngine::new();
@@ -261,15 +288,35 @@ pub fn scan_with_resolved_policy(
             .unwrap_or_else(|| "unknown".into())
     };
 
+    coverage.lockfiles_detected = bundles
+        .iter()
+        .flat_map(|bundle| {
+            [
+                bundle.target.dependencies.lockfile.as_ref(),
+                bundle.additional_dependency_lock.as_ref(),
+            ]
+        })
+        .flatten()
+        .map(|lockfile| lockfile.path.as_path())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     let mut targets = Vec::with_capacity(bundles.len());
-    for bundle in &bundles {
+    for bundle in bundles {
         let input = crate::analysis::DetectionInput {
             target: &bundle.target,
             composite_flows: &bundle.composite_flows,
+            dependency_lock_context: Some(crate::analysis::DependencyLockContext {
+                additional_lock: bundle.additional_dependency_lock.as_ref(),
+            }),
         };
         all_findings.extend(engine.run_with_context(&input));
-        targets.push(bundle.target.clone());
+        targets.push(bundle.target);
     }
+    coverage.load_work.retained_source_bytes = targets
+        .iter()
+        .flat_map(|target| &target.source_files)
+        .map(|source| source.content.len() as u64)
+        .sum();
 
     // Canonicalize for stable fingerprints; fall back to the raw path on error.
     let scan_root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -303,6 +350,7 @@ pub fn scan_with_resolved_policy(
 /// target policy files that exist but were ignored; callers such as the CLI
 /// surface [`ResolvedPolicy::ignored_notice`] on stderr.
 pub fn resolve_scan_policy(path: &Path, options: &ScanOptions) -> Result<ResolvedPolicy> {
+    adapter::validate_scan_root(path)?;
     ResolvedPolicy::resolve(
         path,
         PolicySources {
@@ -325,13 +373,30 @@ pub fn render_report_with_coverage(
     format: OutputFormat,
     coverage: &coverage::ScanCoverage,
 ) -> Result<String> {
-    render_report_inner(report, format, Some(coverage))
+    render_report_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Legacy(coverage)),
+    )
+}
+
+/// Render a scan report with detailed coverage in JSON output.
+pub fn render_report_with_coverage_details(
+    report: &ScanReport,
+    format: OutputFormat,
+    coverage: &coverage::ScanCoverageDetails,
+) -> Result<String> {
+    render_report_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Detailed(coverage)),
+    )
 }
 
 fn render_report_inner(
     report: &ScanReport,
     format: OutputFormat,
-    coverage: Option<&coverage::ScanCoverage>,
+    coverage: Option<output::json::CoverageView<'_>>,
 ) -> Result<String> {
     if matches!(format, OutputFormat::Json) {
         // Use the fingerprints computed before policy filtering so occurrence
@@ -375,13 +440,30 @@ pub fn render_report_with_experimental_risk_and_coverage(
     format: OutputFormat,
     coverage: &coverage::ScanCoverage,
 ) -> Result<String> {
-    render_experimental_inner(report, format, Some(coverage))
+    render_experimental_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Legacy(coverage)),
+    )
+}
+
+/// Render the experimental risk report with detailed coverage in JSON output.
+pub fn render_report_with_experimental_risk_and_coverage_details(
+    report: &ScanReport,
+    format: OutputFormat,
+    coverage: &coverage::ScanCoverageDetails,
+) -> Result<String> {
+    render_experimental_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Detailed(coverage)),
+    )
 }
 
 fn render_experimental_inner(
     report: &ScanReport,
     format: OutputFormat,
-    coverage: Option<&coverage::ScanCoverage>,
+    coverage: Option<output::json::CoverageView<'_>>,
 ) -> Result<String> {
     if !matches!(format, OutputFormat::Console | OutputFormat::Json) {
         return Err(error::ShieldError::Config(

@@ -7,6 +7,9 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
+use super::pipeline::DetectPythonFramework;
+use super::python_probe::{LLAMA_INDEX_IMPORTS, PythonImportProbe};
+
 static LLAMA_FUNCTION_TOOL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)FunctionTool\.from_defaults\s*\(\s*(?:fn\s*=\s*)?(\w+)(?:[^\)]*?name\s*=\s*["'`]([^"'`]+)["'`])?(?:[^\)]*?description\s*=\s*["'`]([^"'`]+)["'`])?"#)
         .expect("static regex pattern is valid")
@@ -29,26 +32,39 @@ static LLAMA_DEF_DOC_RE: Lazy<Regex> = Lazy::new(|| {
 /// - Python files importing `from llama_index` or `import llama_index`
 pub struct LlamaIndexAdapter;
 
-impl super::Adapter for LlamaIndexAdapter {
-    fn framework(&self) -> Framework {
-        Framework::LlamaIndex
-    }
-
-    fn detect(&self, root: &Path) -> bool {
+impl DetectPythonFramework for LlamaIndexAdapter {
+    fn detect_with_python_probe(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool {
         super::pipeline::detect_python_framework(
             root,
+            filter,
             &["llama-index", "llama_index"],
             |trimmed| {
                 trimmed.starts_with("llama-index")
                     || trimmed.starts_with("llama_index")
                     || trimmed.starts_with("llama-index-core")
             },
-            &[
-                "from llama_index",
-                "import llama_index",
-                "from llama_index.core",
-            ],
+            LLAMA_INDEX_IMPORTS,
+            probe,
         )
+    }
+}
+
+impl super::Adapter for LlamaIndexAdapter {
+    fn framework(&self) -> Framework {
+        Framework::LlamaIndex
+    }
+
+    fn detect(&self, root: &Path) -> bool {
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        self.detect_with_python_probe(root, filter, None)
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {

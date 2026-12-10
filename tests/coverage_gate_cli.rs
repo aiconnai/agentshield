@@ -1,0 +1,139 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::tempdir;
+
+const SKILL_HEADER: &str =
+    "---\nname: format-dates\ndescription: Document local date formats.\n---\n";
+
+#[cfg(unix)]
+fn write_deep_test_source(test_dir: &Path) {
+    use std::io::Write;
+
+    use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
+
+    // Use one component at a time so macOS PATH_MAX does not limit the fixture.
+    let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut directory = open(test_dir, dir_flags, Mode::empty()).unwrap();
+    for _ in 0..512 {
+        mkdirat(&directory, "x", Mode::RWXU).unwrap();
+        directory = openat(&directory, "x", dir_flags, Mode::empty()).unwrap();
+    }
+    let source = openat(
+        &directory,
+        "catalog.py",
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .unwrap();
+    writeln!(fs::File::from(source), "LABEL = 'Example'").unwrap();
+}
+
+#[cfg(not(unix))]
+fn write_deep_test_source(test_dir: &Path) {
+    let mut directory = test_dir.to_path_buf();
+    for _ in 0..512 {
+        directory.push("x");
+        fs::create_dir(&directory).unwrap();
+    }
+    fs::write(directory.join("catalog.py"), "LABEL = 'Example'\n").unwrap();
+}
+
+#[test]
+fn complete_coverage_gate_rejects_truncated_input() {
+    let target = tempdir().unwrap();
+    let skill = target.path().join("SKILL.md");
+    let mut contents = String::from(SKILL_HEADER);
+    contents.push_str(&"This guide documents local dates.\n".repeat(260_000));
+    fs::write(skill, contents).unwrap();
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .arg("scan")
+        .arg(target.path())
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(scan.status.code(), Some(0), "{scan:?}");
+    let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(report["coverage"]["skipped"][0]["reason"], "truncated");
+
+    let report_path = target.path().join("coverage-report.json");
+    let status_path = target.path().join("coverage-status.json");
+    let strict_scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .arg("scan")
+        .arg(target.path())
+        .args(["--require-complete-coverage", "--output"])
+        .arg(&report_path)
+        .arg("--status-file")
+        .arg(&status_path)
+        .output()
+        .unwrap();
+    assert_eq!(strict_scan.status.code(), Some(2), "{strict_scan:?}");
+    let diagnostic = String::from_utf8_lossy(&strict_scan.stderr);
+    assert!(diagnostic.contains("coverage incomplete"), "{diagnostic}");
+    assert!(diagnostic.contains("SKILL.md"), "{diagnostic}");
+    assert!(!report_path.exists());
+    let status: serde_json::Value =
+        serde_json::from_slice(&fs::read(status_path).unwrap()).unwrap();
+    assert_eq!(status["outcome"], "scan_error");
+    assert_eq!(status["exit_code"], 2);
+}
+
+#[test]
+fn complete_coverage_gate_accepts_deliberate_pruning() {
+    let target = tempdir().unwrap();
+    fs::write(target.path().join("SKILL.md"), SKILL_HEADER).unwrap();
+    let dependencies = target.path().join("node_modules");
+    fs::create_dir(&dependencies).unwrap();
+    fs::write(dependencies.join("README.md"), "Dependency documentation.").unwrap();
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .arg("scan")
+        .arg(target.path())
+        .args(["--require-complete-coverage", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(scan.status.code(), Some(0), "{scan:?}");
+    let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(report["coverage"]["skipped"][0]["reason"], "pruned");
+}
+
+#[test]
+fn ignored_test_subtrees_do_not_block_complete_coverage_or_certification() {
+    let target = tempdir().unwrap();
+    fs::write(target.path().join("SKILL.md"), SKILL_HEADER).unwrap();
+    let test_dir = target.path().join("tests");
+    fs::create_dir(&test_dir).unwrap();
+    write_deep_test_source(&test_dir);
+
+    let executable = env!("CARGO_BIN_EXE_agentshield");
+    let scan = Command::new(executable)
+        .arg("scan")
+        .arg(target.path())
+        .args([
+            "--ignore-tests",
+            "--require-complete-coverage",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(scan.status.code(), Some(0), "{scan:?}");
+    let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(report["coverage"]["skipped_total"], 0);
+
+    let output = tempdir().unwrap();
+    let attestation = output.path().join("attestation.json");
+    let certify = Command::new(executable)
+        .arg("certify")
+        .arg(target.path())
+        .args(["--ignore-tests", "--output"])
+        .arg(&attestation)
+        .output()
+        .unwrap();
+    assert_eq!(certify.status.code(), Some(0), "{certify:?}");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&fs::read(attestation).unwrap()).unwrap();
+    assert!(envelope["payload"].is_string());
+}

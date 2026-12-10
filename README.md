@@ -144,6 +144,12 @@ Findings appear as PR annotations and in the repository's **Security > Code scan
 
 The Action applies the `.agentshield.toml` and `.agentshield/rules` found under `path`, even when `path` is a subdirectory, because it scans your own repository. Use the `config` input to point at a different config file.
 
+The `finding-count` output counts findings after policy and baseline filtering in console, JSON, and SARIF modes. It includes findings without file locations when the scanner supplies a total count. The `sarif-file` output points to a validated report from that invocation when the scanner passes or fails policy in SARIF mode.
+
+`exit-code` is the scanner's process exit code. `scan-outcome` distinguishes a passed scan, a policy failure, an unsupported target, and a scan error. `strict: false` permits an unsupported target. With older pinned scanners, the Action accepts only the complete, unambiguous no-adapter diagnostic for that path.
+
+Set `require-complete-coverage: true` to fail on unexpected scan coverage gaps. This input requires a binary that supports `scan --require-complete-coverage`. The Action uses Bash and Python 3 on the runner.
+
 > [!IMPORTANT]
 > **Shipping fast without a security team?**  
 > Give us a ⭐ **star** to bookmark AgentShield. Run a 50ms scan before your next deploy so you never push rogue tools or leaked credentials to production.
@@ -239,6 +245,11 @@ def query_external_api(target_url: str) -> str:
     ...
 ```
 
+The decorator in the current source tree supports synchronous functions and
+coroutine functions. Await a decorated coroutine as usual. AgentShield checks
+its arguments before the tool runs and redacts sensitive text from the
+resolved string result.
+
 If you only need static scanning in a published crates.io version, `cargo
 install agent-shield` is also supported. Use the GitHub tag command above when
 you need the latest release line before crates.io has been updated.
@@ -331,6 +342,7 @@ AgentShield runs all matching adapters in a repository instead of stopping at th
 | `agentshield scan [path]` | Scan an agent extension directory and emit console, JSON, SARIF, or HTML output. |
 | `agentshield scan [path] --experimental-risk` | Add an informational, versioned risk index to console or JSON output without changing policy or exit status. |
 | `agentshield scan [path] --explain` | Print a console-only gate, coverage, confidence, grouped findings, next-actions, and limits summary. |
+| `agentshield scan [path] --require-complete-coverage` | Exit with scan error 2 if unexpected coverage gaps prevent a complete scan. Deliberate path filters and pruning are allowed. |
 | `agentshield quickstart [path]` | Create first-run config, suggest CI setup, run the first scan, and explain the result. |
 | `agentshield ci install` | Generate a GitHub Actions workflow for AgentShield. |
 | `agentshield ci install --suite` | Generate a broader GitHub Actions workflow with CodeQL, Gitleaks, Semgrep CE, and AgentShield. |
@@ -348,7 +360,8 @@ AgentShield runs all matching adapters in a repository instead of stopping at th
 
 Useful `scan` options include `--config`, `--rules-dir`, `--trust-target-config`, `--format`, `--fail-on`, `--output`, `--ignore-tests`, `--explain`, `--experimental-risk`, `--baseline`, `--write-baseline`, and `--emit-egress-policy`.
 Configured `[scan] include` and `[scan] exclude` filters scope source and
-metadata-derived findings before detectors run.
+metadata-derived findings before detectors run. A supplied `--config` must
+point to readable, valid TOML. The scanner reports unknown policy keys.
 
 For mature repositories with existing findings, write a baseline first and use
 it in CI:
@@ -362,6 +375,18 @@ agentshield ci install --baseline .agentshield-baseline.json
 `--explain` is intentionally console-only. It will not append text to JSON,
 SARIF, or HTML output. Explain output includes the scan root, metadata root
 when different, and hotspot summaries for concentrated blocking findings.
+
+The JSON `coverage` object reports deliberate pruning and unexpected gaps,
+including capped reads, unreadable or unsafe paths, and incomplete analysis.
+It gives separate counts for artifacts read and code parser outcomes.
+`coverage.load_work` records target-loading work such as file reads, bytes
+read, and parser runs. Use `--require-complete-coverage` in CI to turn
+unexpected gaps into scan errors. Rust callers can obtain this detail with
+`scan_with_coverage_details`.
+
+Use `--status-file <path>` when a runner needs the scan outcome, exit code,
+and effective finding count as JSON alongside the report. Choose a new path
+for each invocation.
 
 `--experimental-risk` is a separate console/JSON-only mode and cannot be
 combined with `--explain`. Its versioned index is informational: it does not
@@ -520,6 +545,8 @@ workspace root, so your workspace config applies automatically.
 | 1 | Scan failed with findings above threshold |
 | 2 | Scan error (e.g., invalid config); no supported adapter found is surfaced as scanner error and can be controlled by action `strict` mode |
 | 3 | Runtime guard blocked or failed closed on invalid runtime input |
+
+`agentshield scan . --status-file status.json` writes a separate JSON status to a new file. The `scan-status-v1` schema includes `outcome` (`passed`, `failed_policy`, `no_adapter`, or `scan_error`), `exit_code`, and `finding_count`. CLI argument parsing errors can occur before scan status is available.
 
 ---
 

@@ -7,6 +7,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
+use super::walk::DetectionRoot;
+
 static VERCEL_TOOL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)(?:const|let|var|export\s+const|export\s+let)\s+(\w+)\s*=\s*tool\s*\(\s*\{(?:\s*description\s*:\s*["'`]([^"'`]+)["'`])?"#)
         .expect("static regex pattern is valid")
@@ -31,28 +33,32 @@ impl super::Adapter for VercelAiAdapter {
     }
 
     fn detect(&self, root: &Path) -> bool {
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
+
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        let Some(directory) = DetectionRoot::open(root, filter) else {
+            return false;
+        };
         let package_json = root.join("package.json");
-        if package_json.exists() {
-            if let Some(content) = super::read_file_capped_for_detect(&package_json) {
-                if content.contains("\"ai\"")
-                    || content.contains("@ai-sdk/")
-                    || content.contains("\"@ai-sdk/openai\"")
-                    || content.contains("\"@ai-sdk/anthropic\"")
-                {
-                    return true;
-                }
+        if let Some(content) = directory.read(&package_json) {
+            if content.contains("\"ai\"")
+                || content.contains("@ai-sdk/")
+                || content.contains("\"@ai-sdk/openai\"")
+                || content.contains("\"@ai-sdk/anthropic\"")
+            {
+                return true;
             }
         }
 
-        if root.join("ai.config.ts").exists() || root.join("ai.config.js").exists() {
+        if directory.is_file(&root.join("ai.config.ts"))
+            || directory.is_file(&root.join("ai.config.js"))
+        {
             return true;
         }
 
-        for entry in super::walk::source_walker(root).flatten() {
+        for entry in directory.walk() {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
 
             let ext = path
                 .extension()
@@ -62,7 +68,7 @@ impl super::Adapter for VercelAiAdapter {
                 continue;
             }
 
-            if let Some(content) = super::read_file_capped_for_detect(path) {
+            if let Some(content) = directory.read(path) {
                 if content.contains("from 'ai'")
                     || content.contains("from \"ai\"")
                     || content.contains("from '@ai-sdk/")

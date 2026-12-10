@@ -39,6 +39,10 @@ inputs:
     description: 'Fail when no supported adapter is found; false makes only that discovery error non-blocking'
     required: false
     default: 'true'
+  require-complete-coverage:
+    description: 'Fail if detected scan coverage contains gaps'
+    required: false
+    default: 'false'
   version:
     description: 'AgentShield version to use (default: latest). Accepts a version with or without a "v" prefix, e.g. v0.8.0 or 0.8.0.'
     required: false
@@ -58,10 +62,10 @@ inputs:
 
 outputs:
   finding-count:
-    description: 'Number of findings detected'
+    description: 'Number of findings remaining after policy and baseline filtering'
     value: ${{ steps.scan.outputs.finding-count }}
   sarif-file:
-    description: 'Path to the SARIF output file (if format=sarif)'
+    description: 'Path to a validated SARIF report from this scan, or empty'
     value: ${{ steps.scan.outputs.sarif-file }}
   exit-code:
     description: 'Exit code from the scan (0=pass, 1=findings above fail-on, 2=scan error; any other code is an unexpected scanner failure and fails the step)'
@@ -103,7 +107,7 @@ runs:
             exit 1
           fi
         fi
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Determine platform
       if: inputs.binary-path == ''
@@ -121,7 +125,7 @@ runs:
           Windows-X64) TARGET="x86_64-pc-windows-msvc" ;;
           *) echo "::error::Unsupported platform: ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
         esac
-        echo "target=$TARGET" >> $GITHUB_OUTPUT
+        echo "target=$TARGET" >> "$GITHUB_OUTPUT"
 
     - name: Download AgentShield
       if: inputs.binary-path == ''
@@ -167,7 +171,7 @@ runs:
         fi
 
         chmod +x "${RUNNER_TEMP_DIR}"/agentshield/agentshield* 2>/dev/null || true
-        echo "${RUNNER_TEMP_DIR}/agentshield" >> $GITHUB_PATH
+        echo "${RUNNER_TEMP_DIR}/agentshield" >> "$GITHUB_PATH"
 
     - name: Use provided AgentShield
       if: inputs.binary-path != ''
@@ -186,7 +190,7 @@ runs:
           cp "$AGENTSHIELD_BINARY_PATH" "$AGENTSHIELD_DEST"
         fi
         chmod +x "$AGENTSHIELD_DEST"
-        echo "$(dirname "$AGENTSHIELD_DEST")" >> $GITHUB_PATH
+        dirname "$AGENTSHIELD_DEST" >> "$GITHUB_PATH"
 
     - name: Run scan
       id: scan
@@ -199,30 +203,26 @@ runs:
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_IGNORE_TESTS: ${{ inputs.ignore-tests }}
         INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_REQUIRE_COMPLETE_COVERAGE: ${{ inputs.require-complete-coverage }}
         RUNNER_TEMP_DIR: ${{ runner.temp }}
       run: |
-        SCAN_LOG="${RUNNER_TEMP_DIR}/agentshield-scan.log"
-        ARGS="scan ${INPUT_PATH}"
-        ARGS="$ARGS --fail-on ${INPUT_FAIL_ON}"
+        SCAN_DIR=$(mktemp -d "${RUNNER_TEMP_DIR}/agentshield-scan.XXXXXXXX")
+        ARGS=(scan "--fail-on=$INPUT_FAIL_ON" "--format=$INPUT_FORMAT")
 
-        SARIF_FILE=""
-        if [ "${INPUT_FORMAT}" = "sarif" ]; then
-          SARIF_FILE="${RUNNER_TEMP_DIR}/agentshield-results.sarif"
-          ARGS="$ARGS --format sarif --output $SARIF_FILE"
-        else
-          ARGS="$ARGS --format ${INPUT_FORMAT}"
+        if [ "$INPUT_FORMAT" = "sarif" ]; then
+          ARGS+=(--output "$SCAN_DIR/results.sarif")
         fi
 
-        if [ -n "${INPUT_CONFIG}" ]; then
-          ARGS="$ARGS --config ${INPUT_CONFIG}"
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=("--config=$INPUT_CONFIG")
         fi
 
-        if [ -n "${INPUT_BASELINE}" ]; then
-          ARGS="$ARGS --baseline ${INPUT_BASELINE}"
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=("--baseline=$INPUT_BASELINE")
         fi
 
-        if [ "${INPUT_IGNORE_TESTS}" = "true" ]; then
-          ARGS="$ARGS --ignore-tests"
+        if [ "$INPUT_IGNORE_TESTS" = "true" ]; then
+          ARGS+=(--ignore-tests)
         fi
 
         # The Action scans the caller's own repository, so the repository's
@@ -231,93 +231,181 @@ runs:
         # (pinned through `version`) already apply the target config.
         SCAN_HELP="$(agentshield scan --help 2>/dev/null || true)"
         case "$SCAN_HELP" in
-          *--trust-target-config*) ARGS="$ARGS --trust-target-config" ;;
+          *--trust-target-config*) ARGS+=(--trust-target-config) ;;
+        esac
+        if [ "$INPUT_REQUIRE_COMPLETE_COVERAGE" = "true" ]; then
+          case "$SCAN_HELP" in
+            *--require-complete-coverage*) ARGS+=(--require-complete-coverage) ;;
+            *)
+              echo "::error::This AgentShield binary does not support require-complete-coverage. Use a newer version."
+              exit 2
+              ;;
+          esac
+        fi
+        HAS_STATUS=false
+        case "$SCAN_HELP" in
+          *--status-file*)
+            HAS_STATUS=true
+            ARGS+=(--status-file "$SCAN_DIR/status.json")
+            ;;
         esac
 
-        set +e
-        agentshield $ARGS 2>&1 | tee "$SCAN_LOG"
-        EXIT_CODE=${PIPESTATUS[0]}
-        set -e
+        EXIT_CODE=0
+        NO_COLOR=1 agentshield "${ARGS[@]}" -- "$INPUT_PATH" \
+          >"$SCAN_DIR/stdout" 2>"$SCAN_DIR/stderr" || EXIT_CODE=$?
+        cat "$SCAN_DIR/stderr" >&2
+        cat "$SCAN_DIR/stdout"
 
-        if grep -Fq "No suitable adapter found for directory:" "$SCAN_LOG"; then
-          NO_ADAPTER="true"
-        else
-          NO_ADAPTER="false"
+        # Classify the current scan before exposing any report to later steps.
+        PYTHON=python3
+        if ! python3 --version >/dev/null 2>&1; then
+          PYTHON=python
         fi
-        echo "no_adapter=$NO_ADAPTER" >> $GITHUB_OUTPUT
-
-        if [ "$EXIT_CODE" = "0" ]; then
-          SCAN_OUTCOME="passed"
-        elif [ "$EXIT_CODE" = "1" ]; then
-          SCAN_OUTCOME="failed_policy"
-        elif [ "$EXIT_CODE" = "2" ] && [ "$NO_ADAPTER" = "true" ] && [ "$INPUT_STRICT" = "false" ]; then
-          SCAN_OUTCOME="no_adapter_allowed"
-        elif [ "$EXIT_CODE" = "2" ] && [ "$NO_ADAPTER" = "true" ]; then
-          SCAN_OUTCOME="no_adapter_error"
-        else
-          SCAN_OUTCOME="scan_error"
-        fi
-
-        echo "exit-code=$EXIT_CODE" >> $GITHUB_OUTPUT
-        echo "scan-outcome=$SCAN_OUTCOME" >> $GITHUB_OUTPUT
-        echo "sarif-file=$SARIF_FILE" >> $GITHUB_OUTPUT
-
-        # Count findings and optional policy properties from SARIF if available
-        if [ -n "$SARIF_FILE" ] && [ -f "$SARIF_FILE" ]; then
-          SARIF_META=$(python3 - "$SARIF_FILE" <<'PY' 2>/dev/null || printf "0\tunknown\n"
-        import json, sys
-        with open(sys.argv[1], encoding="utf-8") as handle:
-            sarif = json.load(handle)
-        run = sarif.get("runs", [{}])[0]
-        count = len(run.get("results", []))
-        props = run.get("properties") or {}
-        eff = props.get("effective_findings", "unknown")
-        print(f"{count}\t{eff}")
-        PY
-          )
-          COUNT=$(printf "%s" "$SARIF_META" | cut -f1)
-          EFF_COUNT=$(printf "%s" "$SARIF_META" | cut -f2)
-          echo "finding-count=${COUNT:-0}" >> $GITHUB_OUTPUT
-          echo "effective-findings=${EFF_COUNT:-unknown}" >> $GITHUB_OUTPUT
-          if [ "$EXIT_CODE" = "1" ]; then
-            echo "::group::AgentShield findings"
-            python3 - "$SARIF_FILE" <<'PY'
+        "$PYTHON" -I - "$SCAN_DIR" "$INPUT_PATH" "$INPUT_FORMAT" "$INPUT_STRICT" \
+          "$HAS_STATUS" "$EXIT_CODE" "$GITHUB_OUTPUT" <<'PY'
         import json
+        import re
         import sys
+        from pathlib import Path
 
-        with open(sys.argv[1], encoding="utf-8") as handle:
-            sarif = json.load(handle)
+        directory, path, output_format, strict, has_status, code, github_output = sys.argv[1:]
+        directory = Path(directory)
+        exit_code = int(code)
+        stdout = directory / "stdout"
+        stderr = directory / "stderr"
+        sarif = directory / "results.sarif"
 
-        for run in sarif.get("runs", []):
-            for result in run.get("results", []):
-                location = (
-                    result.get("locations", [{}])[0]
-                    .get("physicalLocation", {})
+        def read_object(file):
+            if not file.is_file() or file.is_symlink():
+                raise ValueError(f"expected a new regular file at {file}")
+            with file.open(encoding="utf-8") as handle:
+                data = json.load(handle)
+            if not isinstance(data, dict):
+                raise ValueError(f"expected a JSON object in {file}")
+            return data
+
+        def is_count(value):
+            return type(value) is int and value >= 0
+
+        def as_object(value):
+            return value if isinstance(value, dict) else {}
+
+        def read_status():
+            status = read_object(directory / "status.json")
+            valid_outcomes = {
+                0: ("passed",),
+                1: ("failed_policy",),
+                2: ("no_adapter", "scan_error"),
+            }
+            count = status.get("finding_count")
+            if (
+                status.get("schema_version") != "scan-status-v1"
+                or type(status.get("exit_code")) is not int
+                or status["exit_code"] != exit_code
+                or status.get("outcome") not in valid_outcomes[exit_code]
+                or not is_count(count)
+                or (exit_code == 2 and count != 0)
+            ):
+                raise ValueError("unexpected AgentShield scan status")
+            return status["outcome"], count
+
+        def read_sarif(status_count):
+            report = read_object(sarif)
+            runs = report.get("runs")
+            if report.get("version") != "2.1.0" or not isinstance(runs, list) or not runs:
+                raise ValueError("missing SARIF 2.1.0 runs")
+            results = []
+            effective_count = 0
+            for run in runs:
+                if not isinstance(run, dict) or not isinstance(run.get("results"), list):
+                    raise ValueError("invalid SARIF run results")
+                driver = as_object(as_object(run.get("tool")).get("driver"))
+                if driver.get("name") != "AgentShield":
+                    raise ValueError("missing AgentShield SARIF driver")
+                findings = run["results"]
+                if any(not as_object(as_object(finding).get("message")) for finding in findings):
+                    raise ValueError("invalid SARIF result")
+                results.extend(findings)
+                properties = as_object(run.get("properties"))
+                count = properties.get("effective_findings")
+                valid_count = is_count(count) and count >= len(findings)
+                if status_count is not None:
+                    if not valid_count:
+                        raise ValueError("SARIF is missing a valid effective_findings count")
+                    if properties.get("pass") is not (exit_code == 0):
+                        raise ValueError("SARIF pass disagrees with the scan status and exit code")
+                effective_count += count if valid_count else len(findings)
+            if status_count is not None and effective_count != status_count:
+                raise ValueError("SARIF effective_findings disagrees with the scan status")
+            return results, effective_count
+
+        def legacy_count():
+            if output_format == "json":
+                findings = read_object(stdout).get("findings")
+                if not isinstance(findings, list):
+                    raise ValueError("missing JSON findings list")
+                return len(findings)
+            if output_format == "console":
+                with stdout.open(encoding="utf-8") as handle:
+                    first_line = next((line for line in handle if line.strip()), "")
+                match = re.fullmatch(r"  ([0-9]+) finding\(s\) detected:\n", first_line)
+                if match:
+                    return int(match[1])
+            return 0
+
+        def legacy_no_adapter():
+            if "\n" in path or "\r" in path or stdout.stat().st_size != 0:
+                return False
+            expected = f"Error: No suitable adapter found for directory: {path}\n"
+            with stderr.open(encoding="utf-8") as handle:
+                return handle.read(len(expected) + 1) == expected
+
+        outcome = "scan_error"
+        finding_count = 0
+        sarif_file = ""
+        results = []
+        try:
+            status_outcome, count = None, None
+            if has_status == "true" and exit_code in (0, 1, 2):
+                status_outcome, count = read_status()
+            if exit_code in (0, 1):
+                if output_format == "sarif":
+                    results, count = read_sarif(count)
+                    sarif_file = str(sarif)
+                finding_count = legacy_count() if count is None else count
+                outcome = status_outcome or ("passed" if exit_code == 0 else "failed_policy")
+            elif exit_code == 2:
+                no_adapter = (
+                    status_outcome == "no_adapter" if has_status == "true" else legacy_no_adapter()
                 )
-                artifact = location.get("artifactLocation", {})
-                region = location.get("region", {})
+                if no_adapter:
+                    outcome = "no_adapter_allowed" if strict == "false" else "no_adapter_error"
+        except (OSError, ValueError) as error:
+            print(f"Could not verify AgentShield scan output: {error}", file=sys.stderr)
+
+        if sarif_file and outcome == "failed_policy":
+            print("::group::AgentShield findings")
+            for result in results:
+                locations = result.get("locations")
+                first_location = as_object(locations[0]) if isinstance(locations, list) and locations else {}
+                location = as_object(first_location.get("physicalLocation"))
                 fields = {
                     "rule": result.get("ruleId", "unknown"),
                     "level": result.get("level", "unknown"),
-                    "file": artifact.get("uri", "unknown"),
-                    "line": region.get("startLine", "unknown"),
-                    "message": result.get("message", {}).get("text", ""),
+                    "file": as_object(location.get("artifactLocation")).get("uri", "unknown"),
+                    "line": as_object(location.get("region")).get("startLine", "unknown"),
+                    "message": as_object(result.get("message")).get("text", ""),
                 }
-                rendered = " ".join(
-                    f"{key}={json.dumps(value, ensure_ascii=True)}"
-                    for key, value in fields.items()
-                )
+                rendered = " ".join(f"{key}={json.dumps(value)}" for key, value in fields.items())
                 print(f"AgentShield finding: {rendered}")
-        PY
-            echo "::endgroup::"
-          fi
-        else
-          echo "finding-count=0" >> $GITHUB_OUTPUT
-          echo "effective-findings=unknown" >> $GITHUB_OUTPUT
-        fi
+            print("::endgroup::")
 
-        # Don't fail here — let the upload step run first
-        echo "AGENTSHIELD_EXIT=$EXIT_CODE" >> $GITHUB_ENV
+        with open(github_output, "a", encoding="utf-8") as handle:
+            print(f"exit-code={exit_code}", file=handle)
+            print(f"scan-outcome={outcome}", file=handle)
+            print(f"finding-count={finding_count}", file=handle)
+            print(f"sarif-file={sarif_file}", file=handle)
+        PY
 
     - name: Upload SARIF to GitHub Code Scanning
       if: inputs.upload-sarif == 'true' && inputs.format == 'sarif' && steps.scan.outputs.sarif-file != ''
@@ -334,17 +422,13 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         SARIF_FILE: ${{ steps.scan.outputs.sarif-file }}
         FINDING_COUNT: ${{ steps.scan.outputs.finding-count }}
-        EFFECTIVE_FINDINGS: ${{ steps.scan.outputs.effective-findings }}
         EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
-        NO_ADAPTER: ${{ steps.scan.outputs.no_adapter }}
         SCAN_OUTCOME: ${{ steps.scan.outputs.scan-outcome }}
-        INPUT_STRICT: ${{ inputs.strict }}
-        INPUT_FORMAT: ${{ inputs.format }}
         VERSION: ${{ steps.version.outputs.version }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         REPO_NAME: ${{ github.repository }}
       run: |
-        python3 - <<'PY'
+        python3 -I - <<'PY'
         import json
         import os
         import subprocess
@@ -352,12 +436,8 @@ runs:
 
         sarif_path = os.environ.get("SARIF_FILE", "")
         finding_count = int(os.environ.get("FINDING_COUNT", "0") or "0")
-        effective_findings = os.environ.get("EFFECTIVE_FINDINGS", "unknown")
-        exit_code = os.environ.get("EXIT_CODE", "1")
-        no_adapter = os.environ.get("NO_ADAPTER", "false") == "true"
-        strict = os.environ.get("INPUT_STRICT", "true") != "false"
-        scan_outcome = os.environ.get("SCAN_OUTCOME", "")
-        output_format = os.environ.get("INPUT_FORMAT", "sarif")
+        exit_code = os.environ.get("EXIT_CODE", "")
+        scan_outcome = os.environ.get("SCAN_OUTCOME") or "scan_error"
         version = os.environ.get("VERSION", "").strip()
         pr_number = os.environ.get("PR_NUMBER", "")
         repo_name = os.environ.get("REPO_NAME", "")
@@ -367,27 +447,14 @@ runs:
             print("Missing PR context or GitHub token; skipping PR comment.")
             sys.exit(0)
 
-        if not scan_outcome:
-            if exit_code == "0":
-                scan_outcome = "passed"
-            elif exit_code == "1":
-                scan_outcome = "failed_policy"
-            elif exit_code == "2" and no_adapter and not strict:
-                scan_outcome = "no_adapter_allowed"
-            elif exit_code == "2" and no_adapter:
-                scan_outcome = "no_adapter_error"
-            else:
-                scan_outcome = "scan_error"
-
         footer_version = f" {version}" if version else ""
         footer = f"<sub>Scanned with [AgentShield](https://github.com/aiconnai/agentshield){footer_version}</sub>"
         header = "### 🛡️ AgentShield Security Report\n\n"
 
         if scan_outcome == "passed":
-            format_note = "" if output_format == "sarif" else f" (output format: `{output_format}`)"
             body = (
                 f"{header}"
-                f"✅ **Security gate passed{format_note}.** All detected targets passed policy checks.\n\n"
+                f"✅ **Security gate passed.** {finding_count} finding(s) remained below the policy threshold.\n\n"
                 f"{footer}"
             )
         elif scan_outcome == "no_adapter_allowed":
@@ -401,7 +468,7 @@ runs:
             reason = (
                 "no supported adapter found for scanned path"
                 if scan_outcome == "no_adapter_error"
-                else f"scanner exited with code `{exit_code}`"
+                else f"scanner exit code `{exit_code or 'unknown'}`"
             )
             body = (
                 f"{header}"
@@ -410,42 +477,39 @@ runs:
                 f"{footer}"
             )
         elif finding_count > 0:
-            findings_table = "| Rule | Severity | Location | Message |\n|---|---|---|---|\n"
+            findings_table = ""
             if sarif_path and os.path.exists(sarif_path):
                 try:
                     with open(sarif_path, encoding="utf-8") as f:
                         data = json.load(f)
+                    rows = []
                     for run in data.get("runs", []):
                         for r in run.get("results", [])[:15]:
                             rule_id = r.get("ruleId", "SHIELD")
                             level = r.get("level", "error").upper()
                             sev_icon = "🔴" if level == "ERROR" else "🟡"
-                            loc = r.get("locations", [{}])[0].get("physicalLocation", {})
+                            loc = (r.get("locations") or [{}])[0].get("physicalLocation", {})
                             file_uri = loc.get("artifactLocation", {}).get("uri", "")
                             line = loc.get("region", {}).get("startLine", 1)
                             msg = r.get("message", {}).get("text", "").replace("|", "\\|")
-                            findings_table += f"| `{rule_id}` | {sev_icon} {level} | `{file_uri}:{line}` | {msg} |\n"
+                            rows.append(f"| `{rule_id}` | {sev_icon} {level} | `{file_uri}:{line}` | {msg} |\n")
+                    if rows:
+                        findings_table = "| Rule | Severity | Location | Message |\n|---|---|---|---|\n" + "".join(rows) + "\n"
                 except Exception as e:
-                    findings_table += f"| Parsing error | - | - | {e} |\n"
+                    print(f"Could not read AgentShield findings for PR comment: {e}")
 
             body = (
                 f"{header}"
-                f"⚠️ **{finding_count} SARIF finding(s) detected in this PR (`exit=1`).**\n\n"
-                f"{findings_table}\n"
+                f"⚠️ **Security policy gate failed (`exit=1`).** {finding_count} finding(s) reported.\n\n"
+                f"{findings_table}"
                 "#### 💡 Quick Fix\n"
                 "Run `agentshield fix .` locally to automatically remediate unpinned dependencies and unsafe deserializers.\n\n"
                 f"{footer}"
             )
         else:
-            extra = (
-                f" Reported effective findings: `{effective_findings}`."
-                if effective_findings != "unknown"
-                else ""
-            )
             body = (
                 f"{header}"
-                f"❌ **Security policy gate failed (`exit=1`).**{extra} "
-                "Findings may omit SARIF file locations (e.g. `SHIELD-008`) or a non-SARIF output format was selected.\n\n"
+                "❌ **Security policy gate failed (`exit=1`).** Check workflow logs for details.\n\n"
                 f"{footer}"
             )
 
@@ -473,24 +537,30 @@ runs:
       shell: bash
       env:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
-        INPUT_STRICT: ${{ inputs.strict }}
-        NO_ADAPTER: ${{ steps.scan.outputs.no_adapter }}
+        AGENTSHIELD_EXIT: ${{ steps.scan.outputs.exit-code }}
+        SCAN_OUTCOME: ${{ steps.scan.outputs.scan-outcome }}
       run: |
-        if [ "$AGENTSHIELD_EXIT" = "1" ]; then
-          echo "::error::AgentShield found findings above the '$INPUT_FAIL_ON' threshold"
-          exit 1
-        elif [ "$AGENTSHIELD_EXIT" = "2" ]; then
-          if [ "$NO_ADAPTER" = "true" ] && [ "$INPUT_STRICT" = "false" ]; then
+        case "$SCAN_OUTCOME" in
+          passed) ;;
+          failed_policy)
+            echo "::error::AgentShield found findings above the '$INPUT_FAIL_ON' threshold"
+            exit 1
+            ;;
+          no_adapter_allowed)
             echo "::warning::AgentShield found no supported adapter for the scanned path; non-blocking due strict=false"
-            exit 0
-          elif [ "$NO_ADAPTER" = "true" ]; then
+            ;;
+          no_adapter_error)
             echo "::error::AgentShield encountered a scan error: No suitable adapter found"
             exit 2
-          else
-            echo "::error::AgentShield encountered a scan error"
-            exit 2
-          fi
-        elif [ "${AGENTSHIELD_EXIT:-1}" != "0" ]; then
-          echo "::error::AgentShield exited with unexpected code ${AGENTSHIELD_EXIT:-unknown}"
-          exit "${AGENTSHIELD_EXIT:-1}"
-        fi
+            ;;
+          *)
+            case "$AGENTSHIELD_EXIT" in
+              0|1|2|'') echo "::error::AgentShield encountered a scan error" ;;
+              *) echo "::error::AgentShield exited with unexpected code $AGENTSHIELD_EXIT" ;;
+            esac
+            case "$AGENTSHIELD_EXIT" in
+              0|'') exit 2 ;;
+              *) exit "$AGENTSHIELD_EXIT" ;;
+            esac
+            ;;
+        esac

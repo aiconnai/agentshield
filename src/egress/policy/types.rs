@@ -12,6 +12,7 @@ pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 /// Top-level egress policy loaded from `agentshield.egress.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EgressPolicy {
     /// Schema version for forward compatibility checks.
     pub schema_version: u32,

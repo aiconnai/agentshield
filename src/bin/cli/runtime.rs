@@ -9,6 +9,9 @@ use agentshield::runtime::{
     RuntimeEvent, RuntimeVerdict, evaluate_runtime_event, invalid_runtime_guard_input,
 };
 
+#[cfg(feature = "runtime")]
+const PROXY_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[cfg(feature = "runtime-guard")]
 const GUARD_STDIN_MAX_BYTES: usize = 1024 * 1024;
 
@@ -96,7 +99,7 @@ pub(super) fn cmd_mcp_proxy_transport(
     server: Vec<String>,
 ) -> agentshield::error::Result<i32> {
     let policy = load_proxy_policy(config_path)?;
-    agentshield::runtime::mcp_proxy_stdio::run_transport(
+    agentshield::runtime::mcp_proxy_stdio::run_cli_transport(
         &policy,
         &server,
         GUARD_STDIN_MAX_BYTES,
@@ -144,7 +147,9 @@ pub(super) fn cmd_guard_http_sse(
         .build()
         .map_err(agentshield::error::ShieldError::Io)?;
 
-    rt.block_on(run_http_sse_proxy(config))?;
+    let result = rt.block_on(run_http_sse_proxy(config));
+    rt.shutdown_timeout(PROXY_SHUTDOWN_TIMEOUT);
+    result?;
 
     Ok(0)
 }
@@ -195,7 +200,7 @@ pub(super) fn cmd_wrap(
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| agentshield::error::ShieldError::Internal(format!("tokio runtime: {}", e)))?;
 
-    let exit_code = rt.block_on(async {
+    let result = rt.block_on(async {
         let (listener, addr) = proxy.bind().await?;
 
         let proxy_clone = Arc::clone(&proxy);
@@ -237,9 +242,9 @@ pub(super) fn cmd_wrap(
         #[cfg(not(unix))]
         let exit_code = status.code().unwrap_or(1);
         Ok::<i32, agentshield::error::ShieldError>(exit_code)
-    })?;
-
-    Ok(exit_code)
+    });
+    rt.shutdown_timeout(PROXY_SHUTDOWN_TIMEOUT);
+    result
 }
 
 #[cfg(feature = "runtime-guard")]
@@ -247,7 +252,6 @@ fn load_proxy_policy(
     config_path: Option<PathBuf>,
 ) -> agentshield::error::Result<agentshield::runtime::ProxyPolicy> {
     use agentshield::config::{Config, ProxyFailOn};
-    use agentshield::error::ShieldError;
     use agentshield::runtime::{FailOn, ProxyPolicy};
 
     fn map_fail_on(value: ProxyFailOn) -> FailOn {
@@ -258,29 +262,17 @@ fn load_proxy_policy(
         }
     }
 
-    let explicit = config_path.is_some();
-    let path = config_path.unwrap_or_else(|| PathBuf::from(".agentshield.toml"));
-    let config = if path.exists() {
-        // Fail closed: a guard must not run with a policy other than the one
-        // the operator wrote, so any config that exists but cannot be read,
-        // parsed or validated is an error, explicit or not.
-        Config::load(&path).map_err(|error| {
-            ShieldError::Config(format!(
-                "failed to load runtime guard config '{}': {error}",
-                path.display()
-            ))
-        })?
-    } else if explicit {
-        return Err(ShieldError::Config(format!(
-            "runtime guard config '{}' does not exist",
-            path.display()
-        )));
+    let config = if let Some(path) = config_path {
+        Config::load_required(&path)?
     } else {
-        eprintln!(
-            "agentshield: no {} found; using the default runtime proxy policy (fail_on = \"block\")",
-            path.display()
-        );
-        Config::default()
+        let path = PathBuf::from(".agentshield.toml");
+        Config::load_optional(&path)?.unwrap_or_else(|| {
+            eprintln!(
+                "agentshield: no {} found; using the default runtime proxy policy (fail_on = \"block\")",
+                path.display()
+            );
+            Config::default()
+        })
     };
 
     Ok(ProxyPolicy {

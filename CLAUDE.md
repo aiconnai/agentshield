@@ -55,7 +55,7 @@ agentshield/
 │   │   │   │   ├── scan.rs        # JS/TS lexical scanner, delimiters & string parsing
 │   │   │   │   └── python.rs      # Python @mcp.tool & FastMCP decorator extraction
 │   │   │   ├── binding.rs         # Handler resolution and scope binding
-│   │   │   ├── dependencies.rs    # Lockfile parsing (npm, uv, poetry, pip)
+│   │   │   ├── dependencies.rs    # npm and Python manifests (including PEP 621) and per-ecosystem locks
 │   │   │   ├── provenance.rs      # Author, license, repository metadata
 │   │   │   └── tests.rs           # Comprehensive MCP adapter unit tests
 │   │   ├── openclaw.rs           # OpenClaw SKILL.md adapter
@@ -238,8 +238,8 @@ agentshield/
 # Build
 cargo build --release
 
-# Test (1038 Rust tests under --all-features, including doctests)
-cargo test --workspace --all-targets --locked
+# Test all Cargo features, including doctests
+cargo test --all-features --locked
 
 # Benchmarks
 cargo bench --no-run
@@ -254,6 +254,8 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- scan . --ignore-tests --format html --output report.html
 cargo run -- scan . --experimental-risk
 cargo run -- scan . --format json --experimental-risk
+cargo run -- scan . --require-complete-coverage
+cargo run -- scan . --status-file scan-status.json
 cargo run -- scan . --write-baseline baseline.json
 cargo run -- scan . --baseline baseline.json
 cargo run -- discover --no-default-paths --root .
@@ -262,7 +264,7 @@ cargo run -- ci install --output .github/workflows/agentshield.yml
 cargo run -- guard --stdin
 cargo run -- wrap --policy agentshield.egress.toml -- command
 cargo run -- list-rules
-cargo run -- suppress SHIELD-001 src/tools.py:42 --reason "accepted risk"
+cargo run -- suppress "$FINGERPRINT" --reason "reviewed finding"
 cargo run -- list-suppressions
 cargo run -- certify . --output attestation.json
 cargo run -- certify . --sign-key key.bin --output attestation.json
@@ -280,7 +282,9 @@ npm run package
 The Rust test count is the number of tests `cargo test --all-features --locked`
 reports as passed, doctests included. The dedicated VS Code
 workflow runs clean installation, compilation, unit tests, dependency auditing,
-and VSIX packaging. Docker images for version tags are published only by
+and VSIX packaging. The Python workflow installs and smoke-tests the built wheel
+on its target platform before uploading the artifact used by Trusted Publishing.
+Docker images for version tags are published only by
 `.github/workflows/docker.yml`; `release.yml` owns the platform binary release.
 
 ## Supported Cargo Feature Configurations

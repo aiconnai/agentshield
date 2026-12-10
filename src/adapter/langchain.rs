@@ -4,6 +4,11 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
+use super::pipeline::DetectPythonFramework;
+use super::python_probe::{LANGCHAIN_IMPORTS, PythonImportProbe};
+
+use super::walk::DetectionRoot;
+
 /// LangChain framework adapter.
 ///
 /// Detects LangChain projects by looking for:
@@ -13,41 +18,54 @@ use crate::ir::*;
 /// - Python files importing `from langchain` / `from langchain_core` / `from langgraph`
 pub struct LangChainAdapter;
 
+impl DetectPythonFramework for LangChainAdapter {
+    fn detect_with_python_probe(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool {
+        let Some(directory) = DetectionRoot::open(root, filter) else {
+            return false;
+        };
+        // Check for langgraph.json configuration file
+        if directory.is_file(&root.join("langgraph.json")) {
+            return true;
+        }
+
+        // Check package.json for @langchain dependencies
+        let package_json = root.join("package.json");
+        if let Some(content) = directory.read(&package_json) {
+            if content.contains("@langchain/")
+                || content.contains("\"langchain\"")
+                || content.contains("@langchain/core")
+            {
+                return true;
+            }
+        }
+
+        super::pipeline::detect_python_framework(
+            root,
+            filter,
+            &["langchain", "langgraph"],
+            |trimmed| trimmed.starts_with("langchain") || trimmed.starts_with("langgraph"),
+            LANGCHAIN_IMPORTS,
+            probe,
+        )
+    }
+}
+
 impl super::Adapter for LangChainAdapter {
     fn framework(&self) -> Framework {
         Framework::LangChain
     }
 
     fn detect(&self, root: &Path) -> bool {
-        // Check for langgraph.json configuration file
-        if root.join("langgraph.json").exists() {
-            return true;
-        }
+        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+    }
 
-        // Check package.json for @langchain dependencies
-        let package_json = root.join("package.json");
-        if package_json.exists() {
-            if let Some(content) = super::read_file_capped_for_detect(&package_json) {
-                if content.contains("@langchain/")
-                    || content.contains("\"langchain\"")
-                    || content.contains("@langchain/core")
-                {
-                    return true;
-                }
-            }
-        }
-
-        super::pipeline::detect_python_framework(
-            root,
-            &["langchain", "langgraph"],
-            |trimmed| trimmed.starts_with("langchain") || trimmed.starts_with("langgraph"),
-            &[
-                "from langchain",
-                "import langchain",
-                "from langgraph",
-                "import langgraph",
-            ],
-        )
+    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+        self.detect_with_python_probe(root, filter, None)
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {

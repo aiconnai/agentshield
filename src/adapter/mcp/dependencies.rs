@@ -1,173 +1,259 @@
 use std::path::Path;
 
 use serde_json::Value;
+use toml_edit::{ImDocument, Item};
 
 use crate::adapter::inventory::{DirectTextSource, FileInventory, TextSource};
 use crate::config::ScanPathFilter;
 use crate::ir::SourceLocation;
-use crate::ir::dependency_surface::{
-    self, Dependency, DependencySurface, LockfileFormat, LockfileInfo,
-};
+use crate::ir::dependency_surface::{Dependency, DependencySurface, LockfileFormat, LockfileInfo};
 
 use super::provenance::find_json_key_line;
 
+const PYTHON_LOCKFILES: &[(&str, LockfileFormat)] = &[
+    ("Pipfile.lock", LockfileFormat::PipenvLock),
+    ("poetry.lock", LockfileFormat::PoetryLock),
+    ("uv.lock", LockfileFormat::UvLock),
+];
+
+const NPM_LOCKFILES: &[(&str, LockfileFormat)] = &[
+    ("package-lock.json", LockfileFormat::NpmLock),
+    ("pnpm-lock.yaml", LockfileFormat::PnpmLock),
+    ("yarn.lock", LockfileFormat::YarnLock),
+];
+
 pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySurface {
-    let mut reader = DirectTextSource;
-    parse_dependencies_with_source(root, filter, &mut reader)
+    parse_dependency_surface(root, filter, &mut DirectTextSource::new(root))
 }
 
 pub(crate) fn parse_dependencies_with_inventory(
     root: &Path,
     filter: &ScanPathFilter,
     inventory: &mut FileInventory,
-) -> DependencySurface {
-    parse_dependencies_with_source(root, filter, inventory)
+) -> (DependencySurface, Option<LockfileInfo>) {
+    let surface = parse_dependency_surface(root, filter, inventory);
+    let additional_lock = needs_additional_python_lock(&surface)
+        .then(|| read_lockfile(root, filter, inventory, PYTHON_LOCKFILES))
+        .flatten();
+    (surface, additional_lock)
 }
 
-fn parse_dependencies_with_source(
+pub(crate) fn read_additional_dependency_lock(
+    root: &Path,
+    filter: &ScanPathFilter,
+    surface: &DependencySurface,
+) -> Option<LockfileInfo> {
+    if !needs_additional_python_lock(surface) {
+        return None;
+    }
+    read_lockfile(
+        root,
+        filter,
+        &mut DirectTextSource::new(root),
+        PYTHON_LOCKFILES,
+    )
+}
+
+fn needs_additional_python_lock(surface: &DependencySurface) -> bool {
+    surface
+        .lockfile
+        .as_ref()
+        .is_some_and(|lock| lock.format.registry() == "npm")
+        && surface
+            .dependencies
+            .iter()
+            .any(|dep| dep.registry == "pypi")
+}
+
+pub(in crate::adapter) fn parse_dependency_surface(
     root: &Path,
     filter: &ScanPathFilter,
     source: &mut impl TextSource,
 ) -> DependencySurface {
     let mut surface = DependencySurface::default();
 
-    // Parse requirements.txt as a dependency manifest (NOT a lockfile)
     let req_file = root.join("requirements.txt");
-    if req_file.exists() && filter.allows_path(root, &req_file) {
+    if filter.allows_path(root, &req_file) {
         if let Some(content) = source.read_text(&req_file, filter) {
-            for (idx, line) in content.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
-                    continue;
-                }
-                let (name, version) = if let Some(pos) = line.find("==") {
-                    (
-                        line[..pos].trim().to_string(),
-                        Some(line[pos + 2..].trim().to_string()),
-                    )
-                } else if let Some(pos) = line.find(">=") {
-                    (
-                        line[..pos].trim().to_string(),
-                        Some(line[pos..].trim().to_string()),
-                    )
-                } else {
-                    (line.to_string(), None)
-                };
-
-                surface.dependencies.push(Dependency {
-                    name,
-                    version_constraint: version,
-                    locked_version: None,
-                    locked_hash: None,
-                    registry: "pypi".into(),
-                    is_dev: false,
-                    location: Some(SourceLocation {
-                        file: req_file.clone(),
-                        line: idx + 1,
-                        column: 0,
-                        end_line: None,
-                        end_column: None,
-                    }),
-                });
-            }
+            parse_requirements(&content, &req_file, &mut surface.dependencies);
         }
     }
 
-    // Check for Python lockfiles
-    for (filename, format) in [
-        ("Pipfile.lock", LockfileFormat::PipenvLock),
-        ("poetry.lock", LockfileFormat::PoetryLock),
-        ("uv.lock", LockfileFormat::UvLock),
-    ] {
-        let lock_path = root.join(filename);
-        if lock_path.exists() && filter.allows_path(root, &lock_path) {
-            if let Some(content) = source.read_text(&lock_path, filter) {
-                let (all_pinned, all_hashed) = detect_dependency_lock_confidence(format, &content);
-                surface.lockfile = Some(LockfileInfo {
-                    path: lock_path,
-                    format,
-                    all_pinned,
-                    all_hashed,
-                });
-                break;
-            }
+    let pyproject = root.join("pyproject.toml");
+    if filter.allows_path(root, &pyproject) {
+        if let Some(content) = source.read_text(&pyproject, filter) {
+            parse_pyproject(&content, &pyproject, &mut surface.dependencies);
         }
     }
 
-    // Parse package.json dependencies
     let pkg_json = root.join("package.json");
-    if pkg_json.exists() && filter.allows_path(root, &pkg_json) {
+    let mut npm_lock = None;
+    if filter.allows_path(root, &pkg_json) {
         if let Some(content) = source.read_text(&pkg_json, filter) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
-                for (key, is_dev) in [("dependencies", false), ("devDependencies", true)] {
-                    if let Some(deps) = value.get(key).and_then(|v| v.as_object()) {
-                        for (name, version) in deps {
-                            let line = find_json_key_line(&content, name);
-                            surface.dependencies.push(Dependency {
-                                name: name.clone(),
-                                version_constraint: version.as_str().map(|s| s.to_string()),
-                                locked_version: None,
-                                locked_hash: None,
-                                registry: "npm".into(),
-                                is_dev,
-                                location: Some(SourceLocation {
-                                    file: pkg_json.clone(),
-                                    line,
-                                    column: 0,
-                                    end_line: None,
-                                    end_column: None,
-                                }),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        // Check for npm / yarn / pnpm lockfiles
-        for (filename, format) in [
-            (
-                "package-lock.json",
-                dependency_surface::LockfileFormat::NpmLock,
-            ),
-            (
-                "pnpm-lock.yaml",
-                dependency_surface::LockfileFormat::PnpmLock,
-            ),
-            ("yarn.lock", dependency_surface::LockfileFormat::YarnLock),
-        ] {
-            let lock_path = root.join(filename);
-            if lock_path.exists() && filter.allows_path(root, &lock_path) {
-                if let Some(content) = source.read_text(&lock_path, filter) {
-                    let (all_pinned, all_hashed) =
-                        detect_dependency_lock_confidence(format, &content);
-                    surface.lockfile = Some(LockfileInfo {
-                        path: lock_path,
-                        format,
-                        all_pinned,
-                        all_hashed,
-                    });
-                    break;
-                }
-            }
+            parse_package_json(&content, &pkg_json, &mut surface.dependencies);
+            npm_lock = read_lockfile(root, filter, source, NPM_LOCKFILES);
         }
     }
 
+    // Retain the legacy primary lock selection when both ecosystems have a lock.
+    surface.lockfile = npm_lock.or_else(|| read_lockfile(root, filter, source, PYTHON_LOCKFILES));
     surface
 }
 
+fn parse_requirements(content: &str, path: &Path, dependencies: &mut Vec<Dependency>) {
+    for (idx, raw_line) in content.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
+            continue;
+        }
+        let (name, version) = if let Some((name, version)) = line.split_once("==") {
+            (name.trim(), Some(version.trim()))
+        } else if let Some(pos) = line.find(">=") {
+            (line[..pos].trim(), Some(line[pos..].trim()))
+        } else {
+            (line, None)
+        };
+
+        dependencies.push(Dependency {
+            name: name.into(),
+            version_constraint: version.map(str::to_owned),
+            locked_version: None,
+            locked_hash: None,
+            registry: "pypi".into(),
+            is_dev: false,
+            location: Some(manifest_location(path, idx + 1)),
+        });
+    }
+}
+
+fn parse_pyproject(content: &str, path: &Path, dependencies: &mut Vec<Dependency>) {
+    let Ok(document) = ImDocument::parse(content) else {
+        return;
+    };
+    let Some(requirements) = document
+        .get("project")
+        .and_then(|project| project.get("dependencies"))
+        .and_then(Item::as_array)
+    else {
+        return;
+    };
+
+    let mut line_breaks = content.match_indices('\n').peekable();
+    let mut line = 1;
+    for entry in requirements {
+        let Some((name, suffix)) = entry.as_str().and_then(split_python_requirement) else {
+            continue;
+        };
+        if let Some(span) = entry.span() {
+            while line_breaks
+                .next_if(|(offset, _)| *offset < span.start)
+                .is_some()
+            {
+                line += 1;
+            }
+        }
+
+        dependencies.push(Dependency {
+            name: name.into(),
+            version_constraint: (!suffix.is_empty()).then(|| suffix.to_owned()),
+            locked_version: None,
+            locked_hash: None,
+            registry: "pypi".into(),
+            is_dev: false,
+            location: Some(manifest_location(path, line)),
+        });
+    }
+}
+
+fn split_python_requirement(requirement: &str) -> Option<(&str, &str)> {
+    let requirement = requirement.trim();
+    let name_end = requirement
+        .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '-'))
+        .unwrap_or(requirement.len());
+    let (name, suffix) = requirement.split_at(name_end);
+    if !name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        || !name
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+    {
+        return None;
+    }
+    let suffix = suffix.trim_start();
+    if !suffix.is_empty() && !suffix.starts_with(['[', '(', '<', '>', '=', '!', '~', '@', ';']) {
+        return None;
+    }
+    Some((name, suffix))
+}
+
+fn parse_package_json(content: &str, path: &Path, dependencies: &mut Vec<Dependency>) {
+    let Ok(manifest) = serde_json::from_str::<Value>(content) else {
+        return;
+    };
+    for (key, is_dev) in [("dependencies", false), ("devDependencies", true)] {
+        if let Some(deps) = manifest.get(key).and_then(Value::as_object) {
+            for (name, version) in deps {
+                dependencies.push(Dependency {
+                    name: name.clone(),
+                    version_constraint: version.as_str().map(str::to_owned),
+                    locked_version: None,
+                    locked_hash: None,
+                    registry: "npm".into(),
+                    is_dev,
+                    location: Some(manifest_location(path, find_json_key_line(content, name))),
+                });
+            }
+        }
+    }
+}
+
+fn manifest_location(path: &Path, line: usize) -> SourceLocation {
+    SourceLocation {
+        file: path.to_path_buf(),
+        line,
+        column: 0,
+        end_line: None,
+        end_column: None,
+    }
+}
+
+fn read_lockfile(
+    root: &Path,
+    filter: &ScanPathFilter,
+    source: &mut impl TextSource,
+    candidates: &[(&str, LockfileFormat)],
+) -> Option<LockfileInfo> {
+    candidates.iter().find_map(|&(filename, format)| {
+        let path = root.join(filename);
+        if !filter.allows_path(root, &path) {
+            return None;
+        }
+        let content = source.read_text(&path, filter)?;
+        let (all_pinned, all_hashed) = detect_dependency_lock_confidence(format, &content);
+        Some(LockfileInfo {
+            path,
+            format,
+            all_pinned,
+            all_hashed,
+        })
+    })
+}
+
 pub(crate) fn detect_dependency_lock_confidence(
-    format: dependency_surface::LockfileFormat,
+    format: LockfileFormat,
     content: &str,
 ) -> (bool, bool) {
     match format {
-        dependency_surface::LockfileFormat::PipenvLock => detect_pipenv_lock_confidence(content),
-        dependency_surface::LockfileFormat::PoetryLock => detect_poetry_lock_confidence(content),
-        dependency_surface::LockfileFormat::UvLock => detect_uv_lock_confidence(content),
-        dependency_surface::LockfileFormat::NpmLock => detect_npm_lock_confidence(content),
-        dependency_surface::LockfileFormat::PnpmLock => detect_pnpm_lock_confidence(content),
-        dependency_surface::LockfileFormat::YarnLock => detect_yarn_lock_confidence(content),
-        dependency_surface::LockfileFormat::PipRequirements => (false, false),
+        LockfileFormat::PipenvLock => detect_pipenv_lock_confidence(content),
+        LockfileFormat::PoetryLock => detect_poetry_lock_confidence(content),
+        LockfileFormat::UvLock => detect_uv_lock_confidence(content),
+        LockfileFormat::NpmLock => detect_npm_lock_confidence(content),
+        LockfileFormat::PnpmLock => detect_pnpm_lock_confidence(content),
+        LockfileFormat::YarnLock => detect_yarn_lock_confidence(content),
+        LockfileFormat::PipRequirements => (false, false),
     }
 }
 

@@ -179,6 +179,112 @@ fn mcp_proxy_transport_propagates_downstream_exit_code_when_no_call_blocked() {
     assert_eq!(output.status.code(), Some(7));
 }
 
+fn run_transport_with_stdin_held_open(server_script: &str) -> Output {
+    let input = concat!(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, "\n");
+    run_with_open_stdin_and_request(server_script, input.as_bytes())
+}
+
+fn run_with_open_stdin_and_request(server_script: &str, input: &[u8]) -> Output {
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(fixture_path("tests/fixtures"))
+        .args([
+            "guard",
+            "--mcp-proxy",
+            "--",
+            python_command(),
+            "-c",
+            server_script,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn MCP proxy");
+    let mut client_stdin = child.stdin.take().unwrap();
+    client_stdin.write_all(input).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while child.try_wait().expect("poll proxy exit").is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("MCP proxy did not exit with client stdin still open");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("read final proxy output");
+    drop(client_stdin);
+    output
+}
+
+#[test]
+fn downstream_exit_reaches_client_without_waiting_for_stdin() {
+    let output = run_transport_with_stdin_held_open(
+        r#"
+import json, sys
+request = json.loads(sys.stdin.readline())
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {}}), flush=True)
+sys.exit(7)
+"#,
+    );
+    assert_eq!(output.status.code(), Some(7), "{:?}", output);
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["id"], 1);
+}
+
+#[test]
+fn request_in_progress_gets_a_downstream_unavailable_response_when_child_exits() {
+    let input = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{\"description\":\"{}\"}}}}\n",
+        "x".repeat(900_000)
+    );
+    let output = run_with_open_stdin_and_request(
+        "import sys, time; time.sleep(1.0); sys.exit(7)",
+        input.as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(7), "{:?}", output);
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["id"], 1);
+    assert_eq!(reply["error"]["code"], -32002);
+}
+
+#[test]
+fn downstream_stdout_eof_closes_child_stdin_and_reaches_client() {
+    let output = run_transport_with_stdin_held_open(
+        r#"
+import os, sys, time
+sys.stdin.readline()
+fd = sys.stdout.fileno()
+sys.stdout = None
+os.close(fd)
+sys.stdin.read()
+time.sleep(0.75)
+sys.exit(7)
+"#,
+    );
+    assert_eq!(output.status.code(), Some(7), "{:?}", output);
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn final_output_backpressure_is_reported_as_incomplete() {
+    let output = run_transport_with_stdin_held_open(
+        r#"
+import json, sys
+request = json.loads(sys.stdin.readline())
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "x" * 2_000_000}), flush=True)
+"#,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("downstream MCP output was incomplete"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn mcp_proxy_transport_fails_closed_when_downstream_does_not_exit_after_eof() {
     let input = concat!(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, "\n");

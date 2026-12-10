@@ -124,9 +124,19 @@ pub(crate) const TOOL_DECORATORS: &[&str] = &[
 /// so their contents cannot hide a decorator or unbalance its parentheses.
 pub(crate) fn collect_entry_points(content: &str, parsed: &mut ParsedFile) {
     let masked = mask_strings_and_comments(content);
+    parsed.entry_points.extend(
+        decorated_entry_points(&masked)
+            .into_iter()
+            .map(|(_, name)| name.to_owned()),
+    );
+}
+
+/// Zero-based definition lines and names in source with strings and comments masked.
+pub(crate) fn decorated_entry_points(masked: &str) -> Vec<(usize, &str)> {
+    let mut entry_points = Vec::new();
     let mut pending = false;
     let mut depth: i32 = 0;
-    for line in masked.lines() {
+    for (line_index, line) in masked.lines().enumerate() {
         let trimmed = line.trim();
         if depth > 0 {
             depth += paren_delta(trimmed);
@@ -137,15 +147,16 @@ pub(crate) fn collect_entry_points(content: &str, parsed: &mut ParsedFile) {
             depth = paren_delta(decorator).max(0);
             continue;
         }
-        if let Some(name) = def_name(trimmed) {
-            if pending {
-                parsed.entry_points.insert(name.to_string());
+        if pending {
+            if let Some(name) = def_name(trimmed) {
+                entry_points.push((line_index, name));
             }
         }
         if !trimmed.is_empty() {
             pending = false;
         }
     }
+    entry_points
 }
 
 fn is_tool_decorator(decorator: &str) -> bool {
