@@ -6,12 +6,20 @@ on:
     tags: ["v*"]
     paths:
       - "python/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "pyproject.toml"
       - ".github/workflows/python.yml"
   pull_request:
     branches: [main]
     paths:
       - "python/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "pyproject.toml"
       - ".github/workflows/python.yml"
   workflow_dispatch:

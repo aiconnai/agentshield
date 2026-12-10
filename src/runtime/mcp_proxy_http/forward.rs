@@ -257,7 +257,7 @@ struct SseReservation<'a>(&'a AtomicU64);
 impl<'a> SseReservation<'a> {
     fn try_new(occupied: &'a AtomicU64, limit: u64) -> Option<Self> {
         occupied
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < limit).then(|| count + 1)
             })
             .ok()?;

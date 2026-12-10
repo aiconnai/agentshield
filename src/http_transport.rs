@@ -95,7 +95,7 @@ struct ActiveDnsQuery<'a>(&'a AtomicUsize);
 impl<'a> ActiveDnsQuery<'a> {
     fn acquire(counter: &'a AtomicUsize) -> io::Result<Self> {
         counter
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < MAX_DNS_QUERIES).then_some(count + 1)
             })
             .map_err(|_| {
