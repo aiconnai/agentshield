@@ -75,7 +75,6 @@ impl super::Adapter for CrewAiAdapter {
 mod tests {
     use super::*;
     use crate::adapter::Adapter;
-    use std::io::Write;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -176,8 +175,11 @@ mod tests {
         let nested_dir = tmp_root.path().join("src/pkg");
         std::fs::create_dir_all(&nested_dir).unwrap();
 
-        let mut file = std::fs::File::create(nested_dir.join("tool.py")).unwrap();
-        writeln!(file, "from crewai_tools import BaseTool").unwrap();
+        std::fs::write(
+            nested_dir.join("tool.py"),
+            "from crewai_tools import BaseTool\n",
+        )
+        .unwrap();
 
         let adapter = CrewAiAdapter;
         assert!(adapter.detect(tmp_root.path()));

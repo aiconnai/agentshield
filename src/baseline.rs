@@ -164,10 +164,10 @@ mod tests {
             make_entry("def456", "SHIELD-003"),
         ]);
 
-        let tmp = NamedTempFile::new().unwrap();
-        baseline.save(tmp.path()).unwrap();
+        let tmp = NamedTempFile::new().unwrap().into_temp_path();
+        baseline.save(&tmp).unwrap();
 
-        let loaded = BaselineFile::load(tmp.path()).unwrap();
+        let loaded = BaselineFile::load(&tmp).unwrap();
         assert_eq!(loaded.schema_version, 2);
         assert_eq!(loaded.entries.len(), 2);
         assert_eq!(loaded.entries[0].fingerprint, "abc123");
@@ -189,9 +189,9 @@ mod tests {
     #[test]
     fn test_empty_baseline_round_trip() {
         let baseline = BaselineFile::new(vec![]);
-        let tmp = NamedTempFile::new().unwrap();
-        baseline.save(tmp.path()).unwrap();
-        let loaded = BaselineFile::load(tmp.path()).unwrap();
+        let tmp = NamedTempFile::new().unwrap().into_temp_path();
+        baseline.save(&tmp).unwrap();
+        let loaded = BaselineFile::load(&tmp).unwrap();
         assert_eq!(loaded.entries.len(), 0);
         assert_eq!(loaded.schema_version, 2);
     }
@@ -218,10 +218,10 @@ mod tests {
     #[test]
     fn test_current_schema_version_accepted() {
         let baseline = BaselineFile::new(vec![make_entry("fp1", "SHIELD-007")]);
-        let tmp = NamedTempFile::new().unwrap();
-        baseline.save(tmp.path()).unwrap();
+        let tmp = NamedTempFile::new().unwrap().into_temp_path();
+        baseline.save(&tmp).unwrap();
         // schema_version == CURRENT_SCHEMA_VERSION must load without error
-        assert!(BaselineFile::load(tmp.path()).is_ok());
+        assert!(BaselineFile::load(&tmp).is_ok());
     }
 
     #[test]

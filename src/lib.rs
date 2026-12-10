@@ -589,7 +589,7 @@ mod integration_tests {
         );
 
         // Step 2: write baseline from findings
-        let baseline_file = NamedTempFile::new().unwrap();
+        let baseline_file = NamedTempFile::new().unwrap().into_temp_path();
         let now = jiff::Timestamp::now().to_string();
         let entries: Vec<BaselineEntry> = report
             .findings
@@ -602,11 +602,11 @@ mod integration_tests {
             })
             .collect();
         let baseline = BaselineFile::new(entries);
-        baseline.save(baseline_file.path()).unwrap();
+        baseline.save(&baseline_file).unwrap();
 
         // Step 3: re-scan and filter with baseline
         let report2 = scan(fixture, &opts).unwrap();
-        let loaded_baseline = BaselineFile::load(baseline_file.path()).unwrap();
+        let loaded_baseline = BaselineFile::load(&baseline_file).unwrap();
         let filtered: Vec<_> = report2
             .findings
             .iter()

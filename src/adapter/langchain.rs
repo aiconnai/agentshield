@@ -94,7 +94,6 @@ impl super::Adapter for LangChainAdapter {
 mod tests {
     use super::*;
     use crate::adapter::Adapter;
-    use std::io::Write;
     use std::path::PathBuf;
     use tempfile::TempDir;
 
@@ -191,8 +190,11 @@ mod tests {
         let nested_dir = tmp_root.path().join("src/pkg");
         std::fs::create_dir_all(&nested_dir).unwrap();
 
-        let mut file = std::fs::File::create(nested_dir.join("tool.py")).unwrap();
-        writeln!(file, "from langchain_core import chat_models").unwrap();
+        std::fs::write(
+            nested_dir.join("tool.py"),
+            "from langchain_core import chat_models\n",
+        )
+        .unwrap();
 
         let adapter = LangChainAdapter;
         assert!(adapter.detect(tmp_root.path()));
