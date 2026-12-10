@@ -68,3 +68,7 @@ Use this checklist for public AgentShield releases.
 - [ ] Announce the release in the appropriate project channels.
 - [ ] Open follow-up issues for any known gaps deferred from the release.
 - [ ] Verify documentation links and badges after publication.
+- [ ] Update the published installer fallbacks and installation examples once
+  the tagged Action, binary archives, and container image are available.
+- [ ] Update the repository formula and public Homebrew tap from the four
+  official Unix archive checksums. Verify installation from the tap.

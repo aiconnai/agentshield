@@ -23,6 +23,8 @@ It catches command injection, credential exfiltration, SSRF, unsafe file access,
 
 AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current release line is `1.2.0` (General Availability).
 
+The `1.2.1` release candidate is described in the [release notes](docs/releases/1.2.1.md). Installation examples use the published release.
+
 ## At a glance
 
 | Area | What AgentShield does |
@@ -621,7 +623,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
-For release-specific notes, see `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
+For release-specific notes, see `docs/releases/1.2.1.md`, `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
 `docs/releases/1.0.2.md`, `docs/releases/1.0.1.md`, `docs/releases/1.0.0.md`,
 and `docs/RELEASE_CHECKLIST.md`.
 

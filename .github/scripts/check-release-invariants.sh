@@ -38,8 +38,8 @@ fi
 
 docker_image="ghcr.io/aiconnai/agentshield"
 docker_tag="${docker_image}:${version}"
-if ! grep -Fq "$docker_tag" README.md; then
-  echo "README.md does not document Docker tag $docker_tag"
+if ! grep -Fq "$docker_tag" "$release_notes"; then
+  echo "$release_notes does not document Docker tag $docker_tag"
   exit 1
 fi
 
@@ -118,25 +118,28 @@ if ! grep -Fq "\"version\": \"${version}\"" vscode/package.json; then
   exit 1
 fi
 
-if ! grep -Fq "DEFAULT_VERSION=\"v${version}\"" install.sh; then
-  echo "install.sh DEFAULT_VERSION does not match v${version}"
+published_version="$(sed -nE 's/^DEFAULT_VERSION="v([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' install.sh)"
+if [[ ! "$published_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "install.sh must declare one published fallback version"
   exit 1
 fi
 
-if ! grep -Fq "DEFAULT_VERSION=\"v${version}\"" docs/install.sh; then
-  echo "docs/install.sh DEFAULT_VERSION does not match v${version}"
+if ! grep -Fxq "DEFAULT_VERSION=\"v${published_version}\"" docs/install.sh; then
+  echo "docs/install.sh DEFAULT_VERSION does not match the published fallback v${published_version}"
   exit 1
 fi
 
-if ! grep -Fq -- "--tag v${version}" docs/site.js; then
-  echo "docs/site.js cargo install snippet does not match v${version}"
+if ! grep -Fq -- "--tag v${published_version}" docs/site.js; then
+  echo "docs/site.js cargo install snippet does not match v${published_version}"
   exit 1
 fi
 
-if ! grep -Fq "ghcr.io/aiconnai/agentshield:${version}" docs/site.js; then
-  echo "docs/site.js docker snippet does not match ${version}"
-  exit 1
-fi
+for doc in README.md docs/site.js; do
+  if ! grep -Fq "ghcr.io/aiconnai/agentshield:${published_version}" "$doc"; then
+    echo "$doc Docker snippet does not match ${published_version}"
+    exit 1
+  fi
+done
 
 if ! grep -Fq "| Current version in \`Cargo.toml\` | \`${version}\` |" docs/harness/SPEC.md; then
   echo "docs/harness/SPEC.md does not match version ${version}"
@@ -151,20 +154,33 @@ if ! grep -Fq 'VERSION: ${{ steps.version.outputs.version }}' action.yml \
   exit 1
 fi
 
-if ! grep -Fq "version \"${version}\"" Formula/agentshield.rb; then
-  echo "Formula/agentshield.rb does not match version ${version}"
+formula="Formula/agentshield.rb"
+formula_version="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$formula")"
+if [[ ! "$formula_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "$formula must declare one published version"
   exit 1
 fi
 
-if ! grep -Fq "agentshield ${version}" Formula/agentshield.rb; then
-  echo "Formula/agentshield.rb test block does not assert agentshield ${version}"
+if ! grep -Fq "agentshield ${formula_version}" "$formula"; then
+  echo "$formula test block does not assert agentshield ${formula_version}"
   exit 1
 fi
 
-formula_url_count="$(grep -Fc "releases/download/v${version}/agentshield-v${version}-" Formula/agentshield.rb || true)"
-if [[ "$formula_url_count" -ne 4 ]]; then
-  echo "Formula/agentshield.rb must point all 4 platform URLs to v${version} (found ${formula_url_count})"
+formula_prefix="https://github.com/aiconnai/agentshield/releases/download/v${formula_version}/agentshield-v${formula_version}-"
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+  if ! grep -Fq "url \"${formula_prefix}${target}.tar.gz\"" "$formula"; then
+    echo "$formula is missing the v${formula_version} archive URL for $target"
+    exit 1
+  fi
+done
+if [[ "$(grep -Ec '^[[:space:]]+url ' "$formula" || true)" -ne 4 ]] ||
+   [[ "$(grep -Ec '^[[:space:]]+sha256 "[a-f0-9]{64}"$' "$formula" || true)" -ne 4 ]]; then
+  echo "$formula must contain exactly four archive URLs and four SHA-256 checksums"
   exit 1
+fi
+
+if [[ "$formula_version" != "$version" ]]; then
+  echo "Homebrew remains pinned to v${formula_version}. Update it after the v${version} release checksums are available."
 fi
 
 for doc in README.md docs/site.js docs/mcp-security-scanner.md; do
@@ -172,8 +188,8 @@ for doc in README.md docs/site.js docs/mcp-security-scanner.md; do
     echo "$doc must pin the Action to a release tag, not @main"
     exit 1
   fi
-  if ! grep -Fq "aiconnai/agentshield@v${version}" "$doc"; then
-    echo "$doc does not pin the Action to v${version}"
+  if ! grep -Fq "aiconnai/agentshield@v${published_version}" "$doc"; then
+    echo "$doc does not pin the Action to the published version v${published_version}"
     exit 1
   fi
 done

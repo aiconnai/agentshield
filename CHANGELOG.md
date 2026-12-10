@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-10
+
 ### Added
 
+- `guard --strict-schema` enables strict validation of runtime event types.
 - `scan --require-complete-coverage` lets automation reject scans with unexpected
   coverage gaps. `scan --status-file` supplies a versioned outcome and finding
   count independently of the report format.
@@ -521,7 +524,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
-[Unreleased]: https://github.com/aiconnai/agentshield/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/aiconnai/agentshield/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/aiconnai/agentshield/compare/v1.2.0...v1.2.1
 [1.1.1]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.1
 [1.1.0]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.0
 [1.0.3]: https://github.com/aiconnai/agentshield/releases/tag/v1.0.3

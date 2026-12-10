@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-10
+
+### Fixed
+
+- Scope Quick Fix to the selected finding and scanned document revision.
+- Apply the active scan policy and baseline when revalidating a fix.
+- Show the version of the CLI that ran the scan.
+
 ### Added
 
 - Documented current framework support for MCP, OpenClaw, CrewAI, LangChain/LangGraph, GPT Actions, and Cursor Rules.
