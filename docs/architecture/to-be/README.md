@@ -2,7 +2,7 @@
 
 > **Codebase alignment:** `aiconnai/agentshield` (`main` at `ac724e7`)  
 > **Frozen AS-IS baseline:** [agentshield-processes.bpmn](../agentshield-processes.bpmn) ([SVG](../agentshield-processes.svg), [PNG](../agentshield-processes.png), [AS-IS Guide](../agentshield-bpmn-guide.md))  
-> **Centralized Contracts:** [CONTRACTS.md](CONTRACTS.md)
+> **Current implementation** — [v1.2.2 working model](../agentshield-v1.2.2-bpmn-guide.md) · [Contracts](CONTRACTS.md) · [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md)
 
 ---
 

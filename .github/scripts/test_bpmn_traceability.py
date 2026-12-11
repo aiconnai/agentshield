@@ -8,7 +8,7 @@ from pathlib import Path
 
 checker = runpy.run_path(str(Path(__file__).with_name("check-bpmn-traceability.py")))
 ROOT = checker["ROOT"]
-MATRIX = ROOT / "docs/architecture/agentshield-v1.2.1-source-map.json"
+MATRIX = ROOT / "docs/architecture/agentshield-v1.2.2-source-map.json"
 
 
 class MatrixTests(unittest.TestCase):
@@ -50,6 +50,7 @@ class MatrixTests(unittest.TestCase):
             "AS-FINGERPRINT-001", "AS-BASE-001", "AS-ACTION-001", "AS-SCAN-RETURN-001",
             "AS-STATUS-001", "AS-FIX-001", "AS-SUPPRESS-001", "AS-CERT-001",
             "AS-GUARD-001", "AS-MCP-001", "AS-MCP-002", "AS-MCP-003",
+            "AS-MCP-004", "AS-MCP-005",
         }
         self.assertEqual(required - ids, set())
 

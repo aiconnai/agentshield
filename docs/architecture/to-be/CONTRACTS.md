@@ -1,18 +1,16 @@
-# AgentShield Architecture Contracts (TO-BE Baseline)
+# AgentShield architecture contracts
 
-> **Codebase alignment:** `aiconnai/agentshield` (`main` at `ac724e7`, post-`P0`/`P1`/`P2` adjustments)  
-> **Scope:** Cross-boundary contracts shared across CLI/SDK/Action surfaces, Static Engine, Runtime Guard Engine, Egress Engine, and CI/CD.
+These contracts describe the implementation at [4139d45](https://github.com/aiconnai/agentshield/commit/4139d45e7211dbe3267044a6502e79e8de6e5728) during preparation for v1.2.2. The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
 
----
+## 1. Execution outcomes and exit codes
 
-## 1. Execution Outcomes & Exit Codes
-
-All internal stages return typed `Result<T, ShieldError>` or structured outcome values to the outer command boundary (`src/bin/cli.rs`, `action.yml`). Exit-code translation happens once at the outer dispatcher boundary—never inside parsers, detectors, or adapters.
+The CLI translates command results into process exit codes. A policy decision, an artifact write and a client delivery can each succeed or fail independently.
 
 | Surface / Command | `0` | `1` | `2` | `3` | Pass-through / Other |
 |---|---|---|---|---|---|
-| `scan` / `quickstart` | Policy `verdict.pass` | Policy gate fail (`>= fail_on`) | CLI parse, `ShieldError::Config`, `NoAdapter` (`--explain` / missing baseline checked after adapter), IO/render error | — | `101` on Rust panic |
-| `certify` | Attestation emitted & policy pass | Findings fail policy gate | Sign / config / `NoAdapter` error | — | — |
+| `scan` | `passed` | `failed_policy` | `no_adapter` (inconclusive), `scan_error` or status write failure | — | — |
+| `quickstart` | Policy pass or inconclusive explanation when no adapter matches | Policy gate failed | Configuration or execution error | — | — |
+| `certify` | DSSE envelope emitted, including any findings | — | Incomplete coverage, scan, signing or output error | — | — |
 | `fix` | Completed (`FixResult` applied/previewed) | — | Parse / config / IO error | — | — |
 | `discover` | `agentshield.discovery/v1` emitted (soft profile warnings allowed) | — | Explicit `--root` open failure or Unix path-gate error | — | — |
 | `doctor` | Diagnostics report emitted (incl. `target_config_trust_note`) | — | Config load failure (`--config`) | — | — |
@@ -21,12 +19,32 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
 | `guard` (`--stdin` / `--mcp-proxy` / `--listen --target`) | `allow` / `warn` / clean HTTP SIGINT shutdown | — | `GuardMode` conflict/incomplete flags (`exit 2`), or `--listen --target` without `runtime` feature | `GUARD_BLOCK_EXIT` (`--stdin` block or invalid/oversized input; `--mcp-proxy` shutdown after any block) | `run_transport` forwards unblocked child exit code |
 | `wrap` | — | — | Policy load / override merge / listener bind error | — | Propagates wrapped child exit code |
 
+### Scan status and evidence
+
+[Scan implementation](../../../src/bin/cli/scan.rs) · [13 regression cases](../../../tests/scan_status_cli.rs) · [Quickstart](../../../src/bin/cli/setup.rs)
+
+`scan` validates options and opens the root before resolving policy. An unknown format warns and falls back to console. Incompatible options such as `--explain --format json` produce `scan_error`. After policy and baseline filtering, a passing report can still contain findings below the threshold.
+
+| Internal result | Status outcome | If writing the requested status fails |
+| --- | --- | --- |
+| `Ok` with a report | `passed` or `failed_policy` | Return output error 2 even if the report was written |
+| `Ok` with an inconclusive explanation | `no_adapter` | Keep the emitted explanation and return output error 2 |
+| `Err(NoAdapter)` | `no_adapter` | Warn and preserve the original diagnostic and exit 2 |
+| Other `Err` | `scan_error` | Warn and preserve the original diagnostic and exit 2 |
+
+Without a status request or after a successful write, the original exit code stands. `scan-status-v1` contains `schema_version`, `outcome`, `exit_code` and `finding_count`. Both error outcomes use a zero count. The CLI syncs a temporary file in the destination directory and uses `persist_noclobber` to protect existing files. Atomicity depends on the platform.
+
+[Certification](../../../src/bin/cli/reporting.rs) emits an in-toto Statement v1 with the AgentShield v2 predicate and optional Ed25519 signature. Consumers evaluate findings against their own policy. The [DSSE interoperability test](../../../tests/certify_dsse_interop.rs) checks an attestation for a target that fails the scan gate.
+
+A scoped [fix](../../../src/fix/mod.rs) rechecks the canonical path and original contents before replacing a file. Suppression writes compare the previous configuration under a lock. The [fix regression](../../../tests/fix_scope_cli.rs) covers an intervening edit.
+
 ### GitHub Action (`action.yml`) Contract
 
 - `exit-code` preserves the scanner process exit code. `scan-outcome` reports `passed`, `failed_policy`, `no_adapter_allowed`, `no_adapter_error`, or `scan_error` for both the check and the PR summary.
 - `finding-count` is the post-policy and post-baseline count from `scan --status-file`. It includes locationless findings such as `SHIELD-008` across console, JSON, and SARIF. Older binaries supply the count through their report format when available.
 - `sarif-file` points to a validated report in a temporary directory created for the scan. With a typed status, the SARIF effective count and verdict must agree with scan status and the process exit code. Results are available after pass and policy-fail exits, so optional upload can run before the final check.
 - `strict: false` permits exit `2` only when `scan-status-v1` reports `no_adapter`. For an older binary, the sole stderr diagnostic must match the scanned path and stdout must be empty.
+- Missing required status invalidates even well-formed SARIF. The Action withholds the report and classifies the run as `scan_error`. The final check preserves a nonzero scanner exit and converts zero or missing exit to 2. See [Action E2E cases 10k and 10l](../../../.github/workflows/action-e2e.yml).
 - `require-complete-coverage: true` requires the CLI coverage gate and classifies unexpected gaps as `scan_error`.
 
 ---
@@ -67,6 +85,17 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
   - `--mcp-proxy`: stdio JSON-RPC bridge; blocked `tools/call` returns JSON-RPC error `-32001` without forwarding, redacts downstream stdout secrets, and returns exit `3` at shutdown if any block occurred.
   - `--listen --target`: the proxy validates the HTTP origin before binding and preserves its authority, including a non-default port. It enforces RFC 9112 request framing, checks `Origin` and `Mcp-Session-Id`, and redacts SSE `data:` frames. Connection and stream limits reserve capacity for ordinary requests during SSE traffic.
 
+### HTTP response masking pilot
+
+[Request routing](../../../src/runtime/mcp_proxy_http/server.rs) · [Response inspection](../../../src/runtime/mcp_proxy_http/response_redaction.rs) · [Delivery](../../../src/runtime/mcp_proxy_http/forward.rs)
+
+1. **Decide before forwarding.** A policy block takes precedence. For other JSON-RPC POSTs the Guard reads `[runtime.proxy].redact_http_response_tools`. The default list is empty. Exact tool names select calls independently of `fail_on`, including forwarded calls with a suppressed block.
+2. **Bind the response to the request.** With the pilot active, reject ambiguous routing, any batch containing a selected tool, and selected calls without a string or integer ID. Return JSON-RPC `-32600` where a response is due. HTTP acknowledges a rejected notification-only request with an empty 202.
+3. **Choose the transport.** Valid SSE keeps its existing `data:` masking. Unselected non-SSE responses retain their body bytes. A selected non-SSE response must have HTTP 200, a single JSON media type, identity encoding, known nonzero length, matching JSON-RPC 2.0 ID and supported text blocks. The read deadline is 30 seconds. Input and rewritten output each have a 64 KiB limit.
+4. **Deliver or withhold.** Unchanged content keeps its original bytes. A rewrite recalculates `Content-Length`, removes stale validators and sets `Cache-Control: no-store`. Unsupported results, read failures during inspection and oversized rewrites yield HTTP 200 with JSON-RPC `-32003` and the original ID. This is a delivery failure after dispatch. Check for side effects before retrying. Connection and framing failures have separate HTTP error paths.
+
+The [loopback E2E](../../../tests/guard_http_chaining.rs) verifies exact text reuse in concurrent sessions with reused request IDs. [Live client evidence](../../RUNTIME_GUARD.md#live-pilot-compatibility-matrix) distinguishes VS Code extension invocation from Copilot Chat.
+
 ---
 
 ## 5. Egress Wrapper Engine (`src/egress/proxy.rs`)
@@ -84,6 +113,11 @@ All internal stages return typed `Result<T, ShieldError>` or structured outcome 
 
 ## 6. Module DAG & CI Verification Gates
 
-- **Single-crate DAG:** `agent-shield` stays a single crate with **`0`** production multi-node SCCs inside `src/`, enforced via leaf [semantics.rs](file:///Users/ronaldo/Projects/_aiconnai/agentshield/src/semantics.rs), [sanitizer_policy.rs](file:///Users/ronaldo/Projects/_aiconnai/agentshield/src/ir/sanitizer_policy.rs), [mod.rs](file:///Users/ronaldo/Projects/_aiconnai/agentshield/src/analysis/composite_flow/mod.rs), and [inventory.rs](file:///Users/ronaldo/Projects/_aiconnai/agentshield/src/adapter/inventory.rs).
-- **CI Cargo feature matrix ([feature-matrix.yml](file:///Users/ronaldo/Projects/_aiconnai/agentshield/.github/workflows/feature-matrix.yml)):** tests/checks `--no-default-features`, `python`, `typescript`, `runtime`, isolated `runtime-guard`, and `runtime,runtime-guard` with `--locked`.
-- **Quality & Release gates:** `cargo fmt --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, Node 24 SHA-pinned Actions, CodeQL v4, `check-release-invariants.sh`, and 7-channel release verification.
+- **Single-crate DAG:** `agent-shield` stays a single crate with **`0`** production multi-node SCCs inside `src/`, enforced via leaf [semantics.rs](../../../src/semantics.rs), [sanitizer_policy.rs](../../../src/ir/sanitizer_policy.rs), [mod.rs](../../../src/analysis/composite_flow/mod.rs), and [inventory.rs](../../../src/adapter/inventory.rs).
+- **CI Cargo feature matrix ([feature-matrix.yml](../../../.github/workflows/feature-matrix.yml)):** tests/checks `--no-default-features`, `python`, `typescript`, `runtime`, isolated `runtime-guard`, and `runtime,runtime-guard` with `--locked`.
+- **Quality & Release gates:** `cargo fmt --check`, `cargo clippy --all-features --locked -- -D warnings`, Node 24 SHA-pinned Actions, CodeQL v4, `check-release-invariants.sh`, and 7-channel release verification.
+
+
+### BPMN Traceability
+
+The [CI job](../../../.github/workflows/ci.yml) validates 18 controls against the v1.2.2 working model. The [checker](../../../.github/scripts/check-bpmn-traceability.py) resolves IDs and anchors and groups 46 distinct tests by Cargo target. CI runs exact names with all features and requires one passing result per target and name. Missing, ignored, failed or duplicate results fail the check. A shared test may support multiple controls. The [checker tests](../../../.github/scripts/test_bpmn_traceability.py) guard against removed controls and empty evidence. Human review still checks the correspondence between assertions and prose.

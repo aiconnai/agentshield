@@ -1,0 +1,373 @@
+{
+  "source_commit": "4139d45e7211dbe3267044a6502e79e8de6e5728",
+  "bpmn": "agentshield-v1.2.2-processes.bpmn",
+  "regression_scope": "Revisão de trabalho para a v1.2.2. source_commit identifica a implementação observada. O job BPMN Traceability exige um resultado por teste único no checkout atual. As asserções cobrem os cenários vinculados. A revisão semântica do texto continua manual.",
+  "controls": [
+    {
+      "id": "AS-ROOT-001",
+      "nodes": [
+        "ScanCore_ValidateRoot",
+        "ScanCore_RootOK",
+        "ScanCore_RootError",
+        "ScanCore_Eligible"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/lib.rs#resolve_scan_policy",
+        "src/adapter/mod.rs#validate_scan_root",
+        "src/adapter/mod.rs#checked_scan_root"
+      ],
+      "expected": "A raiz é aberta de forma verificada após validar opções e antes de resolver a política. Uma falha de abertura produz scan_error com código 2.",
+      "tests": [
+        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory",
+        "tests/scan_status_cli.rs#invalid_scan_root_takes_precedence_over_invalid_explicit_config"
+      ]
+    },
+    {
+      "id": "AS-TRUST-001",
+      "nodes": [
+        "ScanCore_Eligible",
+        "ScanCore_ConfigError"
+      ],
+      "source": [
+        "src/config/trust.rs#ResolvedPolicy::resolve",
+        "src/bin/cli/scan.rs#run_scan"
+      ],
+      "expected": "A política implícita do alvo requer elegibilidade. A configuração explícita é carregada estritamente.",
+      "tests": [
+        "tests/target_config_trust.rs#library_ignores_untrusted_target_config_by_default",
+        "tests/target_config_trust.rs#cli_scan_with_cwd_equal_to_target_applies_config",
+        "tests/policy_hardening.rs#explicit_missing_config_fails_before_producing_a_report"
+      ]
+    },
+    {
+      "id": "AS-RULE-001",
+      "nodes": [
+        "ScanCore_Rules",
+        "ScanCore_RulesError"
+      ],
+      "source": [
+        "src/lib.rs#scan_with_resolved_policy_details"
+      ],
+      "expected": "Uma falha ao carregar regras explícitas encerra o scan.",
+      "tests": [
+        "tests/target_config_trust.rs#library_and_cli_reject_missing_explicit_rules_dir",
+        "tests/target_config_trust.rs#library_and_cli_reject_malformed_explicit_custom_rule"
+      ]
+    },
+    {
+      "id": "AS-COV-001",
+      "nodes": [
+        "ScanCore_CoverageError",
+        "Certify_Refused"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/bin/cli/reporting.rs#cmd_certify"
+      ],
+      "expected": "Lacunas bloqueiam o scan quando a cobertura completa é exigida e bloqueiam a certificação.",
+      "tests": [
+        "tests/coverage_gate_cli.rs#complete_coverage_gate_rejects_truncated_input",
+        "tests/certify_dsse_interop.rs#certify_refuses_truncated_input_before_signing_or_writing"
+      ]
+    },
+    {
+      "id": "AS-FINGERPRINT-001",
+      "nodes": [
+        "ScanCore_Initial",
+        "ScanCore_Baseline"
+      ],
+      "source": [
+        "src/rules/mod.rs#run_with_context",
+        "src/rules/mod.rs#apply_overlapping_rule_suppression",
+        "src/lib.rs#scan_with_resolved_policy_details",
+        "src/rules/fingerprint.rs#compute_fingerprints",
+        "src/rules/policy.rs#apply_with_fingerprints"
+      ],
+      "expected": "Após suprimir sobreposições entre regras por alvo, o scanner calcula fingerprints dos achados consolidados antes dos filtros de política e baseline, preservando ocorrências distintas.",
+      "tests": [
+        "src/rules/mod.rs#suppresses_overlapping_pairs_by_rule_with_same_location",
+        "src/rules/mod.rs#keeps_overlapping_rules_for_distinct_spans_on_the_same_line",
+        "tests/overlap_suppression.rs#preserves_independent_same_line_filesystem_findings_after_policy_ignore",
+        "tests/fingerprint_contract.rs#same_rule_findings_in_one_file_have_distinct_fingerprints",
+        "tests/fingerprint_contract.rs#v2_suppression_hides_only_one_of_two_colliding_findings"
+      ]
+    },
+    {
+      "id": "AS-BASE-001",
+      "nodes": [
+        "ScanCore_Initial",
+        "ScanCore_Baseline"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan"
+      ],
+      "expected": "O baseline de saída preserva os achados anteriores ao filtro de baseline. A decisão final reflete os achados remanescentes.",
+      "tests": [
+        "tests/policy_hardening.rs#baseline_refresh_keeps_all_effective_findings_and_first_seen_dates"
+      ]
+    },
+    {
+      "id": "AS-ACTION-001",
+      "nodes": [
+        "ScanCore_NoTargets",
+        "ScanCore_DetectError",
+        "Scan_NoAdapter",
+        "Scan_ExecutionError",
+        "Action_Scan",
+        "Action_Verify",
+        "Action_Strict",
+        "Action_NoAdapterAllowed",
+        "Action_NoAdapterError",
+        "Action_ScanError"
+      ],
+      "source": [
+        "src/adapter/mod.rs#auto_detect_analysis_with_filter",
+        "src/adapter/mod.rs#detection_error",
+        "src/bin/cli/scan.rs#ScanStatus::from_error",
+        "action.yml#read_status",
+        "action.yml#read_sarif",
+        "action.yml#Check result"
+      ],
+      "expected": "A Action classifica a saída após verificar a coerência dos artefatos esperados. Aceita com strict=false apenas no_adapter confirmado. scan_error propaga o código da CLI, convertendo 0 ou vazio em 2.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status"
+      ],
+      "scope_note": "A CLI produz o status. O workflow action-e2e.yml valida separadamente a classificação e a retenção de SARIF sem status obrigatório nos passos 10k e 10l."
+    },
+    {
+      "id": "AS-SCAN-RETURN-001",
+      "nodes": [
+        "Scan_Core",
+        "ScanCore_NoTargets",
+        "ScanCore_ExplainReturn",
+        "ScanCore_ExplainError",
+        "ScanCore_Result",
+        "Scan_WriteStatus",
+        "Scan_HadError",
+        "Scan_StatusError"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/bin/cli/scan.rs#cmd_scan",
+        "src/bin/cli/scan.rs#ScanStatus::from_error"
+      ],
+      "expected": "Ok carrega o status de passed, failed_policy ou no_adapter com explicação emitida. Err preserva o erro original para derivar no_adapter ou scan_error. no_adapter indica análise inconclusiva. A falha de persistência substitui Ok por erro de saída e mantém Err com aviso.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
+        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
+        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
+      ],
+      "published_test": {
+        "commit": "cdd372f82884b53c3ff56cbfae54ee47bcd8018e",
+        "test": "tests/scan_status_cli.rs#occupied_status_path_changes_the_primary_error_only_for_explain"
+      }
+    },
+    {
+      "id": "AS-STATUS-001",
+      "nodes": [
+        "Scan_WriteStatus",
+        "Scan_HadError",
+        "Scan_StatusError",
+        "ScanCore_OutputError",
+        "Scan_Warn"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#cmd_scan",
+        "src/bin/cli/scan.rs#ScanStatus::write_new"
+      ],
+      "expected": "O status distingue os quatro resultados da CLI. A persistência protege arquivos existentes e sua atomicidade depende da plataforma. Uma falha ao gravá-lo preserva um erro anterior ou produz erro de saída após retorno bem-sucedido de run_scan.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
+        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
+      ],
+      "dependency_contract": "https://docs.rs/tempfile/3.25.0/tempfile/struct.NamedTempFile.html#method.persist_noclobber"
+    },
+    {
+      "id": "AS-FIX-001",
+      "nodes": [
+        "Fix_Build",
+        "Fix_PreviewEnd",
+        "Fix_Write"
+      ],
+      "source": [
+        "src/bin/cli/fix.rs#cmd_fix",
+        "src/fix/mod.rs#FilePatch::write_if_unchanged"
+      ],
+      "expected": "A seleção por fingerprint é revalidada e o modo de prévia deixa o alvo intacto. A aplicação em arquivo usa a verificação de conteúdo anterior.",
+      "tests": [
+        "tests/fix_scope_cli.rs#bare_file_argument_previews_and_applies_only_that_file",
+        "tests/fix_scope_cli.rs#fingerprint_changes_one_finding_and_rejects_stale_or_cross_file_selection",
+        "tests/fix_scope_cli.rs#scoped_patch_refuses_to_overwrite_an_intervening_edit"
+      ],
+      "scope_note": "Os testes exercitam prévia, revalidação da seleção e recusa de gravação sobre uma edição intermediária."
+    },
+    {
+      "id": "AS-SUPPRESS-001",
+      "nodes": [
+        "Suppress_Rescan",
+        "Suppress_Write",
+        "Suppress_SaveError"
+      ],
+      "source": [
+        "src/bin/cli/reporting.rs#cmd_suppress",
+        "src/bin/cli/reporting.rs#save_suppression_config"
+      ],
+      "expected": "O achado é confirmado antes da edição. A gravação compara o conteúdo original sob lock e usa arquivo temporário.",
+      "tests": [
+        "tests/policy_hardening.rs#suppress_creates_the_implicit_config_and_lists_unicode_reasons",
+        "src/bin/cli/reporting.rs#concurrent_suppression_saves_preserve_the_first_update"
+      ],
+      "scope_note": "Os testes exercitam a edição normal e a preservação da primeira atualização concorrente."
+    },
+    {
+      "id": "AS-CERT-001",
+      "nodes": [
+        "Certify_Envelope",
+        "Certify_Signature",
+        "Certify_End"
+      ],
+      "source": [
+        "src/bin/cli/reporting.rs#cmd_certify",
+        "src/certify/envelope.rs#build_attestation_with_fingerprints"
+      ],
+      "expected": "O envelope DSSE contém um in-toto Statement v1 com predicado AgentShield v2. Inclui os achados e pode ser assinado. A emissão bem-sucedida confirma a conclusão da operação.",
+      "tests": [
+        "tests/certify_dsse_interop.rs#cli_certify_keyfile_interoperates_with_independent_dsse_and_manifest_verifier",
+        "tests/certify_dsse_interop.rs#cli_certify_stdin_hex_key_verifies_and_ignores_untrusted_target_config"
+      ]
+    },
+    {
+      "id": "AS-GUARD-001",
+      "nodes": [
+        "GuardStdin_Read",
+        "GuardStdin_Block"
+      ],
+      "source": [
+        "src/bin/cli/runtime.rs#cmd_guard"
+      ],
+      "expected": "A validação estrita de chaves é opcional e a entrada inválida gera um resultado Block.",
+      "tests": [
+        "tests/runtime_guard.rs#stdin_schema_validation_is_opt_in",
+        "tests/runtime_guard.rs#strict_schema_accepts_nested_arguments",
+        "tests/runtime_guard.rs#malformed_json_produces_block_result_with_invalid_input_finding"
+      ]
+    },
+    {
+      "id": "AS-MCP-001",
+      "nodes": [
+        "Message_Collect",
+        "Message_BlockEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy.rs#decide_batch"
+      ],
+      "expected": "A decisão de bloquear um membro retém o lote todo.",
+      "tests": [
+        "src/runtime/mcp_proxy.rs#batch_with_hidden_blocked_call_is_rejected_as_a_whole"
+      ]
+    },
+    {
+      "id": "AS-MCP-002",
+      "nodes": [
+        "Message_Verdict",
+        "Message_Enforce",
+        "Message_SuppressedEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy.rs#decide_single",
+        "src/runtime/mcp_proxy.rs#decide_batch"
+      ],
+      "expected": "O encaminhamento por supressão de bloqueio conserva a identidade da regra e permanece uma decisão distinta de Forward.",
+      "tests": [
+        "src/runtime/mcp_proxy.rs#never_override_forwards_but_audits_suppressed_block",
+        "src/runtime/mcp_proxy.rs#batch_with_suppressed_block_forwards_and_reports_rule"
+      ]
+    },
+    {
+      "id": "AS-MCP-003",
+      "nodes": [
+        "Proxy_Message",
+        "Message_Forward",
+        "Message_Suppressed",
+        "Message_Block",
+        "Delivery_Mode",
+        "Delivery_Line",
+        "Delivery_Bridge",
+        "Delivery_SSE",
+        "Delivery_Plain"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_stdio.rs#run_line_mode",
+        "src/runtime/mcp_proxy_stdio.rs#pump_server_output",
+        "src/runtime/mcp_proxy_http/sse.rs#redact_sse_line",
+        "src/http_transport.rs#relay_response_body",
+        "src/runtime/mcp_proxy_http/forward.rs#relay_response_body"
+      ],
+      "expected": "O modo linha emite forward. A ponte stdio aplica mascaramento por linha ao stdout do filho. SSE mascara as linhas data:. HTTP sem SSE, por padrão ou fora da seleção, retransmite os bytes do corpo. Para lote bloqueado apenas com notificações, stdio omite a resposta e HTTP retorna 202 sem corpo.",
+      "tests": [
+        "src/runtime/mcp_proxy_http/mod.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
+        "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
+        "src/runtime/mcp_proxy_http/mod.rs#blocked_notification_only_batch_is_accepted_without_body",
+        "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects",
+        "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_relays_non_sse_body_and_content_length"
+      ],
+      "scope_note": "Os testes exercitam HTTP, SSE e o bloqueio de notificações. A ponte stdio também foi conferida no código."
+    },
+    {
+      "id": "AS-MCP-004",
+      "nodes": [
+        "Message_Collect",
+        "Message_Plan",
+        "Message_Decision",
+        "Message_Block",
+        "Message_BlockEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/server.rs#handle_connection",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#plan_request",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#selects_tool"
+      ],
+      "expected": "Após a política, o plano HTTP rejeita roteamento ambíguo e lote com ferramenta selecionada antes de enviar ao servidor. A chamada selecionada exige ID string ou inteiro.",
+      "tests": [
+        "src/runtime/mcp_proxy_http/mod.rs#batches_with_a_selected_tool_are_rejected_as_a_unit",
+        "src/runtime/mcp_proxy_http/mod.rs#opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding"
+      ]
+    },
+    {
+      "id": "AS-MCP-005",
+      "nodes": [
+        "Message_Plan",
+        "Message_Forward",
+        "Message_Suppressed",
+        "Delivery_Send",
+        "Delivery_Route",
+        "Delivery_SSE",
+        "Delivery_Plain",
+        "Delivery_Inspect",
+        "Delivery_Result",
+        "Delivery_Keep",
+        "Delivery_Mask",
+        "Delivery_Withhold",
+        "Delivery_WithholdEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/forward.rs#forward_http_request",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#inspect_body",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#supports_transformation",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#withheld_response"
+      ],
+      "expected": "Com seleção por nome exato, SSE mantém o tratamento de eventos. Para HTTP sem SSE o Guard valida o resultado antes da entrega, preserva os bytes sem alteração, recalcula o tamanho após mascarar ou retém o corpo com -32003. A segunda chamada recebe o texto entregue na mesma sessão.",
+      "tests": [
+        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length",
+        "src/runtime/mcp_proxy_http/mod.rs#http_redaction_preserves_original_bytes_outside_its_scope",
+        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_withholds_unsupported_http_and_json_without_leaking_body",
+        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_keeps_existing_sse_redaction",
+        "tests/guard_http_chaining.rs#streamable_http_chains_original_text_by_default",
+        "tests/guard_http_chaining.rs#streamable_http_isolates_selected_and_unselected_chains"
+      ]
+    }
+  ]
+}

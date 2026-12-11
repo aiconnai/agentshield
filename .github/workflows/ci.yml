@@ -22,7 +22,7 @@ jobs:
       - name: Test the BPMN traceability checker
         run: python3 -B .github/scripts/test_bpmn_traceability.py
       - name: Verify BPMN traceability references
-        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.1-source-map.json
+        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.2-source-map.json
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
         with:
           toolchain: stable
@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           checker=.github/scripts/check-bpmn-traceability.py
-          matrix=docs/architecture/agentshield-v1.2.1-source-map.json
+          matrix=docs/architecture/agentshield-v1.2.2-source-map.json
           logs=$(mktemp -d)
           python3 "$checker" "$matrix" --plan > "$logs/plan"
           while IFS=$'\t' read -r -a row; do
