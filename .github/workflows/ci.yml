@@ -19,8 +19,19 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the BPMN traceability checker
+        run: python3 -B .github/scripts/test_bpmn_traceability.py
       - name: Verify BPMN traceability references
         run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.1-source-map.json
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "build"
+          save-if: "false"
+      - name: Run linked BPMN contract tests
+        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.1-source-map.json --run-tests
 
   release-invariants:
     name: Release Invariants

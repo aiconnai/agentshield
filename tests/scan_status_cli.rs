@@ -14,6 +14,148 @@ fn read_status(path: &Path) -> Value {
 }
 
 #[test]
+fn scan_status_persistence_matrix() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    for folder in ["skill", "empty", "rules"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    // One deterministic finding, independent of optional language parsers.
+    // A passing verdict must still include findings below the threshold.
+    fs::write(root.join("skill/SKILL.md"), "# Dates\nUse YYYY-MM-DD.\n").unwrap();
+    fs::write(
+        root.join("rules/date.yaml"),
+        "id: CUSTOM-DATE\nname: Date marker\ndescription: Test marker\nseverity: high\nmatch:\n  regex: 'YYYY-MM-DD'\n",
+    )
+    .unwrap();
+
+    let scan_skill = |threshold| {
+        [
+            "skill",
+            "--format",
+            "json",
+            "--rules-dir",
+            "rules",
+            "--fail-on",
+            threshold,
+        ]
+    };
+    let passed = scan_skill("critical");
+    let failed = scan_skill("high");
+    let no_adapter = ["empty"];
+    let explained = ["empty", "--explain"];
+    let invalid = ["empty", "--fail-on", "invalid"];
+
+    // Four scan results × three persistence modes, plus a configuration
+    // error with a second failure while recording the status.
+    for (args, outcome, code, primary_error) in [
+        (&passed[..], "passed", 0, None),
+        (&failed[..], "failed_policy", 1, None),
+        (&explained[..], "no_adapter", 2, None),
+        (
+            &no_adapter[..],
+            "no_adapter",
+            2,
+            Some("No suitable adapter found"),
+        ),
+        (
+            &invalid[..],
+            "scan_error",
+            2,
+            Some("Configuration error: unknown severity"),
+        ),
+    ] {
+        for status in [None, Some("status.json"), Some("missing/status.json")] {
+            let write_fails = status == Some("missing/status.json");
+            if outcome == "scan_error" && !write_fails {
+                continue;
+            }
+            let mut command = scanner();
+            command.current_dir(root).arg("scan").args(args);
+            if let Some(path) = status {
+                command.arg("--status-file").arg(path);
+            }
+            let output = command
+                .output()
+                .unwrap_or_else(|err| panic!("{command:?}: {err}"));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let case = format!("{args:?}, status={status:?}: {stderr}");
+            let parse = |data: &[u8]| -> Value {
+                serde_json::from_slice(data)
+                    .unwrap_or_else(|err| panic!("{case}: invalid JSON: {err}"))
+            };
+            assert_eq!(
+                output.status.code(),
+                Some(if write_fails { 2 } else { code }),
+                "{case}"
+            );
+
+            let finding_count = if code < 2 {
+                let report = parse(&output.stdout);
+                assert_eq!(report["verdict"]["pass"], code == 0, "{case}");
+                assert_eq!(
+                    report["findings"].as_array().map(Vec::len),
+                    Some(1),
+                    "{case}"
+                );
+                1
+            } else {
+                if primary_error.is_some() {
+                    assert!(output.stdout.is_empty(), "{case}");
+                } else {
+                    assert!(
+                        String::from_utf8_lossy(&output.stdout).contains("Gate: INCONCLUSIVE"),
+                        "{case}"
+                    );
+                }
+                0
+            };
+
+            let write_error = "Output error: could not write scan status";
+            let expected_error = primary_error.or(write_fails.then_some(write_error));
+            let mut errors = stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("Error: "));
+            match expected_error {
+                Some(expected) => assert!(
+                    errors
+                        .next()
+                        .is_some_and(|error| error.starts_with(expected)),
+                    "{case}"
+                ),
+                None => assert!(errors.next().is_none(), "{case}"),
+            }
+            assert!(errors.next().is_none(), "multiple primary errors: {case}");
+            assert_eq!(
+                stderr
+                    .lines()
+                    .any(|line| line
+                        .starts_with("Warning: Output error: could not write scan status")),
+                write_fails && primary_error.is_some(),
+                "{case}"
+            );
+            if status.is_some() && !write_fails {
+                let path = root.join("status.json");
+                assert_eq!(
+                    parse(&fs::read(&path).unwrap_or_else(|err| panic!("{case}: {err}"))),
+                    json!({
+                        "schema_version": "scan-status-v1",
+                        "outcome": outcome,
+                        "exit_code": code,
+                        "finding_count": finding_count
+                    }),
+                    "{case}"
+                );
+                fs::remove_file(path).unwrap_or_else(|err| panic!("{case}: {err}"));
+            } else {
+                assert!(!root.join("status.json").exists(), "{case}");
+                assert!(!root.join("missing/status.json").exists(), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status() {
     let directory = tempdir().unwrap();
     let scan_path = directory.path().join("empty target");

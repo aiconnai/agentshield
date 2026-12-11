@@ -350,3 +350,21 @@ fn a_file_alias_resolves_to_the_same_canonical_target() {
     assert!(cwd.join("deps.txt").is_symlink());
     assert_eq!(read(cwd, "package.json"), PACKAGE);
 }
+
+#[test]
+fn scoped_patch_refuses_to_overwrite_an_intervening_edit() {
+    let dir = workspace();
+    let file = dir.path().join("requirements.txt").canonicalize().unwrap();
+    let patch = agentshield::fix::FilePatch {
+        file_path: file.clone(),
+        original_content: std::fs::read_to_string(&file).unwrap(),
+        modified_content: REQUIREMENTS.replace(">=", "=="),
+        applied_fixes: vec![],
+    };
+    let edited = "idna==3.1.0\n";
+    std::fs::write(&file, edited).unwrap();
+
+    let error = patch.write_if_unchanged().unwrap_err();
+    assert!(error.to_string().contains("changed during remediation"));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), edited);
+}

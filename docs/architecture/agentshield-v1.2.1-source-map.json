@@ -9,6 +9,7 @@
     "failed": 0,
     "ignored": 0
   },
+  "regression_scope": "source_commit e test_run registram o snapshot original. Os vínculos em tests e published_test são verificados no checkout atual e incluem regressões posteriores. A CI executa as asserções Rust vinculadas, sem inferir cobertura integral do texto de expected.",
   "controls": [
     {
       "id": "AS-ROOT-001",
@@ -26,7 +27,8 @@
       ],
       "expected": "A raiz é aberta de forma verificada após validar opções e antes de resolver a política. Uma falha de abertura produz scan_error com código 2.",
       "tests": [
-        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory"
+        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory",
+        "tests/scan_status_cli.rs#invalid_scan_root_takes_precedence_over_invalid_explicit_config"
       ],
       "local_probe": "Com raiz e configuração explícita inexistentes, a CLI reportou o erro da raiz antes de carregar a configuração e gravou scan_error."
     },
@@ -145,7 +147,7 @@
         "synthetic_action_cases_passed": 9,
         "cli_status_files_checked": 2
       },
-      "scope_note": "Os trechos Python e Bash da Action foram executados localmente. A prova não executou um workflow hospedado."
+      "scope_note": "Os testes Rust verificam a produção de status pela CLI. O workflow E2E da Action verifica separadamente a classificação dos artefatos. A prova local original executou os trechos Python e Bash sem rodar um workflow hospedado."
     },
     {
       "id": "AS-SCAN-RETURN-001",
@@ -168,7 +170,8 @@
       "tests": [
         "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
         "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
-        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive"
+        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
       ],
       "published_test": {
         "commit": "cdd372f82884b53c3ff56cbfae54ee47bcd8018e",
@@ -192,7 +195,8 @@
       "expected": "O status distingue os quatro resultados da CLI. A persistência protege arquivos existentes e sua atomicidade depende da plataforma. Uma falha ao gravá-lo preserva um erro anterior ou produz erro de saída após retorno bem-sucedido de run_scan.",
       "tests": [
         "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
-        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report"
+        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
       ],
       "local_probe": "Um destino de relatório inexistente produziu saída 2 e scan_error. Um status preexistente permaneceu intacto, e a CLI retornou 2 mesmo com SARIF já gravado.",
       "dependency_contract": "https://docs.rs/tempfile/3.25.0/tempfile/struct.NamedTempFile.html#method.persist_noclobber"
@@ -211,9 +215,10 @@
       "expected": "A seleção por fingerprint é revalidada e o modo de prévia deixa o alvo intacto. A aplicação em arquivo usa a verificação de conteúdo anterior.",
       "tests": [
         "tests/fix_scope_cli.rs#bare_file_argument_previews_and_applies_only_that_file",
-        "tests/fix_scope_cli.rs#fingerprint_changes_one_finding_and_rejects_stale_or_cross_file_selection"
+        "tests/fix_scope_cli.rs#fingerprint_changes_one_finding_and_rejects_stale_or_cross_file_selection",
+        "tests/fix_scope_cli.rs#scoped_patch_refuses_to_overwrite_an_intervening_edit"
       ],
-      "scope_note": "A proteção no momento da gravação foi conferida no código. Os testes citados exercitam prévia e revalidação de seleção."
+      "scope_note": "Os testes exercitam prévia, revalidação da seleção e recusa de gravação sobre uma edição intermediária."
     },
     {
       "id": "AS-SUPPRESS-001",
@@ -228,9 +233,10 @@
       ],
       "expected": "O achado é confirmado antes da edição. A gravação compara o conteúdo original sob lock e usa arquivo temporário.",
       "tests": [
-        "tests/policy_hardening.rs#suppress_creates_the_implicit_config_and_lists_unicode_reasons"
+        "tests/policy_hardening.rs#suppress_creates_the_implicit_config_and_lists_unicode_reasons",
+        "src/bin/cli/reporting.rs#concurrent_suppression_saves_preserve_the_first_update"
       ],
-      "scope_note": "O lock e a comparação foram conferidos no código. O teste citado exercita a edição normal."
+      "scope_note": "Os testes exercitam a edição normal e a preservação da primeira atualização concorrente."
     },
     {
       "id": "AS-CERT-001",
@@ -317,9 +323,12 @@
         "src/runtime/mcp_proxy_http/mod.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
         "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
         "src/runtime/mcp_proxy_http/mod.rs#blocked_notification_only_batch_is_accepted_without_body",
-        "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects"
+        "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects",
+        "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_relays_non_sse_body_and_content_length",
+        "tests/guard_http_chaining.rs#streamable_http_chains_original_text_by_default",
+        "tests/guard_http_chaining.rs#streamable_http_isolates_selected_and_unselected_chains"
       ],
-      "scope_note": "As rotas stdio e a retransmissão HTTP sem SSE também foram conferidas no código."
+      "scope_note": "A retransmissão HTTP sem SSE do snapshot continua sendo o padrão. Os testes de encadeamento também cobrem o piloto posterior de mascaramento seletivo e o isolamento entre sessões."
     }
   ]
 }
