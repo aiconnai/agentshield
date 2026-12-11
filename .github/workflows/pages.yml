@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -19,6 +20,8 @@ concurrency:
 
 jobs:
   deploy:
+    env:
+      PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -33,10 +36,44 @@ jobs:
           enablement: true
 
       - name: Upload Artifact
+        id: upload
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          name: ${{ env.PAGES_ARTIFACT_NAME }}
           path: 'docs/'
+
+      - name: Wait for the uploaded Pages artifact
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: |
+          if [[ -z "$PAGES_ARTIFACT_ID" ]]; then
+            echo "::error::Pages upload did not return an artifact ID"
+            exit 1
+          fi
+
+          for attempt in {1..12}; do
+            if artifact_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name="$PAGES_ARTIFACT_NAME" \
+              --jq '.artifacts | if length == 1 and .[0].expired == false then .[0].id else empty end') &&
+              [[ "$artifact_id" == "$PAGES_ARTIFACT_ID" ]]; then
+              echo "Pages artifact $PAGES_ARTIFACT_NAME ($artifact_id) is visible"
+              exit 0
+            fi
+
+            echo "Waiting for Pages artifact $PAGES_ARTIFACT_NAME ($attempt/12)"
+            if (( attempt < 12 )); then
+              sleep 5
+            fi
+          done
+
+          echo "::error::Pages artifact $PAGES_ARTIFACT_NAME ($PAGES_ARTIFACT_ID) did not become visible as a unique artifact"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}
