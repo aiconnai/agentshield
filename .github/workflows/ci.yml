@@ -12,6 +12,16 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  bpmn-traceability:
+    name: BPMN Traceability
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify BPMN traceability references
+        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.1-source-map.json
+
   release-invariants:
     name: Release Invariants
     runs-on: ubuntu-latest
