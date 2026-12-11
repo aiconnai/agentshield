@@ -8,6 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::forward::{ForwardRequest, forward_http_request, log_audit, send_http_response};
+use super::response_redaction::plan_request;
 use super::types::{
     AtomicMetrics, HttpSseProxyConfig, MAX_HTTP_HEAD_BYTES, SessionRegistry, is_origin_allowed,
     is_valid_session_id,
@@ -31,6 +32,14 @@ const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Run the MCP HTTP / SSE & Streamable HTTP proxy server.
 pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), ShieldError> {
+    run_http_sse_proxy_with_response_redaction(config, Vec::new()).await
+}
+
+/// Run the proxy with non-SSE HTTP response redaction for the named tools.
+pub async fn run_http_sse_proxy_with_response_redaction(
+    config: HttpSseProxyConfig,
+    redact_tools: Vec<String>,
+) -> Result<(), ShieldError> {
     validate_http_destination(&config.target_url).map_err(|err| ShieldError::Config(err.into()))?;
     let listener = TcpListener::bind(config.listen_addr)
         .await
@@ -39,6 +48,7 @@ pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), Shield
     let metrics = Arc::new(AtomicMetrics::new());
     let sessions = Arc::new(SessionRegistry::new());
     let config = Arc::new(config);
+    let redact_tools: Arc<[String]> = redact_tools.into();
 
     tracing::info!(
         "MCP HTTP/SSE & Streamable HTTP proxy listening on {} -> target {}",
@@ -50,8 +60,11 @@ pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), Shield
         let cfg = Arc::clone(&config);
         let met = Arc::clone(&metrics);
         let ses = Arc::clone(&sessions);
+        let redact_tools = Arc::clone(&redact_tools);
         async move {
-            if let Err(err) = handle_connection(stream, peer_addr, cfg, met, ses).await {
+            if let Err(err) =
+                handle_connection(stream, peer_addr, cfg, met, ses, &redact_tools).await
+            {
                 tracing::debug!("Connection error with {}: {}", peer_addr, err);
             }
         }
@@ -66,6 +79,7 @@ pub(crate) async fn handle_connection(
     config: Arc<HttpSseProxyConfig>,
     metrics: Arc<AtomicMetrics>,
     sessions: Arc<SessionRegistry>,
+    redact_tools: &[String],
 ) -> Result<(), ShieldError> {
     let (client_read, mut client_write) = client_stream.split();
     let mut reader = BufReader::new(client_read);
@@ -378,9 +392,7 @@ pub(crate) async fn handle_connection(
 
         // Fail closed: a body that is not JSON cannot be inspected, so it is
         // answered with a JSON-RPC parse error instead of being forwarded.
-        let Ok(decision) =
-            serde_json::from_slice::<Value>(&body).map(|request| decide(&request, &config.policy))
-        else {
+        let Ok(request) = serde_json::from_slice::<Value>(&body) else {
             metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
             log_audit(
                 &config.audit_log,
@@ -402,6 +414,17 @@ pub(crate) async fn handle_connection(
             )
             .await;
         };
+
+        let decision = decide(&request, &config.policy);
+        let (decision, redact_response_id) = if matches!(decision, ProxyDecision::Block(_)) {
+            (decision, None)
+        } else {
+            match plan_request(&body, &request, redact_tools) {
+                Ok(id) => (decision, id),
+                Err(error) => (ProxyDecision::Block(error), None),
+            }
+        };
+        drop(request);
 
         match decision {
             ProxyDecision::Block(err_val) => {
@@ -478,6 +501,7 @@ pub(crate) async fn handle_connection(
                 headers,
                 body,
                 session_id,
+                redact_response_id,
             },
             &metrics,
             &sessions,
@@ -508,6 +532,7 @@ pub(crate) async fn handle_connection(
             headers,
             body: Vec::new(),
             session_id,
+            redact_response_id: None,
         },
         &metrics,
         &sessions,

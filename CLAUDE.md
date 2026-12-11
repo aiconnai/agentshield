@@ -173,6 +173,7 @@ agentshield/
 │   │   ├── mcp_proxy_http/       # HTTP/SSE MCP proxy server (modularized)
 │   │   │   ├── mod.rs            # run_http_sse_proxy(), tests
 │   │   │   ├── types.rs          # ProxyMetrics, AtomicMetrics, HttpAuditEvent
+│   │   │   ├── response_redaction.rs # Opt-in text redaction for non-SSE tool results
 │   │   │   ├── sse.rs            # SSE stream tunnel & live data redaction
 │   │   │   ├── forward.rs        # HTTP request forwarding & audit logging
 │   │   │   └── server.rs         # TCP listener & request dispatcher

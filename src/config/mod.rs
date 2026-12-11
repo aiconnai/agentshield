@@ -278,6 +278,9 @@ pub struct RuntimeProxyConfig {
     pub fail_on: ProxyFailOn,
     #[serde(default, rename = "tool")]
     pub tool_overrides: Vec<ProxyToolOverride>,
+    /// Tools whose non-SSE HTTP responses must be inspected and redacted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redact_http_response_tools: Vec<String>,
 }
 
 impl Config {
@@ -392,6 +395,8 @@ fail_on = "high"
 # [runtime.proxy]
 # Runtime MCP proxy guard blocking threshold: block, warn, or never.
 # fail_on = "block"
+# Pilot opt-in for plain-text results on non-SSE HTTP. Empty by default.
+# redact_http_response_tools = ["logs.read"]
 
 # [[runtime.proxy.tool]]
 # name = "calculator.add"

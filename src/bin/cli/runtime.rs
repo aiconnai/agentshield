@@ -84,7 +84,7 @@ pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::e
 
 #[cfg(feature = "runtime-guard")]
 pub(super) fn cmd_mcp_proxy(config_path: Option<PathBuf>) -> agentshield::error::Result<i32> {
-    let policy = load_proxy_policy(config_path)?;
+    let (policy, _) = load_proxy_policy(config_path)?;
     agentshield::runtime::mcp_proxy_stdio::run_line_mode(
         &policy,
         GUARD_STDIN_MAX_BYTES,
@@ -98,7 +98,7 @@ pub(super) fn cmd_mcp_proxy_transport(
     config_path: Option<PathBuf>,
     server: Vec<String>,
 ) -> agentshield::error::Result<i32> {
-    let policy = load_proxy_policy(config_path)?;
+    let (policy, _) = load_proxy_policy(config_path)?;
     agentshield::runtime::mcp_proxy_stdio::run_cli_transport(
         &policy,
         &server,
@@ -116,7 +116,9 @@ pub(super) fn cmd_guard_http_sse(
     audit_log: Option<PathBuf>,
     allowed_origins: Vec<String>,
 ) -> agentshield::error::Result<i32> {
-    use agentshield::runtime::mcp_proxy_http::{HttpSseProxyConfig, run_http_sse_proxy};
+    use agentshield::runtime::mcp_proxy_http::{
+        HttpSseProxyConfig, run_http_sse_proxy_with_response_redaction,
+    };
     use std::net::ToSocketAddrs;
     use url::Url;
 
@@ -132,7 +134,7 @@ pub(super) fn cmd_guard_http_sse(
         agentshield::error::ShieldError::Config(format!("Invalid target URL: {}", e))
     })?;
 
-    let policy = load_proxy_policy(config_path)?;
+    let (policy, redact_tools) = load_proxy_policy(config_path)?;
 
     let config = HttpSseProxyConfig {
         listen_addr,
@@ -147,7 +149,10 @@ pub(super) fn cmd_guard_http_sse(
         .build()
         .map_err(agentshield::error::ShieldError::Io)?;
 
-    let result = rt.block_on(run_http_sse_proxy(config));
+    let result = rt.block_on(run_http_sse_proxy_with_response_redaction(
+        config,
+        redact_tools,
+    ));
     rt.shutdown_timeout(PROXY_SHUTDOWN_TIMEOUT);
     result?;
 
@@ -250,7 +255,7 @@ pub(super) fn cmd_wrap(
 #[cfg(feature = "runtime-guard")]
 fn load_proxy_policy(
     config_path: Option<PathBuf>,
-) -> agentshield::error::Result<agentshield::runtime::ProxyPolicy> {
+) -> agentshield::error::Result<(agentshield::runtime::ProxyPolicy, Vec<String>)> {
     use agentshield::config::{Config, ProxyFailOn};
     use agentshield::runtime::{FailOn, ProxyPolicy};
 
@@ -275,16 +280,16 @@ fn load_proxy_policy(
         })
     };
 
-    Ok(ProxyPolicy {
-        fail_on: map_fail_on(config.runtime.proxy.fail_on),
-        tool_overrides: config
-            .runtime
-            .proxy
+    let proxy = config.runtime.proxy;
+    let policy = ProxyPolicy {
+        fail_on: map_fail_on(proxy.fail_on),
+        tool_overrides: proxy
             .tool_overrides
             .into_iter()
-            .map(|override_entry| (override_entry.name, map_fail_on(override_entry.fail_on)))
+            .map(|entry| (entry.name, map_fail_on(entry.fail_on)))
             .collect(),
-    })
+    };
+    Ok((policy, proxy.redact_http_response_tools))
 }
 
 #[cfg(feature = "runtime-guard")]

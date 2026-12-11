@@ -165,7 +165,7 @@ ID to stderr so the suppression remains auditable.
 | Stdio line mode (`--mcp-proxy`) | Emits the original allowed request in a `forward` object so the caller can forward it. The caller handles the downstream response. |
 | Stdio bridge (`--mcp-proxy -- <cmd>`) | Forwards the downstream process's stdout with text redaction applied line by line. |
 | HTTP with SSE responses | Redacts each SSE `data:` payload while streaming it to the client. |
-| HTTP with non-SSE responses | Relays the response body bytes unchanged and preserves the upstream `Content-Length` when present. |
+| HTTP with non-SSE responses | Relays the original body and `Content-Length` by default. Selected tools can opt in to [text redaction](#opt-in-redaction-for-http-json-results). |
 
 ### JSON-RPC batches
 
@@ -301,6 +301,32 @@ Client compatibility matrix:
 | **Claude Code** | Supported (`POST`/`GET`/`DELETE`, `Mcp-Session-Id`, `Last-Event-ID`, `MCP-Protocol-Version`) | Supported | Supported |
 | **Cursor** | Supported | Supported (`GET /sse`, `POST /message?sessionId=...`, loopback `Origin`) | Supported |
 | **VS Code** | Supported (use `--allowed-origin https://vscode.dev` for browser clients) | Supported | Supported |
+
+### Opt-in redaction for HTTP JSON results
+
+Set `redact_http_response_tools` to the exact names of tools that return text
+for display. The list is empty by default. It is independent of `fail_on` and
+applies only to non-SSE HTTP responses to the selected tools.
+
+```toml
+[runtime.proxy]
+redact_http_response_tools = ["logs.read"]
+```
+
+The pilot accepts individual `tools/call` requests with a string or integer
+ID. It buffers responses before forwarding headers and inspects HTTP `200`
+JSON results with a matching ID, identity encoding and a known length. Both
+the received and rewritten bodies are capped at 64 KiB. Reading the body has
+a 30-second deadline. The Guard masks supported secret patterns in `content`
+blocks of type `text`. Unchanged results retain their original bytes and
+rewritten results use a new `Content-Length` and `Cache-Control: no-store`.
+
+Use this with plain text tools. Structured content, non-text blocks, result
+extensions, chunked or signed responses, and `Cache-Control: no-transform`
+are outside the pilot. For a selected tool, an unsupported or unreadable
+result is withheld and the client receives JSON-RPC error `-32003`. The tool
+may already have run, so treat this as a delivery failure before deciding to
+retry. Batches containing a selected tool are rejected before forwarding.
 
 ### Proxy policy config format
 

@@ -82,3 +82,21 @@ fn valid_explicit_config_is_used() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty(), "no fallback note");
 }
+
+#[test]
+fn explicit_per_tool_http_response_redaction_is_valid_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("tools.toml");
+    std::fs::write(
+        &config,
+        "[runtime.proxy]\nredact_http_response_tools = ['logs.read']\n",
+    )
+    .expect("write");
+    let output = guard_mcp_proxy(dir.path(), &["--config", config.to_str().expect("utf-8")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("forward"));
+}

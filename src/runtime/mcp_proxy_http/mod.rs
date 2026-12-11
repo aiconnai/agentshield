@@ -6,11 +6,12 @@
 //! Server-Sent Event (SSE) streams in real time.
 
 pub(crate) mod forward;
+mod response_redaction;
 pub(crate) mod server;
 pub(crate) mod sse;
 pub(crate) mod types;
 
-pub use server::run_http_sse_proxy;
+pub use server::{run_http_sse_proxy, run_http_sse_proxy_with_response_redaction};
 pub use types::{HttpAuditEvent, HttpSseProxyConfig, ProxyMetrics};
 
 #[cfg(test)]
@@ -370,7 +371,7 @@ mod tests {
                 let metrics = Arc::clone(&metrics);
                 let sessions = Arc::clone(&sessions);
                 async move {
-                    let _ = handle_connection(socket, peer, config, metrics, sessions).await;
+                    let _ = handle_connection(socket, peer, config, metrics, sessions, &[]).await;
                 }
             }));
 
@@ -452,7 +453,7 @@ mod tests {
         let ses_clone = Arc::clone(&sessions);
         tokio::spawn(async move {
             if let Ok((stream, peer)) = listener.accept().await {
-                let _ = handle_connection(stream, peer, cfg_clone, met_clone, ses_clone).await;
+                let _ = handle_connection(stream, peer, cfg_clone, met_clone, ses_clone, &[]).await;
             }
         });
 
@@ -493,7 +494,7 @@ mod tests {
         let ses_clone = Arc::clone(&sessions);
         tokio::spawn(async move {
             if let Ok((stream, peer)) = listener.accept().await {
-                let _ = handle_connection(stream, peer, cfg_clone, met_clone, ses_clone).await;
+                let _ = handle_connection(stream, peer, cfg_clone, met_clone, ses_clone, &[]).await;
             }
         });
 
@@ -515,6 +516,13 @@ mod tests {
     /// Send one raw HTTP wire payload through a proxy whose upstream records
     /// whether it was contacted. Requires a clean TCP EOF (`FIN`), never `RST`.
     async fn send_raw_through_proxy(wire_request: &[u8]) -> (String, bool) {
+        send_raw_with_redaction(wire_request, Vec::new()).await
+    }
+
+    async fn send_raw_with_redaction(
+        wire_request: &[u8],
+        redact_tools: Vec<String>,
+    ) -> (String, bool) {
         let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream_addr = upstream.local_addr().unwrap();
         let contacted = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -570,7 +578,8 @@ mod tests {
         let sessions = Arc::new(SessionRegistry::new());
         tokio::spawn(async move {
             if let Ok((stream, peer)) = listener.accept().await {
-                let _ = handle_connection(stream, peer, config, metrics, sessions).await;
+                let _ =
+                    handle_connection(stream, peer, config, metrics, sessions, &redact_tools).await;
             }
         });
 
@@ -735,6 +744,23 @@ mod tests {
         F: FnOnce(TcpStream) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
+        spawn_proxy_with_redaction(allowed_origins, audit_log, Vec::new(), upstream_handler).await
+    }
+
+    async fn spawn_proxy_with_redaction<F, Fut>(
+        allowed_origins: Vec<String>,
+        audit_log: Option<std::path::PathBuf>,
+        redact_tools: Vec<String>,
+        upstream_handler: F,
+    ) -> (
+        std::net::SocketAddr,
+        Arc<AtomicMetrics>,
+        Arc<SessionRegistry>,
+    )
+    where
+        F: FnOnce(TcpStream) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
         let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream_addr = upstream.local_addr().unwrap();
         tokio::spawn(async move {
@@ -757,7 +783,8 @@ mod tests {
         let sessions_ret = Arc::clone(&sessions);
         tokio::spawn(async move {
             if let Ok((stream, peer)) = listener.accept().await {
-                let _ = handle_connection(stream, peer, config, metrics, sessions).await;
+                let _ =
+                    handle_connection(stream, peer, config, metrics, sessions, &redact_tools).await;
             }
         });
         (listen_addr, metrics_ret, sessions_ret)
@@ -894,6 +921,214 @@ mod tests {
         let expected_length = format!("Content-Length: {}", body.len());
         assert!(head.lines().any(|line| line == expected_length), "{head}");
         assert_eq!(received_body.as_bytes(), body.as_bytes());
+    }
+
+    fn selected_tools() -> Vec<String> {
+        vec!["logs.read".into()]
+    }
+
+    fn mcp_post(request: &str) -> String {
+        format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{request}",
+            request.len()
+        )
+    }
+
+    async fn exchange_mcp_response(
+        redact_tools: Vec<String>,
+        request: &str,
+        response: String,
+    ) -> String {
+        let (addr, _, _) =
+            spawn_proxy_with_redaction(Vec::new(), None, redact_tools, move |stream| async move {
+                let mut stream = BufReader::new(stream);
+                let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                    .await
+                    .unwrap();
+                let len = crate::http_transport::content_length(&head.headers)
+                    .unwrap()
+                    .unwrap();
+                let mut body = vec![0; len as usize];
+                stream.read_exact(&mut body).await.unwrap();
+                stream.write_all(response.as_bytes()).await.unwrap();
+            })
+            .await;
+        send_wire(addr, mcp_post(request).as_bytes()).await
+    }
+
+    const LOGS_REQUEST: &str =
+        r#"{"jsonrpc":"2.0","id":"logs-1","method":"tools/call","params":{"name":"logs.read"}}"#;
+
+    #[tokio::test]
+    async fn selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length() {
+        let secret = ["sk-", "httpfixture1234567890abcdef"].concat();
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":"logs-1","result":{{"content":[{{"type":"text","text":"café {secret}"}}],"isError":false}}}}"#
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nETag: \"upstream\"\r\n\r\n{body}",
+            body.len()
+        );
+        let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(!response.contains(&secret));
+        assert!(head.starts_with("HTTP/1.1 200 OK"));
+        assert!(
+            head.lines()
+                .any(|line| line == format!("Content-Length: {}", body.len()))
+        );
+        assert!(!head.contains("ETag:"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"jsonrpc":"2.0", "id":"logs-1", "result":{
+                "content":[{"type":"text", "text":"café [REDACTED:openai_api_key]"}],
+                "isError":false
+            }})
+        );
+    }
+
+    fn json_response(body: &str, headers: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn http_redaction_preserves_original_bytes_outside_its_scope() {
+        let secret = ["sk-", "httpfixture1234567890abcdef"].concat();
+        let secret_body = format!(
+            "{{\n \"jsonrpc\": \"2.0\", \"id\": \"logs-1\", \"result\": {{\"content\": [{{\"type\": \"text\", \"text\": \"café {secret}\"}}]}}\n}}"
+        );
+        let clean_body = secret_body.replace(&secret, "relatório");
+        let other_request = LOGS_REQUEST.replace("logs.read", "notes.read");
+        for (redact_tools, request, body) in [
+            (Vec::new(), LOGS_REQUEST, &secret_body),
+            (selected_tools(), other_request.as_str(), &secret_body),
+            (selected_tools(), LOGS_REQUEST, &clean_body),
+        ] {
+            let response = exchange_mcp_response(
+                redact_tools,
+                request,
+                json_response(body, "ETag: \"original\"\r\n"),
+            )
+            .await;
+            let (head, received) = response.split_once("\r\n\r\n").unwrap();
+            assert!(head.contains("ETag: \"original\""));
+            assert!(
+                head.lines()
+                    .any(|line| line == format!("Content-Length: {}", body.len()))
+            );
+            assert_eq!(received, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_tool_withholds_unsupported_http_and_json_without_leaking_body() {
+        let body = r#"{"jsonrpc":"2.0","id":"logs-1","result":{"content":[{"type":"text","text":"upstream-only"}]}}"#;
+        let structured = body.replace("\"content\":", "\"structuredContent\":{},\"content\":");
+        let mixed = body.replace("\"type\":\"text\"", "\"type\":\"image\"");
+        let ambiguous = body.replace(
+            "\"text\":\"upstream-only\"",
+            "\"text\":\"upstream-only\",\"text\":\"clean\"",
+        );
+        let wrong_id = body.replace("logs-1", "logs-2");
+        for (wire, reason) in [
+            (
+                json_response(body, "Cache-Control: private, no-transform\r\n"),
+                "unsupported_http_response",
+            ),
+            (
+                json_response(body, "Content-Encoding: gzip\r\n"),
+                "unsupported_http_response",
+            ),
+            (
+                json_response(body, "Content-Type: text/event-stream\r\n"),
+                "unsupported_http_response",
+            ),
+            (
+                json_response(body, "Content-Digest: sha-256=:ZGVtbw==:\r\n"),
+                "unsupported_http_response",
+            ),
+            (json_response(&structured, ""), "unsupported_tool_result"),
+            (json_response(&mixed, ""), "unsupported_tool_result"),
+            (json_response(&ambiguous, ""), "unsupported_tool_result"),
+            (
+                json_response(r#"["2.0","logs-1",[[["text","upstream-only"]],false]]"#, ""),
+                "unsupported_tool_result",
+            ),
+            (
+                json_response("{upstream-only", ""),
+                "unsupported_tool_result",
+            ),
+            (json_response(&wrong_id, ""), "invalid_json_rpc_response"),
+            (
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 65537\r\n\r\n{body}"
+                ),
+                "response_too_large",
+            ),
+            (
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 300\r\n\r\n{body}"
+                ),
+                "response_read_failed",
+            ),
+            (
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+                    body.len()
+                ),
+                "unsupported_http_response",
+            ),
+        ] {
+            let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, wire).await;
+            assert!(!response.contains("upstream-only"), "{reason}: {response}");
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            let reply: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(reply["id"], "logs-1");
+            assert_eq!(reply["error"]["data"]["reason"], reason);
+            assert_eq!(reply["error"]["data"]["upstream_may_have_executed"], true);
+        }
+    }
+
+    #[tokio::test]
+    async fn batches_with_a_selected_tool_are_rejected_as_a_unit() {
+        let batch = format!(r#"[{LOGS_REQUEST},{{"jsonrpc":"2.0","id":9,"method":"tools/list"}}]"#);
+        let (response, contacted) =
+            send_raw_with_redaction(mcp_post(&batch).as_bytes(), selected_tools()).await;
+        assert!(!contacted);
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        let reply: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(reply.as_array().unwrap().len(), 2);
+        assert_eq!(reply[0]["id"], "logs-1");
+        assert_eq!(reply[1]["id"], 9);
+        assert_eq!(reply[0]["error"]["code"], -32600);
+        assert_eq!(reply[1]["error"]["code"], -32600);
+    }
+
+    #[tokio::test]
+    async fn opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding() {
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logs.read","name":"notes.read"}}"#;
+        let (response, contacted) =
+            send_raw_with_redaction(mcp_post(request).as_bytes(), selected_tools()).await;
+        assert!(!contacted);
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        let reply: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(reply["error"]["code"], -32600);
+        assert!(reply["id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn selected_tool_keeps_existing_sse_redaction() {
+        let secret = ["sk-", "httpfixture1234567890abcdef"].concat();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: message\ndata: café {secret}\n\n"
+        );
+        let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        assert!(response.contains("Content-Type: text/event-stream"));
+        assert!(response.contains("data: café [REDACTED:openai_api_key]"));
+        assert!(!response.contains(&secret));
     }
 
     #[tokio::test]

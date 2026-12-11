@@ -7,6 +7,7 @@ use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use url::Url;
 
+use super::response_redaction::{InspectedBody, inspect_body, withheld_response};
 use super::sse::stream_sse_body;
 use super::types::{
     AtomicMetrics, HttpAuditEvent, MAX_HTTP_HEAD_BYTES, SessionRegistry, is_valid_session_id,
@@ -26,6 +27,7 @@ pub(crate) struct ForwardRequest<'a> {
     pub(crate) headers: &'a [String],
     pub(crate) body: Vec<u8>,
     pub(crate) session_id: Option<&'a str>,
+    pub(crate) redact_response_id: Option<serde_json::Value>,
 }
 
 pub(crate) async fn forward_http_request(
@@ -103,6 +105,13 @@ pub(crate) async fn forward_http_request(
         drop(reservation.take());
     }
 
+    if let Some(id) = &request.redact_response_id
+        && declared_sse
+        && header_values(&response.headers, "content-type").count() != 1
+    {
+        return send_withheld_response(client_write, id, "unsupported_http_response").await;
+    }
+
     let Ok(body_len) = content_length(&response.headers) else {
         return upstream_error(client_write, false).await;
     };
@@ -145,6 +154,17 @@ pub(crate) async fn forward_http_request(
     }
     let _reservation = reservation;
     let _sse_connection = is_sse.then(|| SseConnection::new(&metrics.active_sse_connections));
+    let inspected = if let Some(id) = request.redact_response_id.filter(|_| !is_sse) {
+        match inspect_body(&mut upstream, status, &response.headers, body_len, &id).await {
+            Ok(body) => Some(body),
+            Err(reason) => {
+                return send_withheld_response(client_write, &id, reason).await;
+            }
+        }
+    } else {
+        None
+    };
+    let new_length = inspected.as_ref().and_then(InspectedBody::changed_length);
     let mut response_header = response.start_line;
     response_header.push_str("\r\n");
     for line in &response.headers {
@@ -156,6 +176,10 @@ pub(crate) async fn forward_http_request(
             || (is_sse
                 && (name.eq_ignore_ascii_case("content-length")
                     || name.eq_ignore_ascii_case("trailer")))
+            || (new_length.is_some()
+                && ["content-length", "etag", "last-modified", "cache-control"]
+                    .iter()
+                    .any(|header| name.eq_ignore_ascii_case(header)))
         {
             continue;
         }
@@ -164,6 +188,13 @@ pub(crate) async fn forward_http_request(
     }
     if legacy_sse {
         response_header.push_str("Content-Type: text/event-stream\r\n");
+    }
+    if let Some(length) = new_length {
+        use std::fmt::Write;
+        let _ = write!(
+            response_header,
+            "Content-Length: {length}\r\nCache-Control: no-store\r\n"
+        );
     }
     response_header.push_str("Connection: close\r\n\r\n");
 
@@ -203,11 +234,24 @@ pub(crate) async fn forward_http_request(
         .await;
     }
 
-    if sends_body {
+    if let Some(body) = inspected {
+        with_timeout(WRITE_TIMEOUT, client_write.write_all(body.as_bytes()))
+            .await
+            .map_err(ShieldError::Io)?;
+    } else if sends_body {
         relay_response_body(&mut upstream, client_write, body_len).await?;
     }
     let _ = client_write.shutdown().await;
     Ok(())
+}
+
+async fn send_withheld_response(
+    client_write: &mut tokio::net::tcp::WriteHalf<'_>,
+    id: &serde_json::Value,
+    reason: &str,
+) -> Result<(), ShieldError> {
+    let body = withheld_response(id, reason).to_string();
+    send_http_response(client_write, 200, "OK", "application/json", body.as_bytes()).await
 }
 
 fn is_sse_media_type(value: &str) -> bool {
