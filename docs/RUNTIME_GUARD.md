@@ -294,13 +294,16 @@ check whether the client can still read. A failed write closes the upstream
 stream and releases its SSE slot. An MCP session can still be resumed or
 terminated after its SSE connection closes.
 
-Client compatibility matrix:
+#### Client compatibility matrix
 
 | Client | Streamable HTTP (`/mcp`) | Legacy HTTP+SSE (`/sse` + `/message`) | Local `stdio` (`--mcp-proxy -- <cmd>`) |
 |---|---|---|---|
 | **Claude Code** | Supported (`POST`/`GET`/`DELETE`, `Mcp-Session-Id`, `Last-Event-ID`, `MCP-Protocol-Version`) | Supported | Supported |
 | **Cursor** | Supported | Supported (`GET /sse`, `POST /message?sessionId=...`, loopback `Origin`) | Supported |
 | **VS Code** | Supported (use `--allowed-origin https://vscode.dev` for browser clients) | Supported | Supported |
+
+See the [live pilot compatibility matrix](#live-pilot-compatibility-matrix)
+for the two-call test with non-SSE HTTP response masking enabled and disabled.
 
 ### Opt-in redaction for HTTP JSON results
 
@@ -327,6 +330,23 @@ are outside the pilot. For a selected tool, an unsupported or unreadable
 result is withheld and the client receives JSON-RPC error `-32003`. The tool
 may already have run, so treat this as a delivery failure before deciding to
 retry. Batches containing a selected tool are rejected before forwarding.
+
+#### Live pilot compatibility matrix
+
+These checks ran against Guard commit `9b01bc3` using MCP `2025-11-25` over
+Streamable HTTP (`POST /mcp`). The `read_sample` tool returned an
+`application/json` response with a synthetic secret in a text block. In the
+same MCP session, the client passed that text to `verify_echo`. The server
+checked it for an exact match, and the client received `VERIFIED` in every run.
+
+| Client and test path | Masking disabled | Masking enabled |
+|---|---|---|
+| Claude Code CLI `2.1.345` | Passed with the original text | Passed with the masked text |
+| Cursor CLI `2026.12.10-bbb5732` | Passed with the original text | Passed with the masked text |
+| VS Code `1.150.0`, extension API (`vscode.lm.invokeTool`) | Passed with the original text | Passed with the masked text |
+
+With masking enabled, `[REDACTED:generic_secret]` replaced the synthetic
+secret before the client received the first result.
 
 ### Proxy policy config format
 
