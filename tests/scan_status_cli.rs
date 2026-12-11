@@ -57,6 +57,81 @@ fn no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status() {
 }
 
 #[test]
+fn invalid_scan_root_takes_precedence_over_invalid_explicit_config() {
+    let directory = tempdir().unwrap();
+    let missing_root = directory.path().join("missing root");
+    let missing_config = directory.path().join("missing config.toml");
+    let status_path = directory.path().join("scan status.json");
+    let scan = scanner()
+        .arg("scan")
+        .arg(&missing_root)
+        .arg("--config")
+        .arg(&missing_config)
+        .arg("--status-file")
+        .arg(&status_path)
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&scan.stderr);
+    assert_eq!(scan.status.code(), Some(2));
+    assert!(stderr.contains("cannot open scan root"), "{stderr}");
+    assert!(stderr.contains("missing root"), "{stderr}");
+    assert!(!stderr.contains("missing config.toml"), "{stderr}");
+    assert_eq!(
+        read_status(&status_path),
+        json!({
+            "schema_version": "scan-status-v1",
+            "outcome": "scan_error",
+            "exit_code": 2,
+            "finding_count": 0
+        })
+    );
+}
+
+#[test]
+fn occupied_status_path_changes_the_primary_error_only_for_explain() {
+    let directory = tempdir().unwrap();
+    let scan_path = directory.path().join("empty target");
+    fs::create_dir(&scan_path).unwrap();
+    let status_path = directory.path().join("existing status.json");
+    let original_status = b"existing status\n";
+    fs::write(&status_path, original_status).unwrap();
+
+    for explain in [false, true] {
+        let mut command = scanner();
+        command
+            .arg("scan")
+            .arg(&scan_path)
+            .arg("--status-file")
+            .arg(&status_path);
+        if explain {
+            command.arg("--explain");
+        }
+        let scan = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&scan.stderr);
+        let status_diagnostic = stderr
+            .lines()
+            .find(|line| line.contains("could not write scan status"))
+            .unwrap_or_else(|| panic!("missing status write diagnostic: {stderr}"));
+
+        assert_eq!(scan.status.code(), Some(2), "{stderr}");
+        assert_eq!(fs::read(&status_path).unwrap(), original_status);
+        if explain {
+            assert!(!scan.stdout.is_empty());
+            assert!(status_diagnostic.starts_with("Error: "), "{stderr}");
+            assert!(!stderr.contains("No suitable adapter found"), "{stderr}");
+        } else {
+            assert!(scan.stdout.is_empty());
+            assert!(status_diagnostic.starts_with("Warning: "), "{stderr}");
+            assert!(
+                stderr.contains("Error: No suitable adapter found"),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn status_file_does_not_overwrite_the_selected_report() {
     let directory = tempdir().unwrap();
     let report = directory.path().join("scan report.json");

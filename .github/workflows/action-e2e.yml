@@ -508,7 +508,7 @@ jobs:
           assert len(sarif["runs"][0]["results"]) < count
           PY
 
-      - name: "Test 10g: Prepare a scanner wrapper for SARIF consistency checks"
+      - name: "Test 10g: Prepare a scanner wrapper for scan artifact checks"
         shell: bash
         run: |
           cat > "$RUNNER_TEMP/agentshield-sarif-test" <<'PY'
@@ -523,16 +523,21 @@ jobs:
           scan = subprocess.run([os.environ["TEST_SCANNER"], *args])
           if "--output" in args and scan.returncode in (0, 1):
               path = Path(args[args.index("--output") + 1])
-              sarif = json.loads(path.read_text(encoding="utf-8"))
-              properties = sarif["runs"][0]["properties"]
-              field = os.environ["TEST_SARIF_FIELD"]
-              if field == "effective_findings":
-                  properties[field] += 1
-              elif field == "pass":
-                  properties[field] = not properties[field]
+              mutation = os.environ["TEST_SCAN_MUTATION"]
+              if mutation == "missing_status":
+                  if scan.returncode != 0 or not path.is_file():
+                      raise RuntimeError("Expected a passing scan with a SARIF report")
+                  Path(args[args.index("--status-file") + 1]).unlink()
               else:
-                  raise ValueError("Unknown SARIF field for consistency test")
-              path.write_text(json.dumps(sarif), encoding="utf-8")
+                  sarif = json.loads(path.read_text(encoding="utf-8"))
+                  properties = sarif["runs"][0]["properties"]
+                  if mutation == "effective_findings":
+                      properties[mutation] += 1
+                  elif mutation == "pass":
+                      properties[mutation] = not properties[mutation]
+                  else:
+                      raise ValueError("Unknown scan artifact mutation")
+                  path.write_text(json.dumps(sarif), encoding="utf-8")
           sys.exit(scan.returncode)
           PY
           chmod +x "$RUNNER_TEMP/agentshield-sarif-test"
@@ -543,7 +548,7 @@ jobs:
         uses: ./
         env:
           TEST_SCANNER: ${{ runner.temp }}/AgentShield action inputs/scanner binary
-          TEST_SARIF_FIELD: effective_findings
+          TEST_SCAN_MUTATION: effective_findings
         with:
           binary-path: ${{ runner.temp }}/agentshield-sarif-test
           path: ${{ runner.temp }}/AgentShield action inputs/project directory
@@ -558,7 +563,7 @@ jobs:
         uses: ./
         env:
           TEST_SCANNER: ${{ runner.temp }}/AgentShield action inputs/scanner binary
-          TEST_SARIF_FIELD: pass
+          TEST_SCAN_MUTATION: pass
         with:
           binary-path: ${{ runner.temp }}/agentshield-sarif-test
           path: ${{ runner.temp }}/AgentShield action inputs/project directory
@@ -577,6 +582,37 @@ jobs:
           test '${{ steps.inconsistent-verdict.outcome }}/${{ steps.inconsistent-verdict.outputs.scan-outcome }}/${{ steps.inconsistent-verdict.outputs.exit-code }}' = 'failure/scan_error/1'
           test -z "$COUNT_SARIF"
           test -z "$VERDICT_SARIF"
+
+      - name: "Test 10k: Reject valid SARIF when the required scan status is missing"
+        id: missing-scan-status
+        continue-on-error: true
+        uses: ./
+        env:
+          TEST_SCANNER: ${{ runner.temp }}/AgentShield action inputs/scanner binary
+          TEST_SCAN_MUTATION: missing_status
+        with:
+          binary-path: ${{ runner.temp }}/agentshield-sarif-test
+          path: ${{ runner.temp }}/AgentShield action inputs/project directory
+          config: ${{ runner.temp }}/AgentShield action inputs/scan config.toml
+          baseline: ${{ runner.temp }}/AgentShield action inputs/known findings.json
+          fail-on: low
+          format: sarif
+          strict: false
+          upload-sarif: false
+
+      - name: "Test 10l: Verify missing scan status withholds SARIF"
+        id: verify-missing-scan-status
+        shell: bash
+        env:
+          STEP_OUTCOME: ${{ steps.missing-scan-status.outcome }}
+          SCAN_OUTCOME: ${{ steps.missing-scan-status.outputs.scan-outcome }}
+          EXIT_CODE: ${{ steps.missing-scan-status.outputs.exit-code }}
+          FINDING_COUNT: ${{ steps.missing-scan-status.outputs.finding-count }}
+          SARIF_FILE: ${{ steps.missing-scan-status.outputs.sarif-file }}
+        run: |
+          test "$STEP_OUTCOME/$SCAN_OUTCOME/$EXIT_CODE" = "failure/scan_error/0"
+          test "$FINDING_COUNT" = "0"
+          test -z "$SARIF_FILE"
 
       - name: "Test 11a: A pinned v1.2.0 CLI still works for unambiguous no-adapter results"
         id: legacy-no-adapter
@@ -672,4 +708,5 @@ jobs:
             echo "| 11 | Compatibility with pinned v1.2.0 | ${{ steps.verify-legacy-contracts.outcome }} |"
             echo "| 12 | SARIF upload to Code Scanning | Attempted |"
             echo "| 13 | SARIF status consistency checks | ${{ steps.verify-sarif-consistency.outcome }} |"
+            echo "| 14 | Missing scan status with otherwise valid SARIF | ${{ steps.verify-missing-scan-status.outcome }} |"
           } >> "$GITHUB_STEP_SUMMARY"
