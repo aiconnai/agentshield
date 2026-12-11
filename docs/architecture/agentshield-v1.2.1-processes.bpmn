@@ -25,7 +25,7 @@
       <bpmn:endEvent id="ScanCore_OptionsError" name="Opções inválidas (2)">
         <bpmn:incoming>ScanCore_F4</bpmn:incoming>
       </bpmn:endEvent>
-      <bpmn:task id="ScanCore_ValidateRoot" name="Validar a raiz da análise">
+      <bpmn:task id="ScanCore_ValidateRoot_NegativeCheck" name="Validar a raiz da análise">
         <bpmn:documentation>resolve_scan_policy chama validate_scan_root antes de ResolvedPolicy::resolve. A validação usa a abertura verificada do diretório. Fontes: src/lib.rs e src/adapter/mod.rs.</bpmn:documentation>
         <bpmn:incoming>ScanCore_F3</bpmn:incoming>
         <bpmn:outgoing>ScanCore_F27</bpmn:outgoing>
@@ -164,7 +164,7 @@
       </bpmn:endEvent>
       <bpmn:sequenceFlow id="ScanCore_F1" sourceRef="ScanCore_Start" targetRef="ScanCore_Validate" />
       <bpmn:sequenceFlow id="ScanCore_F2" sourceRef="ScanCore_Validate" targetRef="ScanCore_Options" />
-      <bpmn:sequenceFlow id="ScanCore_F3" sourceRef="ScanCore_Options" targetRef="ScanCore_ValidateRoot" name="sim" />
+      <bpmn:sequenceFlow id="ScanCore_F3" sourceRef="ScanCore_Options" targetRef="ScanCore_ValidateRoot_NegativeCheck" name="sim" />
       <bpmn:sequenceFlow id="ScanCore_F4" sourceRef="ScanCore_Options" targetRef="ScanCore_OptionsError" name="não" />
       <bpmn:sequenceFlow id="ScanCore_F5" sourceRef="ScanCore_Eligible" targetRef="ScanCore_Implicit" name="sim" />
       <bpmn:sequenceFlow id="ScanCore_F6" sourceRef="ScanCore_Eligible" targetRef="ScanCore_Explicit" name="não" />
@@ -188,7 +188,7 @@
       <bpmn:sequenceFlow id="ScanCore_F24" sourceRef="ScanCore_Report" targetRef="ScanCore_OutputOK" />
       <bpmn:sequenceFlow id="ScanCore_F25" sourceRef="ScanCore_OutputOK" targetRef="ScanCore_Result" name="sim" />
       <bpmn:sequenceFlow id="ScanCore_F26" sourceRef="ScanCore_OutputOK" targetRef="ScanCore_OutputError" name="não" />
-      <bpmn:sequenceFlow id="ScanCore_F27" sourceRef="ScanCore_ValidateRoot" targetRef="ScanCore_RootOK" />
+      <bpmn:sequenceFlow id="ScanCore_F27" sourceRef="ScanCore_ValidateRoot_NegativeCheck" targetRef="ScanCore_RootOK" />
       <bpmn:sequenceFlow id="ScanCore_F28" sourceRef="ScanCore_RootOK" targetRef="ScanCore_Eligible" name="sim" />
       <bpmn:sequenceFlow id="ScanCore_F29" sourceRef="ScanCore_RootOK" targetRef="ScanCore_RootError" name="não" />
       <bpmn:sequenceFlow id="ScanCore_F30" sourceRef="ScanCore_ExplainMode" targetRef="ScanCore_NoTargets" name="não" />
@@ -1217,7 +1217,7 @@
           <dc:Bounds x="554" y="692" width="144" height="36" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Shape_ScanCore_ValidateRoot" bpmnElement="ScanCore_ValidateRoot">
+      <bpmndi:BPMNShape id="Shape_ScanCore_ValidateRoot_NegativeCheck" bpmnElement="ScanCore_ValidateRoot_NegativeCheck">
         <dc:Bounds x="539.0" y="271.0" width="174" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Shape_ScanCore_RootOK" bpmnElement="ScanCore_RootOK">

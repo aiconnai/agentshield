@@ -26,7 +26,7 @@
       ],
       "expected": "A raiz é aberta de forma verificada após validar opções e antes de resolver a política. Uma falha de abertura produz scan_error com código 2.",
       "tests": [
-        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory"
+        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory_negative_check"
       ],
       "local_probe": "Com raiz e configuração explícita inexistentes, a CLI reportou o erro da raiz antes de carregar a configuração e gravou scan_error."
     },
