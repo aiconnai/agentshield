@@ -1,9 +1,8 @@
-"""Check BPMN references and optionally run the Rust tests for each contract."""
+"""Check BPMN references and verify results from the Rust tests for each contract."""
 
 import argparse
 import json
 import re
-import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -104,7 +103,7 @@ def verify_results(expected, output):
     ]
 
 
-def run_tests(controls):
+def linked_tests(controls):
     # Run each target separately so a namesake in another binary cannot satisfy a link.
     targets = defaultdict(lambda: defaultdict(list))
     for control in controls:
@@ -115,27 +114,20 @@ def run_tests(controls):
             target, name = rust_test(ref)
             targets[target][name].append(control["id"])
 
+    return targets
+
+
+def verify_logs(targets, directory):
     errors = []
     for target, tests in targets.items():
-        command = [
-            "cargo", "test", "--locked", "--all-features", *target,
-            "--", "--color", "never", "--format", "pretty", "--exact", *tests,
-        ]
-        print(f"Running {' '.join(target)} for {len(tests)} linked tests", flush=True)
-        result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE)
-        print(result.stdout, flush=True)
-        if result.returncode:
-            errors.append(f"{' '.join(target)}: cargo test exited {result.returncode}")
+        output = (directory / ("_".join(target) + ".log")).read_text(encoding="utf-8")
         for name, ids in tests.items():
-            for error in verify_results([name], result.stdout):
+            for error in verify_results([name], output):
                 errors.append(f"{', '.join(ids)} ({' '.join(target)}): {error}")
-    if not errors:
-        for control in controls:
-            print(f"{control['id']}: linked tests passed — {control['expected']}")
     return errors
 
 
-def validate(matrix_path, *, execute=False):
+def validate(matrix_path, *, plan=False, results=None):
     matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
     if not isinstance(matrix, dict):
         raise ValueError("expected a matrix object")
@@ -186,26 +178,39 @@ def validate(matrix_path, *, execute=False):
             except (OSError, ValueError) as error:
                 errors.append(f"{control_id}.published_test: {error}")
 
-    if execute and not errors:
-        errors.extend(run_tests(controls))
+    if not errors and (plan or results is not None):
+        targets = linked_tests(controls)
+        if plan:
+            # rust_test restricts fields to identifiers and fixed Cargo selectors.
+            for target, tests in targets.items():
+                print("_".join(target) + ".log", *target, "--", *tests, sep="\t")
+        else:
+            errors.extend(verify_logs(targets, results))
+            if not errors:
+                print(f"{sum(map(len, targets.values()))} linked tests passed across {len(targets)} Cargo targets")
+                for control in controls:
+                    print(f"{control['id']}: linked tests passed — {control['expected']}")
     return len(controls), errors
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("matrix", help="repository-relative path to the traceability matrix")
-    parser.add_argument("--run-tests", action="store_true", help="run exact linked Rust tests")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="emit the linked test plan as TSV")
+    mode.add_argument("--results", type=Path, help="verify per-target libtest logs")
     args = parser.parse_args()
     try:
         matrix_path = repository_file(ROOT, args.matrix)
-        count, errors = validate(matrix_path, execute=args.run_tests)
+        count, errors = validate(matrix_path, plan=args.plan, results=args.results)
     except (OSError, ValueError, ET.ParseError) as error:
         errors = [str(error)]
     if errors:
         for error in errors:
             print(f"{args.matrix}: {error}", file=sys.stderr)
         return 1
-    print(f"{args.matrix}: traceability references valid across {count} controls")
+    if not args.plan:
+        print(f"{args.matrix}: traceability references valid across {count} controls")
     return 0
 
 

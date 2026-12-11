@@ -5,7 +5,6 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 checker = runpy.run_path(str(Path(__file__).with_name("check-bpmn-traceability.py")))
 ROOT = checker["ROOT"]
@@ -56,20 +55,17 @@ class MatrixTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.TestCase):
-    @patch("subprocess.run")
-    def test_zero_matches_fail_even_if_cargo_succeeds(self, run):
-        run.return_value.returncode = 0
-        run.return_value.stdout = "running 0 tests\ntest result: ok. 0 passed\n"
+    def test_zero_matches_fail_even_if_cargo_succeeds(self):
         controls = [
             {"id": name, "tests": ["tests/scan_status_cli.rs#scanner"]}
             for name in ("first", "second")
         ]
-        with patch("builtins.print"):
-            errors = checker["run_tests"](controls)
-        run.assert_called_once()
-        command = run.call_args.args[0]
-        self.assertIn("--exact", command)
-        self.assertEqual(command.count("scanner"), 1)
+        targets = checker["linked_tests"](controls)
+        self.assertEqual(list(targets[("--test", "scan_status_cli")]), ["scanner"])
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "--test_scan_status_cli.log"
+            log.write_text("running 0 tests\ntest result: ok. 0 passed\n", encoding="utf-8")
+            errors = checker["verify_logs"](targets, Path(directory))
         for label in ("first", "second", "scanner", "scan_status_cli"):
             self.assertIn(label, "\n".join(errors))
 

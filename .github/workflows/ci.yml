@@ -31,7 +31,16 @@ jobs:
           shared-key: "build"
           save-if: "false"
       - name: Run linked BPMN contract tests
-        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.1-source-map.json --run-tests
+        shell: bash
+        run: |
+          checker=.github/scripts/check-bpmn-traceability.py
+          matrix=docs/architecture/agentshield-v1.2.1-source-map.json
+          logs=$(mktemp -d)
+          python3 "$checker" "$matrix" --plan > "$logs/plan"
+          while IFS=$'\t' read -r -a row; do
+            cargo test --locked --all-features "${row[@]:1}" --color never --format pretty --exact < /dev/null | tee "$logs/${row[0]}"
+          done < "$logs/plan"
+          python3 "$checker" "$matrix" --results "$logs"
 
   release-invariants:
     name: Release Invariants
