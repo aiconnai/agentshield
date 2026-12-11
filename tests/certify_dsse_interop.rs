@@ -369,6 +369,30 @@ fn cli_certify_stdin_hex_key_verifies_and_ignores_untrusted_target_config() {
         "[scan]\nexclude = [\"src/**\"]\n",
     );
 
+    let scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(workspace.path())
+        .arg("scan")
+        .arg(&untrusted)
+        .args(["--format", "json"])
+        .output()
+        .expect("run agentshield scan");
+    assert_eq!(
+        scan.status.code(),
+        Some(1),
+        "scan should reject the same target under the default policy: {}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let report: Value = serde_json::from_slice(&scan.stdout).expect("parse CLI scan report");
+    assert_eq!(report["verdict"]["pass"], false);
+    let expected_shield001_fp = report["findings"]
+        .as_array()
+        .expect("scan findings array")
+        .iter()
+        .find(|finding| finding["rule_id"] == "SHIELD-001")
+        .and_then(|finding| finding["fingerprint"].as_str())
+        .expect("scan reports SHIELD-001 with a fingerprint");
+    assert_eq!(expected_shield001_fp.len(), 64);
+
     let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
         .current_dir(workspace.path())
         .arg("certify")
@@ -396,6 +420,11 @@ fn cli_certify_stdin_hex_key_verifies_and_ignores_untrusted_target_config() {
     let stdout = String::from_utf8(output.stdout).expect("UTF-8 DSSE stdout");
     let (stmt, keyids) = verify_dsse_v1_external(&stdout);
     assert_eq!(keyids, vec![RFC8032_TV1_PUBLIC_HEX.to_owned()]);
+    assert_eq!(stmt["_type"], "https://in-toto.io/Statement/v1");
+    assert_eq!(
+        stmt["predicateType"],
+        "https://agentshield.dev/attestation/v2"
+    );
 
     let expected_digest = independent_manifest_sha256(
         &untrusted,
@@ -410,17 +439,6 @@ fn cli_certify_stdin_hex_key_verifies_and_ignores_untrusted_target_config() {
     let findings = stmt["predicate"]["findings"]
         .as_array()
         .expect("predicate.findings array");
-    let direct_scan =
-        agentshield::scan(&untrusted, &agentshield::ScanOptions::default()).expect("direct scan");
-    let direct_fps = direct_scan.finding_fingerprints();
-    let expected_shield001_fp = direct_scan
-        .findings
-        .iter()
-        .zip(direct_fps.iter())
-        .find(|(f, _)| f.rule_id == "SHIELD-001")
-        .map(|(_, fp)| fp.as_str())
-        .expect("direct scan detects SHIELD-001");
-    assert_eq!(expected_shield001_fp.len(), 64);
 
     assert!(
         findings.iter().any(|f| {

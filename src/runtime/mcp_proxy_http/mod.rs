@@ -855,6 +855,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn streamable_http_post_relays_non_sse_body_and_content_length() {
+        let request = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let body = concat!(
+            "{\n",
+            "  \"jsonrpc\": \"2.0\", \"id\": 1,\n",
+            "  \"result\": {\"tools\": [], \"token\": \"fixture-only-café\"}\n",
+            "}\n",
+        );
+        let (addr, _, _) = spawn_proxy_with_upstream(Vec::new(), None, move |stream| async move {
+            let mut stream = BufReader::new(stream);
+            read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            let mut received = vec![0; request.len()];
+            stream.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, request.as_bytes());
+
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        })
+        .await;
+
+        let wire = format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{request}",
+            request.len()
+        );
+        let response = send_wire(addr, wire.as_bytes()).await;
+        let (head, received_body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        assert!(
+            head.lines()
+                .any(|line| line == "Content-Type: application/json")
+        );
+        let expected_length = format!("Content-Length: {}", body.len());
+        assert!(head.lines().any(|line| line == expected_length), "{head}");
+        assert_eq!(received_body.as_bytes(), body.as_bytes());
+    }
+
+    #[tokio::test]
     async fn streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing() {
         let synthetic_secret = ["sk-", "streamabletest1234567890abcdef"].concat();
         let secret_clone = synthetic_secret.clone();

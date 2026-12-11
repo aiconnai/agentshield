@@ -20,8 +20,9 @@ Events may include sensitive runtime data, including tool arguments, prompts, pa
 
 ## Secret redaction
 
-Runtime guard code must redact secrets before writing events or findings to stdout,
-stderr, logs, JSON output, future proxy traces, or any other guard output.
+Runtime guard code must redact secrets in the events, findings, and diagnostics
+it generates before writing them to stdout, stderr, or logs. Forwarded MCP
+traffic follows the [handling rules for each transport](#mcp-traffic-by-transport).
 
 Supported categories include OpenAI API keys, GitHub tokens, AWS access key IDs,
 AWS secret access key key/value entries and high-confidence standalone AWS secret
@@ -96,8 +97,8 @@ metadata, and policy can be evaluated together — without hosted telemetry.
 
 ### Request/response flow
 
-The proxy speaks the MCP JSON-RPC wire protocol on both sides and is transparent
-for everything except `tools/call`:
+The proxy speaks MCP JSON-RPC on both sides. Request policy applies to
+`tools/call`. Response handling depends on the transport.
 
 ```
 agent host ──tools/call──▶ agentshield proxy ──(allow)──▶ MCP server
@@ -147,13 +148,24 @@ agent host ──tools/call──▶ agentshield proxy ──(allow)──▶ MC
 | `warn`  | yes | downstream server response in transport mode; forward marker in line mode | no stderr audit |
 | `block` | no  | synthetic JSON-RPC error | rule id in safe error data |
 
-`warn` deliberately does not alter the response — it surfaces risk without
-breaking a working tool. Only `block` changes observable behavior.
+The effective policy determines whether the proxy forwards a request or returns
+a synthetic error. For a forwarded request, response handling follows the
+transport, including stdout redaction in the stdio bridge and payload
+redaction in SSE streams.
 
 The stdio loop exits `3` if any line is blocked. Malformed JSON lines and lines
 larger than 1 MiB fail closed with a safe JSON-RPC block error. A
 `fail_on = "never"` override forwards the request but writes the suppressed rule
 ID to stderr so the suppression remains auditable.
+
+### MCP traffic by transport
+
+| Transport | Traffic sent to the host |
+|---|---|
+| Stdio line mode (`--mcp-proxy`) | Emits the original allowed request in a `forward` object so the caller can forward it. The caller handles the downstream response. |
+| Stdio bridge (`--mcp-proxy -- <cmd>`) | Forwards the downstream process's stdout with text redaction applied line by line. |
+| HTTP with SSE responses | Redacts each SSE `data:` payload while streaming it to the client. |
+| HTTP with non-SSE responses | Relays the response body bytes unchanged and preserves the upstream `Content-Length` when present. |
 
 ### JSON-RPC batches
 
@@ -216,8 +228,9 @@ Supported endpoints and methods:
 
 - **Streamable HTTP (`/mcp`)**:
   - `POST /mcp` inspects JSON-RPC requests and batches before forwarding,
-    preserving `200 OK` JSON responses, `202 Accepted` notification
-    acknowledgments, and `Content-Type: text/event-stream` responses.
+    then relays `200 OK` JSON responses and `202 Accepted` notification
+    acknowledgments. Responses with `Content-Type: text/event-stream` use
+    the SSE redaction path.
   - `GET /mcp` opens a server-to-client SSE stream and forwards
     `Mcp-Session-Id`, `Last-Event-ID`, `MCP-Protocol-Version`, and
     `Authorization` headers.
