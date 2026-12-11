@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the Python distribution to `aiconnai-agentshield` ahead of its first PyPI release. The Python import and CLI remain `agentshield`.
+- Manual runs of the Python workflow now build wheels and the source distribution with publishing disabled by default.
+
 ## [1.2.1] - 2026-12-10
 
 ### Added

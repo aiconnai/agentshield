@@ -224,13 +224,16 @@ repos:
 Integrate AgentShield directly into test suites or tool definitions.
 
 > [!NOTE]
-> The `agent-shield` Python package is not published on PyPI yet. Install it
-> from source; the build compiles the scanner, so it needs a Rust toolchain,
-> and it installs both the `agentshield` module and the `agentshield` binary:
->
-> ```bash
-> pip install "git+https://github.com/aiconnai/agentshield@v1.2.0"
-> ```
+> The Python distribution `aiconnai-agentshield` is awaiting its first PyPI
+> release. From the root of this checkout, install it in a virtual environment
+> with a Rust toolchain available. The Python module and CLI are both named
+> `agentshield`. The Rust crate remains `agent-shield`.
+
+```bash
+python -m pip install .
+python -m agentshield --version
+agentshield --version
+```
 
 ```python
 import agentshield

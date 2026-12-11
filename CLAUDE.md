@@ -283,7 +283,8 @@ npm run package
 The Rust test count is the number of tests `cargo test --all-features --locked`
 reports as passed, doctests included. The dedicated VS Code
 workflow runs clean installation, compilation, unit tests, dependency auditing,
-and VSIX packaging. The Python workflow installs and smoke-tests the built wheel
+and VSIX packaging. The Python distribution is `aiconnai-agentshield`. The import and executable remain
+`agentshield`, and the Rust crate remains `agent-shield`. The Python workflow installs and smoke-tests each wheel
 on its target platform before uploading the artifact used by Trusted Publishing.
 Docker images for version tags are published only by
 `.github/workflows/docker.yml`; `release.yml` owns the platform binary release.

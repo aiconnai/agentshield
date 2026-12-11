@@ -98,8 +98,8 @@ if ! grep -Fq "$changelog_header" CHANGELOG.md; then
   exit 1
 fi
 
-if ! grep -Fq 'name = "agent-shield"' pyproject.toml; then
-  echo "pyproject.toml package name must be agent-shield"
+if ! grep -Fq 'name = "aiconnai-agentshield"' pyproject.toml; then
+  echo "pyproject.toml package name must be aiconnai-agentshield"
   exit 1
 fi
 

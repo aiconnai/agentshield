@@ -11,15 +11,15 @@ The [v1.2.1 release](releases/1.2.1.md) is the baseline. The v1.2.2 working mode
 | 3. Behavioral traceability | On main | [CI at 4139d45](https://github.com/aiconnai/agentshield/actions/runs/48868164635/job/150277054772) verified 40 unique tests across 16 controls. |
 | 4. BPMN and contracts | Working revision | Review the [16 diagrams](architecture/agentshield-v1.2.2-processes.bpmn), [guide](architecture/agentshield-v1.2.2-bpmn-guide.md) and [contracts](architecture/to-be/CONTRACTS.md). Confirm 18 controls and 46 unique tests in the revised [matrix](architecture/agentshield-v1.2.2-source-map.json) on CI. |
 | 5. Roadmap | Working revision | Keep active work here. Record shipped changes in the [changelog](../CHANGELOG.md) and versioned release notes. |
-| 6. PyPI readiness | Pending verification | Check wheel installation, publisher identity, repository, workflow and environment before deciding whether to enable publishing. |
+| 6. PyPI readiness | Pending first release | Verify all five renamed wheels before authorizing publication. |
 
 ### Next decision — Python distribution
 
-The [v1.2.1 package run](https://github.com/aiconnai/agentshield/actions/runs/48585565827) built five wheel targets and the source distribution. Its publish job was skipped.
+The [v1.2.1 package run](https://github.com/aiconnai/agentshield/actions/runs/48585565827) used the earlier distribution name. Its publish job was skipped. Build fresh artifacts from a revision containing the rename. The pending PyPI publisher for `aiconnai-agentshield` targets `aiconnai/agentshield`, [python.yml](../.github/workflows/python.yml) and the `pypi` environment.
 
-1. Install the wheels in clean environments and run the Python wrapper against a known fixture. Include both Apple Silicon and Intel macOS.
-2. Confirm that the PyPI trusted publisher for `agent-shield` matches [python.yml](../.github/workflows/python.yml) and its `pypi` environment.
-3. Decide separately whether to authorize publication. A tag can publish when `PYPI_PUBLISH=true`. An explicit manual publish input can also trigger the job. Keep installation instructions aligned with the version actually available on PyPI.
+1. Run the Python workflow manually with `publish=false`. Check the source distribution and all five wheel jobs, including both macOS architectures.
+2. Verify the installed distribution metadata, `import agentshield`, the `agentshield` executable and a known fixture. See the [Python SDK instructions](../README.md#python-sdk).
+3. Authorize publication separately. A manual run with `publish=true` can publish even when `PYPI_PUBLISH` is unset. Tag pushes require `PYPI_PUBLISH=true`. After publication, verify a clean installation from PyPI before updating the installation instructions.
 
 ### Guard pilot
 
