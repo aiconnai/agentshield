@@ -1,5 +1,5 @@
 {
-  "source_commit": "4139d45e7211dbe3267044a6502e79e8de6e5728",
+  "source_commit": "33587dd65e951df8cf9aa00139d44477f1242536",
   "bpmn": "agentshield-v1.2.2-processes.bpmn",
   "regression_scope": "Revisão de trabalho para a v1.2.2. source_commit identifica a implementação observada. O job BPMN Traceability exige um resultado por teste único no checkout atual. As asserções cobrem os cenários vinculados. A revisão semântica do texto continua manual.",
   "controls": [

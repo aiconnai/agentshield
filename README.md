@@ -3,12 +3,13 @@
 **Find risky behavior in MCP and AI agent extensions before they ship.**
 
 [![CI](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml/badge.svg)](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.2.0%20GA-success.svg)](https://github.com/aiconnai/agentshield/releases/tag/v1.2.0)
+[![Release](https://img.shields.io/badge/Release-v1.2.1%20GA-success.svg)](https://github.com/aiconnai/agentshield/releases/tag/v1.2.1)
 [![Website](https://img.shields.io/badge/Website-aiconnai.github.io%2Fagentshield-emerald.svg)](https://aiconnai.github.io/agentshield/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Crates.io](https://img.shields.io/crates/v/agent-shield.svg)](https://crates.io/crates/agent-shield)
-[![VS Code](https://img.shields.io/badge/VS%20Code-v1.2.0-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
-[![Open VSX](https://img.shields.io/badge/Open%20VSX-v1.2.0-purple?logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
+[![PyPI](https://img.shields.io/pypi/v/aiconnai-agentshield.svg)](https://pypi.org/project/aiconnai-agentshield/)
+[![VS Code](https://img.shields.io/badge/VS%20Code-v1.2.1-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
+[![Open VSX](https://img.shields.io/badge/Open%20VSX-v1.2.1-purple?logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
 [![docs.rs](https://img.shields.io/docsrs/agent-shield)](https://docs.rs/agent-shield)
 
 - [Website & Interactive Playground](https://aiconnai.github.io/agentshield/)
@@ -21,9 +22,7 @@ AgentShield is an offline, high-performance Rust security engine for teams shipp
 
 It catches command injection, credential exfiltration, SSRF, unsafe file access, runtime package installs, prompt-injection surfaces, and dependency hygiene issues before an agent can call those tools.
 
-AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current release line is `1.2.0` (General Availability).
-
-The `1.2.1` release candidate is described in the [release notes](docs/releases/1.2.1.md). Installation examples use the published release.
+AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current stable release is [1.2.1](docs/releases/1.2.1.md).
 
 ## At a glance
 
@@ -133,7 +132,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: aiconnai/agentshield@v1.2.0
+      - uses: aiconnai/agentshield@v1.2.1
         with:
           path: '.'
           fail-on: 'high'
@@ -165,11 +164,14 @@ curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh
 # 🍺 Or install via Homebrew (macOS & Linux)
 brew tap aiconnai/tap && brew install agentshield
 
+# Or install the CLI and Python SDK from PyPI in an active virtual environment
+python -m pip install aiconnai-agentshield==1.2.1
+
 # 🦀 Or install via crates.io
 cargo install agent-shield --features full
 
 # Or install from source with Cargo
-cargo install --git https://github.com/aiconnai/agentshield --tag v1.2.0 --features full --force
+cargo install --git https://github.com/aiconnai/agentshield --tag v1.2.1 --features full --force
 
 # First-run setup: config + explained first scan
 agentshield quickstart
@@ -214,26 +216,27 @@ Add AgentShield to `.pre-commit-config.yaml` to block vulnerable tools before ea
 ```yaml
 repos:
   - repo: https://github.com/aiconnai/agentshield
-    rev: v1.2.0
+    rev: v1.2.1
     hooks:
       - id: agentshield
 ```
 
 ### Python SDK
 
-Integrate AgentShield directly into test suites or tool definitions.
-
-> [!NOTE]
-> The Python distribution `aiconnai-agentshield` is awaiting its first PyPI
-> release. From the root of this checkout, install it in a virtual environment
-> with a Rust toolchain available. The Python module and CLI are both named
-> `agentshield`. The Rust crate remains `agent-shield`.
+The [`aiconnai-agentshield` 1.2.1 distribution on PyPI](https://pypi.org/project/aiconnai-agentshield/1.2.1/)
+includes the `agentshield` Python module and CLI. In an active virtual environment
+with Python 3.8 or newer, install and verify this release:
 
 ```bash
-python -m pip install .
+python -m pip install aiconnai-agentshield==1.2.1
+python -c "import agentshield; print(agentshield.__version__)"
 python -m agentshield --version
 agentshield --version
 ```
+
+Prebuilt wheels include the scanner for Linux (x86_64 and ARM64), macOS
+(Intel and Apple Silicon) and Windows (x86_64). Building from the source
+distribution requires a Rust toolchain.
 
 ```python
 import agentshield
@@ -250,7 +253,7 @@ def query_external_api(target_url: str) -> str:
     ...
 ```
 
-The decorator in the current source tree supports synchronous functions and
+The decorator supports synchronous functions and
 coroutine functions. Await a decorated coroutine as usual. AgentShield checks
 its arguments before the tool runs and redacts sensitive text from the
 resolved string result.
@@ -266,7 +269,7 @@ Download from the [latest release](https://github.com/aiconnai/agentshield/relea
 For container consumers, the release image tag is:
 
 ```text
-ghcr.io/aiconnai/agentshield:1.2.0
+ghcr.io/aiconnai/agentshield:1.2.1
 ```
 
 ### Docker
@@ -274,9 +277,9 @@ ghcr.io/aiconnai/agentshield:1.2.0
 The GHCR image is built with the `full` feature set, including runtime `wrap` support and experimental runtime guard commands. The image is published for `linux/amd64` and `linux/arm64`.
 
 ```bash
-docker pull ghcr.io/aiconnai/agentshield:1.2.0
-docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.0 scan .
-docker run --rm ghcr.io/aiconnai/agentshield:1.2.0 --version
+docker pull ghcr.io/aiconnai/agentshield:1.2.1
+docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.1 scan .
+docker run --rm ghcr.io/aiconnai/agentshield:1.2.1 --version
 ```
 
 If the GHCR package is private in your organization, authenticate first:

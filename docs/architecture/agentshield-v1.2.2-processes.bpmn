@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_AgentShield_AsIs_4139d45" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/as-is" xmlns:as="https://aiconnai.github.io/agentshield/bpmn/as-is">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_AgentShield_AsIs_33587dd" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/as-is" xmlns:as="https://aiconnai.github.io/agentshield/bpmn/as-is">
   <bpmn:process id="P_Scan" name="Scan — comando e status" isExecutable="false">
-    <bpmn:documentation>AgentShield v1.2.2 em preparação, main 4139d45e7211dbe3267044a6502e79e8de6e5728. src/bin/cli/scan.rs, cmd_scan e ScanStatus. A CLI recebe um comando por execução. O parse inicial da CLI antecede este fluxo.</bpmn:documentation>
+    <bpmn:documentation>AgentShield v1.2.2 em preparação, main 33587dd65e951df8cf9aa00139d44477f1242536. src/bin/cli/scan.rs, cmd_scan e ScanStatus. A CLI recebe um comando por execução. O parse inicial da CLI antecede este fluxo.</bpmn:documentation>
     <bpmn:startEvent id="Scan_Start" name="Comando aceito">
       <bpmn:outgoing>Scan_F1</bpmn:outgoing>
     </bpmn:startEvent>
@@ -962,7 +962,7 @@
     <bpmn:sequenceFlow id="Docker_F7" sourceRef="Docker_Outcome" targetRef="Docker_Fail" name="não" />
   </bpmn:process>
   <bpmn:process id="P_Python" name="Distribuição — pacote Python" isExecutable="false">
-    <bpmn:documentation>.github/workflows/python.yml. Os testes precedem build de wheels e sdist. O build ocorre em tag v* ou com inputs.publish=true. A publicação é uma decisão independente.</bpmn:documentation>
+    <bpmn:documentation>.github/workflows/python.yml. Após os testes, uma tag v* ou qualquer execução manual gera os wheels e o sdist de aiconnai-agentshield. Com publish=false, a execução manual termina nos artefatos de CI.</bpmn:documentation>
     <bpmn:startEvent id="Python_Start" name="Evento Python elegível">
       <bpmn:outgoing>Python_F1</bpmn:outgoing>
     </bpmn:startEvent>
@@ -970,7 +970,7 @@
       <bpmn:incoming>Python_F1</bpmn:incoming>
       <bpmn:outgoing>Python_F2</bpmn:outgoing>
     </bpmn:task>
-    <bpmn:exclusiveGateway id="Python_BuildGate" name="Testes passaram e build habilitado?">
+    <bpmn:exclusiveGateway id="Python_BuildGate" name="Testes passaram em tag v* ou execução manual?">
       <bpmn:incoming>Python_F2</bpmn:incoming>
       <bpmn:outgoing>Python_F3</bpmn:outgoing>
       <bpmn:outgoing>Python_F4</bpmn:outgoing>
@@ -991,7 +991,7 @@
       <bpmn:incoming>Python_F7</bpmn:incoming>
     </bpmn:endEvent>
     <bpmn:exclusiveGateway id="Python_PublishGate" name="Publicação PyPI habilitada?">
-      <bpmn:documentation>inputs.publish=true ou tag v* com vars.PYPI_PUBLISH=true.</bpmn:documentation>
+      <bpmn:documentation>Execução manual com inputs.publish=true ou push de tag v* com vars.PYPI_PUBLISH=true.</bpmn:documentation>
       <bpmn:incoming>Python_F6</bpmn:incoming>
       <bpmn:outgoing>Python_F8</bpmn:outgoing>
       <bpmn:outgoing>Python_F9</bpmn:outgoing>

@@ -2,9 +2,8 @@
 # frozen_string_literal: true
 
 class Agentshield < Formula
-  desc "Deterministic, offline security scanner and runtime guard for AI agent tools & MCP servers"
+  desc "Offline security scanner and runtime guard for AI agent tools and MCP servers"
   homepage "https://aiconnai.github.io/agentshield"
-  version "1.2.1"
   license "MIT"
 
   on_macos do

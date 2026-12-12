@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The MCP HTTP proxy can mask text results from tools selected by exact name in `[runtime.proxy].redact_http_response_tools`. The default list is empty. If the proxy cannot safely deliver a selected non-SSE result, it returns JSON-RPC error `-32003`. The tool may already have run.
+- Regression tests cover scan status persistence, Action outcomes, DSSE verification and two-call HTTP sessions. CI runs the tests linked to the BPMN controls.
+
+### Fixed
+
+- Pages deployment waits for the artifact from the current workflow run.
+
 ### Changed
 
 - Renamed the Python distribution to `aiconnai-agentshield` ahead of its first PyPI release. The Python import and CLI remain `agentshield`.

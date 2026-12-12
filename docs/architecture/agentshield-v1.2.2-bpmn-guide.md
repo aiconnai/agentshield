@@ -1,6 +1,6 @@
 # AgentShield v1.2.2 — processos AS-IS em preparação
 
-O [BPMN editável](agentshield-v1.2.2-processes.bpmn) descreve o código em `4139d45e7211dbe3267044a6502e79e8de6e5728`. Abra o arquivo completo em um visualizador BPMN 2.0 e selecione o diagrama pelo nome. Os processos são descritivos e usam `isExecutable="false"`. Os ramos rotulados representam as condições observadas no código.
+O [BPMN editável](agentshield-v1.2.2-processes.bpmn) descreve o código em `33587dd65e951df8cf9aa00139d44477f1242536`. Abra o arquivo completo em um visualizador BPMN 2.0 e selecione o diagrama pelo nome. Os processos são descritivos e usam `isExecutable="false"`. Os ramos rotulados representam as condições observadas no código.
 
 Esta revisão descreve a implementação da `main` antes da publicação da v1.2.2. O [snapshot da v1.2.1](agentshield-v1.2.1-bpmn-guide.md) permanece disponível. Os [contratos](to-be/CONTRACTS.md) distinguem o resultado da política, a gravação do status e a entrega da resposta.
 
@@ -19,6 +19,8 @@ Esta revisão descreve a implementação da `main` antes da publicação da v1.2
 A Action chama o scanner, verifica as saídas e pode entregar SARIF. O VS Code transforma o relatório JSON em diagnósticos e oferece ações sobre achados. O SDK Python chama o binário e converte o resultado em `ScanReport`. Fontes [Action](../../action.yml), [VS Code](../../vscode/src/scanner.ts) e [Python](../../python/agentshield/__init__.py).
 
 O [checklist de release](../RELEASE_CHECKLIST.md) cobre crates.io, Homebrew, verificações pós-publicação e outras etapas operacionais. O modelo apresenta os workflows de distribuição separadamente porque cada execução tem gatilho e resultado próprios. Comandos auxiliares e operações fora desses fluxos estão fora do escopo deste recorte.
+
+O [workflow Python](../../.github/workflows/python.yml) testa o pacote antes de gerar os cinco wheels e o sdist. Uma execução manual com `publish=false` permite conferir os artefatos na CI. A publicação no PyPI exige uma execução manual com `publish=true` ou um push de tag `v*` com `PYPI_PUBLISH=true`. O [workflow da extensão](../../.github/workflows/vscode.yml) reutiliza o VSIX testado e publica no Marketplace via OIDC.
 
 ## Contratos observados
 

@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.2.0 GA</span>
+        <span class="badge-version">v1.2.1 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,22 @@
 
     <div class="rel-card">
       <h2>
-        v1.2.0: Streamable HTTP Proxy, Guard/Egress/Action Hardening & Unified 8 MiB Coverage
+        v1.2.1 — Scan coverage and runtime safeguards
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 10, 2026</p>
+      <ul>
+        <li>Use <code>scan --require-complete-coverage</code> to reject unexpected coverage gaps in CI. Certification now requires complete coverage.</li>
+        <li>The GitHub Action checks scan status and SARIF output. VS Code Quick Fix checks the document and policy again before editing.</li>
+        <li>The MCP proxy validates the upstream before listening. Use <code>guard --strict-schema</code> to validate runtime events.</li>
+        <li>The <a href="https://pypi.org/project/aiconnai-agentshield/1.2.1/">Python package</a> includes the CLI and SDK. The shield decorator also supports async tools.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.2.1">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.2.0: Streamable HTTP Proxy, Guard/Egress/Action Hardening & Unified 8 MiB Coverage
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 3, 2026</p>
       <ul>

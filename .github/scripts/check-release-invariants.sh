@@ -155,9 +155,22 @@ if ! grep -Fq 'VERSION: ${{ steps.version.outputs.version }}' action.yml \
 fi
 
 formula="Formula/agentshield.rb"
-formula_version="$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$formula")"
+# Homebrew infers the version from the archive URL. An explicit version
+# duplicates that information and fails brew audit.
+if grep -Eq '^[[:space:]]+version[[:space:]]' "$formula"; then
+  echo "$formula must let Homebrew infer the version from the archive URLs"
+  exit 1
+fi
+
+formula_desc="$(sed -nE 's/^  desc "([^"]+)"$/\1/p' "$formula")"
+if [[ -z "$formula_desc" || ${#formula_desc} -ge 80 ]]; then
+  echo "$formula needs a description shorter than 80 characters"
+  exit 1
+fi
+
+formula_version="$(sed -nE 's|^ +url ".*/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/.*"$|\1|p' "$formula" | sort -u)"
 if [[ ! "$formula_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "$formula must declare one published version"
+  echo "$formula must reference one published version across all archive URLs"
   exit 1
 fi
 

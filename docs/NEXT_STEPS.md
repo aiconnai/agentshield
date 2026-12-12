@@ -8,18 +8,29 @@ The [v1.2.1 release](releases/1.2.1.md) is the baseline. The v1.2.2 working mode
 | --- | --- | --- |
 | 1. Scan status | On main | [13 CLI cases](../tests/scan_status_cli.rs) check exit codes, findings, diagnostics and status persistence. |
 | 2. Guard tool chaining | On main | [Two loopback E2E tests](../tests/guard_http_chaining.rs) check exact text reuse, default behavior, selective masking and concurrent sessions. |
-| 3. Behavioral traceability | On main | [CI at 4139d45](https://github.com/aiconnai/agentshield/actions/runs/48868164635/job/150277054772) verified 40 unique tests across 16 controls. |
-| 4. BPMN and contracts | Working revision | Review the [16 diagrams](architecture/agentshield-v1.2.2-processes.bpmn), [guide](architecture/agentshield-v1.2.2-bpmn-guide.md) and [contracts](architecture/to-be/CONTRACTS.md). Confirm 18 controls and 46 unique tests in the revised [matrix](architecture/agentshield-v1.2.2-source-map.json) on CI. |
-| 5. Roadmap | Working revision | Keep active work here. Record shipped changes in the [changelog](../CHANGELOG.md) and versioned release notes. |
-| 6. PyPI readiness | Pending first release | Verify all five renamed wheels before authorizing publication. |
+| 3. Behavioral traceability | Verified | [CI at 33587dd](https://github.com/aiconnai/agentshield/actions/runs/48879646439/job/150326666048) passed 46 unique tests across 18 controls and 13 Cargo targets in the [matrix](architecture/agentshield-v1.2.2-source-map.json). |
+| 4. BPMN and contracts | Reviewed | The [16 diagrams](architecture/agentshield-v1.2.2-processes.bpmn), [guide](architecture/agentshield-v1.2.2-bpmn-guide.md) and [contracts](architecture/to-be/CONTRACTS.md) reflect the Python build and publication gates, scan status and Guard delivery behavior at `33587dd`. |
+| 5. Release preparation | Draft | [1.2.2 notes](releases/1.2.2.md) and [unreleased changes](../CHANGELOG.md#unreleased) track scope and remaining checks. |
+| 6. Python distribution | Published | [PyPI 1.2.1](https://pypi.org/project/aiconnai-agentshield/1.2.1/) includes five wheels and the source distribution. |
 
-### Next decision — Python distribution
+### Distribution of v1.2.1
 
-The [v1.2.1 package run](https://github.com/aiconnai/agentshield/actions/runs/48585565827) used the earlier distribution name. Its publish job was skipped. Build fresh artifacts from a revision containing the rename. The pending PyPI publisher for `aiconnai-agentshield` targets `aiconnai/agentshield`, [python.yml](../.github/workflows/python.yml) and the `pypi` environment.
+The [public Homebrew formula](https://github.com/aiconnai/homebrew-tap/commit/d71bdecfb32a36112bc421843dacbccc130f53f1) matches the [repository formula](../Formula/agentshield.rb) and the four official Unix archive checksums. [Homebrew CI](https://github.com/aiconnai/homebrew-tap/actions/runs/48975722759) audited, installed and tested it on Apple Silicon. Both installers fall back to v1.2.1 when the latest release lookup fails.
 
-1. Run the Python workflow manually with `publish=false`. Check the source distribution and all five wheel jobs, including both macOS architectures.
-2. Verify the installed distribution metadata, `import agentshield`, the `agentshield` executable and a known fixture. See the [Python SDK instructions](../README.md#python-sdk).
-3. Authorize publication separately. A manual run with `publish=true` can publish even when `PYPI_PUBLISH` is unset. Tag pushes require `PYPI_PUBLISH=true`. After publication, verify a clean installation from PyPI before updating the installation instructions.
+### Python distribution on PyPI
+
+The [publication workflow](https://github.com/aiconnai/agentshield/actions/runs/48939036612) tested the wheels for Linux (x86_64 and ARM64), macOS (Intel and Apple Silicon) and Windows (x86_64). It published `aiconnai-agentshield` 1.2.1 from [commit 33587dd](https://github.com/aiconnai/agentshield/commit/33587dd65e951df8cf9aa00139d44477f1242536) on `main` using PyPI Trusted Publishing.
+
+Install the published version in an active virtual environment and check the CLI:
+
+```bash
+python -m pip install aiconnai-agentshield==1.2.1
+agentshield --version
+```
+
+See the [Python SDK instructions](../README.md#python-sdk) for `import agentshield` and a scan example.
+
+For future releases, run [python.yml](../.github/workflows/python.yml) with `publish=false` to validate the artifacts. A manual run with `publish=true` can publish even when `PYPI_PUBLISH` is unset. Tag pushes require `PYPI_PUBLISH=true`.
 
 ### Guard pilot
 
@@ -27,7 +38,7 @@ Keep HTTP JSON masking opt-in by exact tool name. The [live compatibility matrix
 
 ### Release preparation
 
-After review, reconcile versions, changelog and release notes, then follow the [release checklist](RELEASE_CHECKLIST.md). Verify the platform jobs and distribution artifacts independently. Tagging and publishing require a separate decision.
+After the Copilot Chat pilot, reconcile package versions, date the changelog and finalize the release notes. Then follow the [release checklist](RELEASE_CHECKLIST.md). Verify the platform jobs and distribution artifacts independently. Tagging and publishing require a separate decision.
 
 ## v1.3.0 — proposals for evaluation
 
