@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with this repositor
 
 ## Project Overview
 
-**AgentShield** (`v1.2.1`) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
+**AgentShield** (v1.2.2 in development, v1.2.1 stable) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
 (MCP servers, OpenClaw skills, CrewAI tools, LangChain tools, GPT Actions, Cursor Rules,
 Hermes Agent projects, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel).
 Official Website: https://aiconnai.github.io/agentshield/
@@ -216,7 +216,7 @@ agentshield/
 │       ├── fuzz_py_parser.rs     # Python parser fuzzing
 │       ├── fuzz_mcp_tools.rs     # MCP tools extractor fuzzing
 │       └── fuzz_composite_flow.rs # Composite flow engine fuzzing
-├── vscode/                       # VS Code extension (v1.2.1)
+├── vscode/                       # VS Code extension (v1.2.2 in development)
 │   ├── package.json              # Extension manifest
 │   ├── tsconfig.json             # TypeScript config
 │   └── src/                      # Extension source (TypeScript)
@@ -414,6 +414,7 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 - No `unwrap()` in production paths
 - tree-sitter for AST parsing, regex for pattern matching and fallback
 - Tests use real fixture files under `tests/fixtures/`
+- The stdio bridge and SSE `data:` fields share `runtime/redaction/transport.rs`. Inspect decoded JSON strings and preserve untouched wire bytes. Non-SSE HTTP result masking has a separate, opt-in policy.
 - Conventional Commits for git messages
 - Parsers extract `FunctionDef`, `CallSite`, and `sanitized_vars` for cross-file analysis
 - `ArgumentSource::Sanitized` is the safe variant for cross-file validated params — `is_tainted()` returns `false`
