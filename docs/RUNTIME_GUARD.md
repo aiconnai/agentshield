@@ -167,7 +167,7 @@ ID to stderr so the suppression remains auditable.
 | HTTP with SSE responses | Masks each SSE `data:` payload while streaming it to the client. |
 | HTTP with non-SSE responses | Relays the original body and `Content-Length` by default. Selected tools can opt in to [text redaction](#opt-in-redaction-for-http-json-results). |
 
-In the 1.2.2 development build, the bridge and SSE stream decode strings
+In 1.2.2, the bridge and SSE stream decode strings
 in each complete JSON line before checking for secrets. For example,
 `"café\npassword=TEST-ONLY\n"` becomes
 `"café\npassword=[REDACTED:generic_secret]\n"`. The proxy rewrites only
@@ -353,6 +353,8 @@ checked it for an exact match, and the client received `VERIFIED` in every run.
 | Claude Code CLI `2.1.345` | Passed with the original text | Passed with the masked text |
 | Cursor CLI `2026.12.10-bbb5732` | Passed with the original text | Passed with the masked text |
 | VS Code `1.150.0`, extension API (`vscode.lm.invokeTool`) | Passed with the original text | Passed with the masked text |
+
+Copilot Chat compatibility is unverified. Its separate pilot is a non-blocking follow-up for 1.2.2.
 
 With masking enabled, `[REDACTED:generic_secret]` replaced the synthetic
 secret before the client received the first result.
