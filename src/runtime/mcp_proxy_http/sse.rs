@@ -24,6 +24,8 @@ struct SseClient<'a, R, W> {
     is_chunked: bool,
     metrics: &'a AtomicMetrics,
     next_probe: Option<Instant>,
+    first_field: bool,
+    after_cr: bool,
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> SseClient<'_, R, W> {
@@ -50,14 +52,26 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> SseClient<'_, R, W> {
                 _ = tokio::time::sleep_until(self.next_probe.unwrap_or_else(Instant::now)),
                     if self.next_probe.is_some() =>
                 {
-                    self.write_line(b":\n").await?;
+                    // A delayed LF must complete the previous CR, not dispatch a blank event.
+                    let probe = if self.after_cr { b":\r" } else { b":\n" };
+                    write_sse_line(self.writer, probe, self.is_chunked, self.metrics, false).await?;
+                    self.next_probe = Some(Instant::now() + SSE_PEER_PROBE_INTERVAL);
                 }
             }
         }
     }
 
     async fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
-        write_sse_line(self.writer, line, self.is_chunked, self.metrics).await?;
+        write_sse_line(
+            self.writer,
+            line,
+            self.is_chunked,
+            self.metrics,
+            self.first_field,
+        )
+        .await?;
+        self.first_field = false;
+        self.after_cr = line.ends_with(b"\r");
         if self.next_probe.is_some() {
             self.next_probe = Some(Instant::now() + SSE_PEER_PROBE_INTERVAL);
         }
@@ -88,8 +102,13 @@ async fn write_sse_line(
     line: &[u8],
     is_chunked: bool,
     metrics: &AtomicMetrics,
+    first_field: bool,
 ) -> io::Result<()> {
-    let sanitized = redact_sse_line(&String::from_utf8_lossy(line), metrics);
+    let text = String::from_utf8_lossy(line);
+    let sanitized = match text.strip_prefix('\u{feff}') {
+        Some(field) if first_field => format!("\u{feff}{}", redact_sse_line(field, metrics)),
+        _ => redact_sse_line(&text, metrics),
+    };
     with_timeout(WRITE_TIMEOUT, async {
         if is_chunked {
             client
@@ -157,6 +176,42 @@ async fn read_trailers(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<(
     ))
 }
 
+// SSE accepts CR, LF and CRLF. Never wait for a possible LF after CR
+// on an idle stream. If it arrives later, forward it as a separate byte.
+fn append_sse_fragment(line: &mut Vec<u8>, bytes: &[u8]) -> io::Result<usize> {
+    let end = bytes.iter().position(|&b| matches!(b, b'\r' | b'\n'));
+    let count = end.map_or(bytes.len(), |i| {
+        if bytes[i..].starts_with(b"\r\n") {
+            i + 2
+        } else {
+            i + 1
+        }
+    });
+    if count > MAX_SSE_LINE_BYTES - line.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "upstream SSE line exceeds its byte limit",
+        ));
+    }
+    line.extend_from_slice(&bytes[..count]);
+    Ok(count)
+}
+
+async fn read_sse_line(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> io::Result<()> {
+    line.clear();
+    loop {
+        let bytes = reader.fill_buf().await?;
+        let consumed = append_sse_fragment(line, bytes)?;
+        reader.consume(consumed);
+        if consumed == 0 || matches!(line.last(), Some(b'\r' | b'\n')) {
+            return Ok(());
+        }
+    }
+}
+
 async fn copy_chunked_sse<R, W>(
     reader: &mut (impl AsyncBufRead + Unpin),
     client: &mut SseClient<'_, R, W>,
@@ -198,15 +253,11 @@ where
                 ));
             }
             remaining -= read;
-            for fragment in buffer[..read].split_inclusive(|&byte| byte == b'\n') {
-                if fragment.len() > MAX_SSE_LINE_BYTES - pending.len() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "upstream SSE line exceeds its byte limit",
-                    ));
-                }
-                pending.extend_from_slice(fragment);
-                if fragment.ends_with(b"\n") {
+            let mut bytes = &buffer[..read];
+            while !bytes.is_empty() {
+                let consumed = append_sse_fragment(&mut pending, bytes)?;
+                bytes = &bytes[consumed..];
+                if matches!(pending.last(), Some(b'\r' | b'\n')) {
                     client.write_line(&pending).await?;
                     pending.clear();
                 }
@@ -242,10 +293,7 @@ where
         .await?
     {
         client
-            .wait_for_upstream(with_timeout(
-                BODY_TIMEOUT,
-                read_bounded_line(reader, &mut line, MAX_SSE_LINE_BYTES),
-            ))
+            .wait_for_upstream(with_timeout(BODY_TIMEOUT, read_sse_line(reader, &mut line)))
             .await?;
         client.write_line(&line).await?;
     }
@@ -266,6 +314,8 @@ pub(crate) async fn stream_sse_body(
         is_chunked,
         metrics,
         next_probe: None,
+        first_field: true,
+        after_cr: false,
     };
     if is_chunked {
         copy_chunked_sse(reader, &mut client).await?;
@@ -291,6 +341,50 @@ pub(crate) async fn stream_sse_body(
 mod tests {
     use super::*;
 
+    fn two_chunks(a: &str, b: &str) -> String {
+        format!("{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len())
+    }
+
+    #[tokio::test]
+    async fn sse_masks_initial_bom_and_cr_fields_in_all_framings() {
+        let first = "\u{feff}data: password=TEST-ONLY\r";
+        let second = "event: message\rdata: password=TEST-ONLY\r\r";
+        let stream = format!("{first}{second}");
+        let chunks = two_chunks(&stream[..first.len() + 2], &stream[first.len() + 2..]);
+        let masked = stream.replace("TEST-ONLY", "[REDACTED:generic_secret]");
+        for (input, chunked, length) in [
+            (&stream, false, None),
+            (&stream, false, Some(stream.len() as u64)),
+            (&chunks, true, None),
+        ] {
+            let mut reader = tokio::io::BufReader::new(input.as_bytes());
+            let (_tx, rx) = tokio::io::duplex(64);
+            let mut client = Vec::new();
+            let metrics = AtomicMetrics::new();
+            stream_sse_body(
+                &mut reader,
+                &mut tokio::io::BufReader::new(rx),
+                &mut client,
+                chunked,
+                length,
+                &metrics,
+            )
+            .await
+            .unwrap();
+            let expected = if chunked {
+                let mut wire = String::new();
+                for field in masked.split_inclusive('\r') {
+                    wire.push_str(&format!("{:x}\r\n{field}\r\n", field.len()));
+                }
+                wire + "0\r\n\r\n"
+            } else {
+                masked.clone()
+            };
+            assert_eq!(String::from_utf8(client).unwrap(), expected);
+            assert_eq!(metrics.redacted_events.load(Ordering::Relaxed), 2);
+        }
+    }
+
     #[tokio::test]
     async fn sse_masks_multiline_json_and_preserves_framing_across_chunks() {
         let data =
@@ -299,7 +393,7 @@ mod tests {
         let stream = format!("event: message\r\n{data}\r\n");
         // Split the JSON escape between two HTTP chunks.
         let (a, b) = stream.split_at(stream.find("\\n").unwrap() + 1);
-        let chunks = format!("{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len());
+        let chunks = two_chunks(a, b);
         for (input, chunked, length) in [
             (&stream, false, None),
             (&stream, false, Some(stream.len() as u64)),
@@ -336,11 +430,7 @@ mod tests {
     async fn oversized_sse_line_is_rejected_in_both_framings() {
         let long_line = format!("data: {}\n", "x".repeat(MAX_SSE_LINE_BYTES));
         let (first, second) = long_line.split_at(long_line.len() / 2);
-        let chunked = format!(
-            "{:x}\r\n{first}\r\n{:x}\r\n{second}\r\n0\r\n\r\n",
-            first.len(),
-            second.len()
-        );
+        let chunked = two_chunks(first, second);
 
         for (payload, is_chunked) in [(long_line.as_bytes(), false), (chunked.as_bytes(), true)] {
             let mut reader = tokio::io::BufReader::new(payload);
