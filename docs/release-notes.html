@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.2.1 GA</span>
+        <span class="badge-version">v1.2.2 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,21 @@
 
     <div class="rel-card">
       <h2>
-        v1.2.1 — Scan coverage and runtime safeguards
+        v1.2.2 — MCP response masking
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 12, 2026</p>
+      <ul>
+        <li>Guard masks secrets after escaped line breaks in JSON strings over stdio and SSE. SSE also supports a leading UTF-8 BOM and CR-only lines.</li>
+        <li>Use <code>redact_http_response_tools</code> to select HTTP tools by exact name. Masking is off by default for non-SSE responses.</li>
+        <li>Choose display-only tools. A follow-up call may reuse the masked result. Copilot Chat compatibility remains unverified.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.2.2">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.2.1 — Scan coverage and runtime safeguards
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 10, 2026</p>
       <ul>

@@ -1,6 +1,6 @@
 # AgentShield roadmap
 
-The [v1.2.1 release](releases/1.2.1.md) is the baseline. The v1.2.2 working model describes changes on top of that release. Track follow-ups in [GitHub Issues](https://github.com/aiconnai/agentshield/issues).
+The current stable release is [v1.2.2](releases/1.2.2.md). Track follow-ups in [GitHub Issues](https://github.com/aiconnai/agentshield/issues).
 
 ## v1.2.2 — reliability and compatibility
 
@@ -11,21 +11,19 @@ The [v1.2.1 release](releases/1.2.1.md) is the baseline. The v1.2.2 working mode
 | 3. Behavioral traceability | Passed | [CI](https://github.com/aiconnai/agentshield/actions/runs/49029055199/job/150808420311) verified the [48 linked tests](architecture/agentshield-v1.2.2-source-map.json) across 18 controls and 14 Cargo targets. |
 | 4. BPMN and contracts | Reviewed | The [16 diagrams](architecture/agentshield-v1.2.2-processes.bpmn), [guide](architecture/agentshield-v1.2.2-bpmn-guide.md) and [contracts](architecture/to-be/CONTRACTS.md) reflect the Python build and publication gates, scan status and Guard delivery behavior at `33587dd`. |
 | 5. Release preparation | Complete | [Release notes](releases/1.2.2.md) and [changelog](../CHANGELOG.md) describe the 1.2.2 scope. |
-| 6. Python distribution | Published | [PyPI 1.2.1](https://pypi.org/project/aiconnai-agentshield/1.2.1/) includes five wheels and the source distribution. |
+| 6. Python distribution | Published | [PyPI 1.2.2](https://pypi.org/project/aiconnai-agentshield/1.2.2/) includes five wheels and the source distribution. |
 | 7. Multiline JSON masking | Passed | [CI](https://github.com/aiconnai/agentshield/actions/runs/49029055199) covers stdio, SSE, split HTTP chunks, an initial BOM and CR-only lines. |
 
-### Distribution of v1.2.1
+### Distribution of v1.2.2
 
-The [public Homebrew formula](https://github.com/aiconnai/homebrew-tap/commit/d71bdecfb32a36112bc421843dacbccc130f53f1) matches the [repository formula](../Formula/agentshield.rb) and the four official Unix archive checksums. [Homebrew CI](https://github.com/aiconnai/homebrew-tap/actions/runs/48975722759) audited, installed and tested it on Apple Silicon. Both installers fall back to v1.2.1 when the latest release lookup fails.
+The [release notes](releases/1.2.2.md#distribution) link to the platform artifacts and publishing workflows. The [public Homebrew formula](https://github.com/aiconnai/homebrew-tap/commit/5586c48774859212dc1cb8575b27d83f272afeaf) uses the four official Unix archive checksums.
 
 ### Python distribution on PyPI
-
-The [publication workflow](https://github.com/aiconnai/agentshield/actions/runs/48939036612) tested the wheels for Linux (x86_64 and ARM64), macOS (Intel and Apple Silicon) and Windows (x86_64). It published `aiconnai-agentshield` 1.2.1 from [commit 33587dd](https://github.com/aiconnai/agentshield/commit/33587dd65e951df8cf9aa00139d44477f1242536) on `main` using PyPI Trusted Publishing.
 
 Install the published version in an active virtual environment and check the CLI:
 
 ```bash
-python -m pip install aiconnai-agentshield==1.2.1
+python -m pip install aiconnai-agentshield==1.2.2
 agentshield --version
 ```
 
