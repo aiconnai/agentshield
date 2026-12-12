@@ -69,6 +69,11 @@ jobs:
           shared-key: "build"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --all-features --locked
+      - name: Smoke test Guard benchmark on loopback
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B tests/fixtures/guard_bench/guard_bench_test.py
+          python3 -B tests/fixtures/guard_bench/guard_bench.py --binary target/debug/agentshield --requests 8 --concurrency 2
 
   clippy:
     name: Clippy
