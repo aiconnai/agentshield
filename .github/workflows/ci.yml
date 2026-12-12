@@ -124,6 +124,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release
       - run: ./target/release/agentshield list-rules
+      - name: Verify labeled detector controls
+        run: |
+          python3 -B scripts/precision_test.py
+          python3 -B scripts/precision.py --binary target/release/agentshield --check
       - run: ./target/release/agentshield scan tests/fixtures/mcp_servers/safe_calculator --format json > /dev/null
       - name: Verify vuln detection
         run: |
