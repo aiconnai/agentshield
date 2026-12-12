@@ -12,7 +12,7 @@ use crate::http_transport::{
     BODY_TIMEOUT, HEADER_TIMEOUT, MAX_HTTP_HEADERS, MAX_HTTP_LINE_BYTES, WRITE_TIMEOUT,
     read_bounded_line, with_timeout,
 };
-use crate::runtime::redaction::redact_text;
+use crate::runtime::redaction::redact_transport_line;
 
 const MAX_SSE_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_SSE_LINE_BYTES: usize = 1024 * 1024;
@@ -74,13 +74,13 @@ fn redact_sse_line(line: &str, metrics: &AtomicMetrics) -> String {
         return line.to_string();
     };
 
-    let report = redact_text(payload);
-    if !report.redactions.is_empty() {
+    let (sanitized, count) = redact_transport_line(payload);
+    if count > 0 {
         metrics
             .redacted_events
-            .fetch_add(report.redactions.len() as u64, Ordering::Relaxed);
+            .fetch_add(count as u64, Ordering::Relaxed);
     }
-    format!("{prefix}{}", report.redacted_text)
+    format!("{prefix}{sanitized}")
 }
 
 async fn write_sse_line(
@@ -290,6 +290,47 @@ pub(crate) async fn stream_sse_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sse_masks_multiline_json_and_preserves_framing_across_chunks() {
+        let data =
+            "data:{\"id\":7,\"result\":{\"text\":\"café\\npassword=TEST-ONLY-sse\\nfin\"}}\r\n";
+        let masked = data.replace("TEST-ONLY-sse", "[REDACTED:generic_secret]");
+        let stream = format!("event: message\r\n{data}\r\n");
+        // Split the JSON escape between two HTTP chunks.
+        let (a, b) = stream.split_at(stream.find("\\n").unwrap() + 1);
+        let chunks = format!("{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len());
+        for (input, chunked, length) in [
+            (&stream, false, None),
+            (&stream, false, Some(stream.len() as u64)),
+            (&chunks, true, None),
+        ] {
+            let mut reader = tokio::io::BufReader::new(input.as_bytes());
+            let (_tx, rx) = tokio::io::duplex(64);
+            let mut client = Vec::new();
+            let metrics = AtomicMetrics::new();
+            stream_sse_body(
+                &mut reader,
+                &mut tokio::io::BufReader::new(rx),
+                &mut client,
+                chunked,
+                length,
+                &metrics,
+            )
+            .await
+            .unwrap();
+            let expected = if chunked {
+                format!(
+                    "10\r\nevent: message\r\n\r\n{:x}\r\n{masked}\r\n2\r\n\r\n\r\n0\r\n\r\n",
+                    masked.len()
+                )
+            } else {
+                format!("event: message\r\n{masked}\r\n")
+            };
+            assert_eq!(String::from_utf8(client).unwrap(), expected);
+            assert_eq!(metrics.redacted_events.load(Ordering::Relaxed), 1);
+        }
+    }
 
     #[tokio::test]
     async fn oversized_sse_line_is_rejected_in_both_framings() {
