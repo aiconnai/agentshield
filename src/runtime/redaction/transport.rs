@@ -1,0 +1,161 @@
+use std::borrow::Cow;
+
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde::de::IgnoredAny;
+
+use super::patterns::TRANSPORT_SECRET_KEY;
+use super::types::replacement_for_key_redacted_value;
+use super::{RedactionKind, redact_text};
+
+// Only used after serde has validated the line. Work on original token spans
+// so replacing one string cannot round numeric IDs, reorder keys, collapse
+// duplicate fields, or change the line ending.
+static JSON_SCALAR: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#""(?:[^"\\]|\\.)*"|[^\s\[\]{},:"]+"#).expect("valid JSON scalar pattern")
+});
+
+fn decode_string(raw: &str) -> serde_json::Result<Cow<'_, str>> {
+    if raw.contains('\\') {
+        serde_json::from_str(raw).map(Cow::Owned)
+    } else {
+        Ok(Cow::Borrowed(&raw[1..raw.len() - 1]))
+    }
+}
+
+fn scalar_secret_kind(key: &str, rest: &str) -> Option<RedactionKind> {
+    let value = rest.trim_start().strip_prefix(':')?.trim_start();
+    // A field in a tool schema can itself be called "password". Do not
+    // mistake the next nested property name for a credential.
+    if value.starts_with(['{', '[']) {
+        return None;
+    }
+    let key = TRANSPORT_SECRET_KEY.captures(key)?;
+    Some(if key.name("aws").is_some() {
+        RedactionKind::AwsSecretAccessKey
+    } else {
+        RedactionKind::GenericSecret
+    })
+}
+
+/// Inspect one downstream stdio line or the payload of one SSE data field.
+/// Return the number of masks, not offsets into unrelated decoded strings.
+pub(crate) fn redact_transport_line(line: &str) -> (Cow<'_, str>, usize) {
+    if !line.trim_start().starts_with(['{', '[', '"'])
+        || serde_json::from_str::<IgnoredAny>(line).is_err()
+    {
+        let report = redact_text(line);
+        return (Cow::Owned(report.redacted_text), report.redactions.len());
+    }
+
+    let mut output = String::new();
+    let mut cursor = 0;
+    let mut count = 0;
+    let mut next_secret = None;
+    for token in JSON_SCALAR.find_iter(line) {
+        let raw = token.as_str();
+        let replacement = if let Some(kind) = next_secret.take() {
+            count += 1;
+            replacement_for_key_redacted_value(kind).to_owned()
+        } else if !raw.starts_with('"') {
+            continue;
+        } else if let Ok(text) = decode_string(raw) {
+            next_secret = scalar_secret_kind(&text, &line[token.end()..]);
+            let report = redact_text(&text);
+            if report.redactions.is_empty() {
+                continue;
+            }
+            count += report.redactions.len();
+            report.redacted_text
+        } else {
+            // IgnoredAny can skip an unpaired UTF-16 surrogate. Never
+            // fall back to inspecting the escaped spelling in that case.
+            count += 1;
+            replacement_for_key_redacted_value(RedactionKind::GenericSecret).to_owned()
+        };
+        output.push_str(&line[cursor..token.start()]);
+        output.push_str(&serde_json::to_string(&replacement).expect("strings serialize to JSON"));
+        cursor = token.end();
+    }
+    if count == 0 {
+        return (Cow::Borrowed(line), 0);
+    }
+    output.push_str(&line[cursor..]);
+    (Cow::Owned(output), count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masks_each_batch_value_and_preserves_unrelated_bytes() {
+        let input = concat!(
+            r#"[ { "id":18446744073709551617, "text":"\u00e9\u000apass\u0077ord=\"TEST-ONLY A\"\nend" },"#,
+            r#"{"id":"s-2","error":{"message":"first\tsecret=TEST-ONLY-B\nlast"}} ]"#,
+            "\r\n"
+        );
+        let (output, count) = redact_transport_line(input);
+        assert_eq!(count, 2);
+        assert_eq!(
+            output,
+            concat!(
+                r#"[ { "id":18446744073709551617, "text":"é\npassword=\"[REDACTED:generic_secret]\"\nend" },"#,
+                r#"{"id":"s-2","error":{"message":"first\tsecret=[REDACTED:generic_secret]\nlast"}} ]"#,
+                "\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn masks_sensitive_fields_without_collapsing_duplicate_keys_or_scrubbing_session_ids() {
+        let line = r#"{"token":"TEST-ONLY","token":"A\"B","p\u0077d":123,"aws_secret_access_key":"fake","sessionId":"abc"}"#;
+        let (output, count) = redact_transport_line(line);
+        assert_eq!(count, 4);
+        assert_eq!(
+            output,
+            r#"{"token":"[REDACTED:generic_secret]","token":"[REDACTED:generic_secret]","p\u0077d":"[REDACTED:generic_secret]","aws_secret_access_key":"[REDACTED:aws_secret_access_key]","sessionId":"abc"}"#
+        );
+    }
+
+    #[test]
+    fn undecodable_json_string_is_withheld_without_changing_its_neighbors() {
+        let line = r#"{"text":"\ud800\npassword=TEST-ONLY","id":3}"#;
+        let (output, count) = redact_transport_line(line);
+        assert_eq!(count, 1);
+        assert_eq!(output, r#"{"text":"[REDACTED:generic_secret]","id":3}"#);
+    }
+
+    #[test]
+    fn respects_text_assignment_boundaries_on_prefixed_field_names() {
+        let line = r#"{"x-token":"TEST-ONLY","nested.password":"TEST-ONLY","tokenize":"ok","sessionId":"abc"}"#;
+        let (output, count) = redact_transport_line(line);
+        assert_eq!(count, 2);
+        assert_eq!(
+            output,
+            line.replace("TEST-ONLY", "[REDACTED:generic_secret]")
+        );
+    }
+
+    #[test]
+    fn unchanged_json_is_byte_exact_including_final_line_without_newline() {
+        let line =
+            r#"  {"id":"\u0061","result":{"token":{"type":"string"},"text":"a\\b\nc","n":1.00}} "#;
+        assert!(matches!(redact_transport_line(line), (Cow::Borrowed(s), 0) if s == line));
+    }
+
+    #[test]
+    fn plain_text_and_invalid_json_keep_existing_text_redaction() {
+        for line in [
+            "hello password=TEST-ONLY\n",
+            "{bad json password=TEST-ONLY\r\n",
+        ] {
+            let (output, count) = redact_transport_line(line);
+            assert_eq!(count, 1);
+            assert_eq!(
+                output,
+                line.replace("TEST-ONLY", "[REDACTED:generic_secret]")
+            );
+        }
+    }
+}
