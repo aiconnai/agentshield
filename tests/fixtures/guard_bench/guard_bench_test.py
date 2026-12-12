@@ -34,9 +34,9 @@ class GuardBenchmarkTests(unittest.TestCase):
             bench.wait_ready(child, 1234, 2)
 
     def test_invalid_concurrency_emits_no_measurement(self):
-        for value in ["0", "3", "65"]:
-            with self.subTest(value=value), patch(
-                "sys.argv", ["guard_bench", "--concurrency", value, "--requests", "2"]
+        for concurrency, requests in [("0", "2"), ("3", "2"), ("17", "32")]:
+            with self.subTest(concurrency=concurrency, requests=requests), patch(
+                "sys.argv", ["guard_bench", "--concurrency", concurrency, "--requests", requests]
             ), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as exc:
                     bench.main()

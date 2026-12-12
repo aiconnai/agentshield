@@ -15,7 +15,8 @@ starts a synthetic upstream and two successive Guard processes on IPv4
 loopback, masking off first and then on for `read_sample`. Both use temporary
 configs. Each mode gets one unmeasured warm-up and the specified number of
 stateless JSON-RPC `tools/call` POSTs to `/mcp`. Concurrency caps in-flight
-requests at 1–64 and must not exceed the request count.
+requests at 1–16 to fit Guard’s POST reservation for clients that accept SSE.
+Concurrency must also fit within the request count.
 
 Every response must be HTTP 200 JSON with the expected ID and exact decoded
 result, including the synthetic password line or its expected redaction.

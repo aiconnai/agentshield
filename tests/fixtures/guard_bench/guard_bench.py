@@ -18,6 +18,8 @@ from pathlib import Path
 
 HOST = "127.0.0.1"
 TIMEOUT = 10
+# The Guard reserves a POST slot for each request that accepts SSE.
+MAX_CONCURRENCY = 16
 
 
 def result(request_id, masked):
@@ -78,8 +80,9 @@ def measure(port, request_id, masked):
 def wait_ready(child, port, target):
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
-        if child.poll() is not None:
-            raise RuntimeError("Guard exited at startup")
+        status = child.poll()
+        if status is not None:
+            raise RuntimeError(f"Guard exited at startup with status {status}")
         conn = http.client.HTTPConnection(HOST, port, timeout=1)
         try:
             conn.request("GET", "/health")
@@ -138,8 +141,8 @@ def main():
     parser.add_argument("--requests", type=int, default=500)
     parser.add_argument("--concurrency", type=int, default=8)
     args = parser.parse_args()
-    if not 1 <= args.concurrency <= min(64, args.requests):
-        parser.error("concurrency must be 1..64 and no greater than requests")
+    if not 1 <= args.concurrency <= min(MAX_CONCURRENCY, args.requests):
+        parser.error(f"concurrency must be 1..{MAX_CONCURRENCY} and no greater than requests")
     if sys.platform not in ("linux", "darwin"):
         parser.error("RSS accounting requires Linux or macOS")
     with Upstream((HOST, 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
