@@ -109,7 +109,8 @@ pub(crate) async fn forward_http_request(
         && declared_sse
         && header_values(&response.headers, "content-type").count() != 1
     {
-        return send_withheld_response(client_write, id, "unsupported_http_response").await;
+        return send_withheld_response(client_write, metrics, id, "unsupported_http_response")
+            .await;
     }
 
     let Ok(body_len) = content_length(&response.headers) else {
@@ -156,9 +157,16 @@ pub(crate) async fn forward_http_request(
     let _sse_connection = is_sse.then(|| SseConnection::new(&metrics.active_sse_connections));
     let inspected = if let Some(id) = request.redact_response_id.filter(|_| !is_sse) {
         match inspect_body(&mut upstream, status, &response.headers, body_len, &id).await {
-            Ok(body) => Some(body),
+            Ok(body) => {
+                let counter = match &body {
+                    InspectedBody::Original(_) => &metrics.http_results_unchanged,
+                    InspectedBody::Redacted(_) => &metrics.http_results_masked,
+                };
+                counter.fetch_add(1, Ordering::Relaxed);
+                Some(body)
+            }
             Err(reason) => {
-                return send_withheld_response(client_write, &id, reason).await;
+                return send_withheld_response(client_write, metrics, &id, reason).await;
             }
         }
     } else {
@@ -247,9 +255,13 @@ pub(crate) async fn forward_http_request(
 
 async fn send_withheld_response(
     client_write: &mut tokio::net::tcp::WriteHalf<'_>,
+    metrics: &AtomicMetrics,
     id: &serde_json::Value,
     reason: &str,
 ) -> Result<(), ShieldError> {
+    metrics
+        .http_results_withheld
+        .fetch_add(1, Ordering::Relaxed);
     let body = withheld_response(id, reason).to_string();
     send_http_response(client_write, 200, "OK", "application/json", body.as_bytes()).await
 }

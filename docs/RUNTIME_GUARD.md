@@ -253,7 +253,9 @@ Supported endpoints and methods:
 - **Observability**: `GET /health` reports supported transports
   (`["http-sse", "streamable-http"]`), and `GET /metrics` exposes
   `total_requests`, `allowed_requests`, `blocked_requests`, `redacted_events`,
-  `active_sse_connections`, and `active_sessions`.
+  `active_sse_connections`, and `active_sessions`. The [HTTP result counters](guard-metrics.md)
+  track unchanged, masked and withheld decisions for selected tools separately
+  from request counts and SSE redactions.
 
 Security and session controls:
 
