@@ -498,7 +498,7 @@ fn pump_server_output(server_stdout: impl Read) -> std::io::Result<()> {
     let stdout = std::io::stdout();
     let mut line = String::new();
     while reader.read_line(&mut line)? != 0 {
-        let redacted = crate::runtime::redaction::redact_text(&line).redacted_text;
+        let (redacted, _) = crate::runtime::redaction::redact_transport_line(&line);
         let mut out = stdout.lock();
         out.write_all(redacted.as_bytes())?;
         out.flush()?;
