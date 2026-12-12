@@ -1,5 +1,7 @@
 # Real-World Validation Report
 
+For the separate v1.2.1 and v1.2.2 comparison on ten synthetic Python cases, see [offline detector controls](precision/README.md). The historical reference-server measurements below use a different corpus.
+
 **Date:** February 20, 2026
 **Scanner:** AgentShield v0.2.0 (commit `59b7ad6`, post-panic-fix)
 **Target:** [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers) — Anthropic's official MCP reference servers

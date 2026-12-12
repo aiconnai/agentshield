@@ -39,11 +39,13 @@ Keep HTTP JSON masking opt-in by exact tool name. The [live compatibility matrix
 
 Follow the [release checklist](RELEASE_CHECKLIST.md). Verify each distribution before updating its installation examples and Homebrew checksums.
 
-## v1.3.0 — proposals for evaluation
+## [v1.3.0 milestone](https://github.com/aiconnai/agentshield/milestone/1)
 
-- **Structured results.** Define which fields can change without breaking client schemas or follow-up calls. Keep unsupported responses outside the pilot until compatibility tests exist.
-- **Guard observability.** Measure masking and withholding rates without logging payloads. Benchmark latency, memory and session isolation under concurrent requests.
-- **Detector precision.** Re-run the [validation corpus](VALIDATION_REPORT.md) with documented versions, compare findings and review false positives before expanding rules.
+- [Detector precision #105](https://github.com/aiconnai/agentshield/issues/105) compares labeled offline controls across releases. Keep the [real-world report](VALIDATION_REPORT.md) separate from synthetic scores.
+- [Guard metrics #106](https://github.com/aiconnai/agentshield/issues/106) counts unchanged, masked and withheld decisions without logging payloads.
+- [Guard benchmark #107](https://github.com/aiconnai/agentshield/issues/107) measures loopback latency and memory at different concurrency levels.
+- [Structured results #108](https://github.com/aiconnai/agentshield/issues/108) defines a proposed compatibility contract and tests the existing text-only boundary. Structured rewriting remains disabled.
+- [Session isolation #109](https://github.com/aiconnai/agentshield/issues/109) tests concurrent calls that reuse an ID and finish out of order.
 
 ## Historical references
 

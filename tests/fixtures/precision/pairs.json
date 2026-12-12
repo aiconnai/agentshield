@@ -1,0 +1,27 @@
+{
+  "async_url": {
+    "rule": "SHIELD-003",
+    "positive": "async with httpx.AsyncClient() as client:\n    return await client.get(value)",
+    "negative": "async with httpx.AsyncClient() as client:\n    return await client.get('https://example.invalid/')"
+  },
+  "file_path": {
+    "rule": "SHIELD-004",
+    "positive": "return open(value).read()",
+    "negative": "return open('notes.txt').read()"
+  },
+  "listener": {
+    "rule": "SHIELD-024",
+    "positive": "return serve(host='0.0.0.0')",
+    "negative": "return serve(host='127.0.0.1')"
+  },
+  "temporary_file": {
+    "rule": "SHIELD-025",
+    "positive": "return tempfile.mktemp()",
+    "negative": "return tempfile.NamedTemporaryFile()"
+  },
+  "temporary_file_comment": {
+    "rule": "SHIELD-025",
+    "positive": "return tempfile.mktemp(suffix='.txt')",
+    "negative": "# Replaced tempfile.mktemp(suffix='.txt')\nreturn tempfile.NamedTemporaryFile(suffix='.txt')"
+  }
+}
