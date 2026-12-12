@@ -629,6 +629,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
+The [1.2.2 draft](docs/releases/1.2.2.md) covers Guard response masking and pre-release checks.
 For release-specific notes, see `docs/releases/1.2.1.md`, `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
 `docs/releases/1.0.2.md`, `docs/releases/1.0.1.md`, `docs/releases/1.0.0.md`,
 and `docs/RELEASE_CHECKLIST.md`.
