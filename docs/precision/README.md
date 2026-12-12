@@ -4,8 +4,8 @@ From the repository root, use Python 3.9+ and a default-feature CLI build.
 
 ```sh
 cargo build --locked --bin agentshield
-python3 -B scripts/precision_test.py
-python3 scripts/precision.py --binary target/debug/agentshield
+python3 -B tests/fixtures/precision/precision_test.py
+python3 tests/fixtures/precision/precision.py --binary target/debug/agentshield
 ```
 
 Each entry in [pairs.json](../../tests/fixtures/precision/pairs.json) labels
@@ -45,3 +45,12 @@ when a labeled decision disagrees with its expected outcome.
 
 These small, balanced Python controls cover four rules. They cannot establish
 real-world precision or replace the [historical validation corpus](../VALIDATION_REPORT.md).
+
+
+## Test boundary
+
+Run this test fixture with a trusted local AgentShield executable. The
+`--binary` argument selects a program to execute. The runner uses an argument
+list without a shell. It writes only to a private temporary directory with
+fixed filenames. CI runs the fixture explicitly. Like other test fixtures,
+it is outside the production self-scan and the published Rust package.

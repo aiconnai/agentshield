@@ -1,6 +1,7 @@
 """Measure labeled detector controls using the local AgentShield CLI."""
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import textwrap
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 PAIRS = ROOT / "tests/fixtures/precision/pairs.json"
 HEADER = """from mcp.server.fastmcp import FastMCP
 import httpx
@@ -24,7 +25,7 @@ async def preview(value: str):
 def scan(binary, body):
     with tempfile.TemporaryDirectory() as directory:
         source = HEADER + textwrap.indent(body, "    ") + "\n"
-        compile(source, "server.py", "exec")  # Syntax check only
+        ast.parse(source, filename="server.py")
         Path(directory, "server.py").write_text(source, encoding="utf-8")
         result = subprocess.run(
             [binary, "scan", ".", "--format", "json", "--require-complete-coverage"],

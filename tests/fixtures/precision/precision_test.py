@@ -1,4 +1,4 @@
-"""Run with python3 scripts/precision_test.py."""
+"""Run with python3 tests/fixtures/precision/precision_test.py."""
 
 import json
 import subprocess
