@@ -5,7 +5,7 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.2] - Unreleased
 
 ### Added
 
@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Pages deployment waits for the artifact from the current workflow run.
+- The MCP stdio bridge and SSE stream now mask secrets in decoded JSON text, including assignments after escaped line breaks. Unchanged fields and line endings retain their original bytes.
 
 ### Changed
 
@@ -538,7 +539,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
-[Unreleased]: https://github.com/aiconnai/agentshield/compare/v1.2.1...HEAD
+[1.2.2]: https://github.com/aiconnai/agentshield/compare/v1.2.1...HEAD
 [1.2.1]: https://github.com/aiconnai/agentshield/compare/v1.2.0...v1.2.1
 [1.1.1]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.1
 [1.1.0]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.0
