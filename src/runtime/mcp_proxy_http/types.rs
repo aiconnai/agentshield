@@ -24,7 +24,20 @@ pub struct ProxyMetrics {
     pub active_sessions: u64,
 }
 
+// Keep the public ProxyMetrics struct constructible with its existing fields.
+#[derive(Serialize)]
+pub(super) struct EndpointMetrics {
+    #[serde(flatten)]
+    proxy: ProxyMetrics,
+    http_results_unchanged: u64,
+    http_results_masked: u64,
+    http_results_withheld: u64,
+}
+
 pub(crate) struct AtomicMetrics {
+    pub(super) http_results_unchanged: AtomicU64,
+    pub(super) http_results_masked: AtomicU64,
+    pub(super) http_results_withheld: AtomicU64,
     pub(crate) total_requests: AtomicU64,
     pub(crate) allowed_requests: AtomicU64,
     pub(crate) blocked_requests: AtomicU64,
@@ -38,6 +51,9 @@ pub(crate) struct AtomicMetrics {
 impl AtomicMetrics {
     pub(crate) fn new() -> Self {
         Self {
+            http_results_unchanged: AtomicU64::new(0),
+            http_results_masked: AtomicU64::new(0),
+            http_results_withheld: AtomicU64::new(0),
             total_requests: AtomicU64::new(0),
             allowed_requests: AtomicU64::new(0),
             blocked_requests: AtomicU64::new(0),
@@ -46,6 +62,15 @@ impl AtomicMetrics {
             get_sse_slots: AtomicU64::new(0),
             post_sse_slots: AtomicU64::new(0),
             active_sessions: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn endpoint_snapshot(&self) -> EndpointMetrics {
+        EndpointMetrics {
+            proxy: self.snapshot(),
+            http_results_unchanged: self.http_results_unchanged.load(Ordering::Relaxed),
+            http_results_masked: self.http_results_masked.load(Ordering::Relaxed),
+            http_results_withheld: self.http_results_withheld.load(Ordering::Relaxed),
         }
     }
 

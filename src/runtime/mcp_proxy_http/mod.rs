@@ -923,6 +923,23 @@ mod tests {
         assert_eq!(received_body.as_bytes(), body.as_bytes());
     }
 
+    #[tokio::test]
+    async fn metrics_endpoint_starts_with_zero_http_result_decisions() {
+        let (response, contacted) = send_raw_with_redaction(
+            b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            selected_tools(),
+        )
+        .await;
+        assert!(!contacted);
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK"));
+        let metrics: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(metrics["total_requests"], 1);
+        assert_eq!(metrics["http_results_unchanged"], 0);
+        assert_eq!(metrics["http_results_masked"], 0);
+        assert_eq!(metrics["http_results_withheld"], 0);
+    }
+
     fn selected_tools() -> Vec<String> {
         vec!["logs.read".into()]
     }
@@ -938,8 +955,8 @@ mod tests {
         redact_tools: Vec<String>,
         request: &str,
         response: String,
-    ) -> String {
-        let (addr, _, _) =
+    ) -> (String, serde_json::Value) {
+        let (addr, metrics, _) =
             spawn_proxy_with_redaction(Vec::new(), None, redact_tools, move |stream| async move {
                 let mut stream = BufReader::new(stream);
                 let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
@@ -953,7 +970,9 @@ mod tests {
                 stream.write_all(response.as_bytes()).await.unwrap();
             })
             .await;
-        send_wire(addr, mcp_post(request).as_bytes()).await
+        let response = send_wire(addr, mcp_post(request).as_bytes()).await;
+        let snapshot = serde_json::to_value(metrics.endpoint_snapshot()).unwrap();
+        (response, snapshot)
     }
 
     const LOGS_REQUEST: &str =
@@ -969,7 +988,16 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nETag: \"upstream\"\r\n\r\n{body}",
             body.len()
         );
-        let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        let (response, metrics) =
+            exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        assert_eq!(
+            metrics,
+            serde_json::json!({
+                "total_requests": 1, "allowed_requests": 1, "blocked_requests": 0,
+                "active_sessions": 0, "active_sse_connections": 0, "redacted_events": 0,
+                "http_results_unchanged": 0, "http_results_masked": 1, "http_results_withheld": 0
+            })
+        );
         let (head, body) = response.split_once("\r\n\r\n").unwrap();
         assert!(!response.contains(&secret));
         assert!(head.starts_with("HTTP/1.1 200 OK"));
@@ -1007,12 +1035,18 @@ mod tests {
             (selected_tools(), other_request.as_str(), &secret_body),
             (selected_tools(), LOGS_REQUEST, &clean_body),
         ] {
-            let response = exchange_mcp_response(
+            let (response, metrics) = exchange_mcp_response(
                 redact_tools,
                 request,
                 json_response(body, "ETag: \"original\"\r\n"),
             )
             .await;
+            assert_eq!(
+                metrics["http_results_unchanged"],
+                u64::from(body == &clean_body)
+            );
+            assert_eq!(metrics["http_results_masked"], 0);
+            assert_eq!(metrics["http_results_withheld"], 0);
             let (head, received) = response.split_once("\r\n\r\n").unwrap();
             assert!(head.contains("ETag: \"original\""));
             assert!(
@@ -1082,7 +1116,12 @@ mod tests {
                 "unsupported_http_response",
             ),
         ] {
-            let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, wire).await;
+            let (response, metrics) =
+                exchange_mcp_response(selected_tools(), LOGS_REQUEST, wire).await;
+            assert_eq!(metrics["http_results_unchanged"], 0);
+            assert_eq!(metrics["http_results_masked"], 0);
+            assert_eq!(metrics["http_results_withheld"], 1);
+            assert_eq!(metrics["blocked_requests"], 0);
             assert!(!response.contains("upstream-only"), "{reason}: {response}");
             let (_, body) = response.split_once("\r\n\r\n").unwrap();
             let reply: serde_json::Value = serde_json::from_str(body).unwrap();
@@ -1125,7 +1164,12 @@ mod tests {
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: message\ndata: café {secret}\n\n"
         );
-        let response = exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        let (response, metrics) =
+            exchange_mcp_response(selected_tools(), LOGS_REQUEST, response).await;
+        assert_eq!(metrics["http_results_unchanged"], 0);
+        assert_eq!(metrics["http_results_masked"], 0);
+        assert_eq!(metrics["http_results_withheld"], 0);
+        assert_eq!(metrics["redacted_events"], 1);
         assert!(response.contains("Content-Type: text/event-stream"));
         assert!(response.contains("data: café [REDACTED:openai_api_key]"));
         assert!(!response.contains(&secret));

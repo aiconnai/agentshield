@@ -338,7 +338,7 @@ pub(crate) async fn handle_connection(
 
     // Handle metrics endpoint
     if method == "GET" && path == "/metrics" {
-        let snapshot = metrics.snapshot();
+        let snapshot = metrics.endpoint_snapshot();
         let bytes = serde_json::to_vec_pretty(&snapshot).unwrap_or_default();
         return send_http_response(&mut client_write, 200, "OK", "application/json", &bytes).await;
     }
