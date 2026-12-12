@@ -8,10 +8,11 @@ The [v1.2.1 release](releases/1.2.1.md) is the baseline. The v1.2.2 working mode
 | --- | --- | --- |
 | 1. Scan status | On main | [13 CLI cases](../tests/scan_status_cli.rs) check exit codes, findings, diagnostics and status persistence. |
 | 2. Guard tool chaining | On main | [Two loopback E2E tests](../tests/guard_http_chaining.rs) check exact text reuse, default behavior, selective masking and concurrent sessions. |
-| 3. Behavioral traceability | Verified | [CI at 33587dd](https://github.com/aiconnai/agentshield/actions/runs/48879646439/job/150326666048) passed 46 unique tests across 18 controls and 13 Cargo targets in the [matrix](architecture/agentshield-v1.2.2-source-map.json). |
+| 3. Behavioral traceability | CI pending | The [matrix](architecture/agentshield-v1.2.2-source-map.json) adds two transport regressions to the [46 tests verified at 33587dd](https://github.com/aiconnai/agentshield/actions/runs/48879646439/job/150326666048). Confirm all 48 tests across 18 controls and 14 Cargo targets. |
 | 4. BPMN and contracts | Reviewed | The [16 diagrams](architecture/agentshield-v1.2.2-processes.bpmn), [guide](architecture/agentshield-v1.2.2-bpmn-guide.md) and [contracts](architecture/to-be/CONTRACTS.md) reflect the Python build and publication gates, scan status and Guard delivery behavior at `33587dd`. |
-| 5. Release preparation | Draft | [1.2.2 notes](releases/1.2.2.md) and [unreleased changes](../CHANGELOG.md#unreleased) track scope and remaining checks. |
+| 5. Release preparation | Draft | [1.2.2 notes](releases/1.2.2.md) and [unreleased changes](../CHANGELOG.md) track scope and remaining checks. |
 | 6. Python distribution | Published | [PyPI 1.2.1](https://pypi.org/project/aiconnai-agentshield/1.2.1/) includes five wheels and the source distribution. |
+| 7. Multiline JSON masking | Local regressions passed | The [stdio subprocess](../tests/runtime_mcp_proxy.rs) and [in-memory SSE streams](../src/runtime/mcp_proxy_http/sse.rs) check escaped line breaks. Verify the complete suite with local sockets enabled. |
 
 ### Distribution of v1.2.1
 
@@ -38,7 +39,7 @@ Keep HTTP JSON masking opt-in by exact tool name. The [live compatibility matrix
 
 ### Release preparation
 
-After the Copilot Chat pilot, reconcile package versions, date the changelog and finalize the release notes. Then follow the [release checklist](RELEASE_CHECKLIST.md). Verify the platform jobs and distribution artifacts independently. Tagging and publishing require a separate decision.
+The Rust, Python and VS Code packages target 1.2.2. Keep installation examples on 1.2.1. After the Copilot Chat pilot and a successful CI run, date the changelog, point its comparison link at the release tag and finalize the release notes. Then follow the [release checklist](RELEASE_CHECKLIST.md). Verify the platform jobs and distribution artifacts independently. Tagging and publishing require a separate decision.
 
 ## v1.3.0 — proposals for evaluation
 
