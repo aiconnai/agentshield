@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +65,17 @@ class PrecisionTests(unittest.TestCase):
         with patch("sys.argv", ["precision", "--check"]):
             self.assertEqual(main(), 1)
         self.assertGreater(json.loads(output.call_args.args[0])["counts"]["FN"], 0)
+
+    def test_invalid_pairs_exit_two_without_report(self, run):
+        for pairs in ([], [PAIR], {"case": []}, {"case": dict(PAIR, rule=1)}):
+            with self.subTest(pairs=pairs), patch("precision.PAIRS") as corpus, patch(
+                "sys.argv", ["precision", "--check"]
+            ), patch("builtins.print") as output:
+                corpus.read_text.return_value = json.dumps(pairs)
+                self.assertEqual(main(), 2)
+                output.assert_called_once()
+                self.assertIs(output.call_args.kwargs.get("file"), sys.stderr)
+        run.assert_not_called()
 
     def test_duplicate_ids_are_collapsed(self, run):
         run.return_value = result(["SHIELD-004"] * 2)

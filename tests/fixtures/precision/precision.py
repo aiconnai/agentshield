@@ -50,12 +50,17 @@ def scan(binary, body):
 
 
 def measure(binary, pairs):
-    if not pairs:
-        raise ValueError("empty corpus")
+    if not isinstance(pairs, dict) or not pairs:
+        raise ValueError("expected a nonempty object of labeled pairs")
     counts = dict(TP=0, FP=0, TN=0, FN=0)
     cases = []
     version = None
     for name, pair in pairs.items():
+        if not isinstance(pair, dict) or not all(
+            isinstance(pair.get(field), str) and pair[field].strip()
+            for field in ("rule", "positive", "negative")
+        ):
+            raise ValueError(f"{name}: expected a rule and two nonempty control bodies")
         rule = pair["rule"]
         for label in ("positive", "negative"):
             try:
