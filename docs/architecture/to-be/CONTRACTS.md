@@ -1,6 +1,6 @@
 # AgentShield architecture contracts
 
-These contracts describe the implementation at [33587dd](https://github.com/aiconnai/agentshield/commit/33587dd65e951df8cf9aa00139d44477f1242536) during preparation for v1.2.2. The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
+These contracts cover the transport masking update on top of [33587dd](https://github.com/aiconnai/agentshield/commit/33587dd65e951df8cf9aa00139d44477f1242536) during preparation for v1.2.2. The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
 
 ## 1. Execution outcomes and exit codes
 
@@ -85,6 +85,8 @@ A scoped [fix](../../../src/fix/mod.rs) rechecks the canonical path and original
   - `--mcp-proxy`: stdio JSON-RPC bridge; blocked `tools/call` returns JSON-RPC error `-32001` without forwarding, redacts downstream stdout secrets, and returns exit `3` at shutdown if any block occurred.
   - `--listen --target`: the proxy validates the HTTP origin before binding and preserves its authority, including a non-default port. It enforces RFC 9112 request framing, checks `Origin` and `Mcp-Session-Id`, and redacts SSE `data:` frames. Connection and stream limits reserve capacity for ordinary requests during SSE traffic.
 
+The [shared line redactor](../../../src/runtime/redaction/transport.rs) inspects decoded strings in complete JSON lines from downstream stdio and SSE `data:` fields. It rewrites only affected tokens. Each SSE field is checked independently, including when a single field spans HTTP chunks. Plain text retains the text redactor.
+
 ### HTTP response masking pilot
 
 [Request routing](../../../src/runtime/mcp_proxy_http/server.rs) · [Response inspection](../../../src/runtime/mcp_proxy_http/response_redaction.rs) · [Delivery](../../../src/runtime/mcp_proxy_http/forward.rs)
@@ -120,4 +122,4 @@ The [loopback E2E](../../../tests/guard_http_chaining.rs) verifies exact text re
 
 ### BPMN Traceability
 
-The [CI job](../../../.github/workflows/ci.yml) validates 18 controls against the v1.2.2 working model. The [checker](../../../.github/scripts/check-bpmn-traceability.py) resolves IDs and anchors and groups 46 distinct tests by Cargo target. CI runs exact names with all features and requires one passing result per target and name. Missing, ignored, failed or duplicate results fail the check. A shared test may support multiple controls. The checker includes both the main test lists and any separate `published_test` entry. The [checker tests](../../../.github/scripts/test_bpmn_traceability.py) guard against removed controls and empty evidence. Human review still checks the correspondence between assertions and prose.
+The [CI job](../../../.github/workflows/ci.yml) validates 18 controls against the v1.2.2 working model. The [checker](../../../.github/scripts/check-bpmn-traceability.py) resolves IDs and anchors and groups 48 distinct tests by Cargo target. CI runs exact names with all features and requires one passing result per target and name. Missing, ignored, failed or duplicate results fail the check. A shared test may support multiple controls. The checker includes both the main test lists and any separate `published_test` entry. The [checker tests](../../../.github/scripts/test_bpmn_traceability.py) guard against removed controls and empty evidence. Human review still checks the correspondence between assertions and prose.

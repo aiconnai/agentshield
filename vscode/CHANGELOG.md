@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Align the extension package version with the 1.2.2 CLI. The scan integration is unchanged.
+
 ## [1.2.1] - 2026-12-10
 
 ### Fixed

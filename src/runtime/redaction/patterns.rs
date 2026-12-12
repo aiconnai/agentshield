@@ -11,11 +11,25 @@ pub(crate) static GITHUB_TOKEN_RE: Lazy<Regex> = Lazy::new(|| {
 pub(crate) static AWS_ACCESS_KEY_ID_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"AKIA[0-9A-Z]{16}").expect("valid AWS access key id regex"));
 
-pub(crate) static AWS_SECRET_ACCESS_KEY_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(
-        r#"(?i)(["']?\b(?:aws_secret_access_key|secret_access_key)\b["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s"',}\];]+))"#,
-    )
-    .expect("valid AWS secret access key regex")
+const AWS_KEYS: &str = "aws_secret_access_key|secret_access_key";
+const GENERIC_KEYS: &str =
+    "api_key|apikey|token|secret|password|passwd|pwd|access_key|private_key|credential|auth";
+
+fn key_value_pattern(keys: &str) -> Regex {
+    Regex::new(&format!(
+        r#"(?i)(["']?\b(?:{keys})\b["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s"',}}\];]+))"#,
+    ))
+    .expect("valid secret assignment regex")
+}
+
+pub(crate) static AWS_SECRET_ACCESS_KEY_RE: Lazy<Regex> = Lazy::new(|| key_value_pattern(AWS_KEYS));
+pub(crate) static GENERIC_SECRET_RE: Lazy<Regex> = Lazy::new(|| key_value_pattern(GENERIC_KEYS));
+
+// The wire policy matches the same field names as text assignments. The broader
+// runtime event policy also masks session identifiers, which clients need.
+pub(crate) static TRANSPORT_SECRET_KEY: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(&format!(r"(?i)\b(?:(?<aws>{AWS_KEYS})|{GENERIC_KEYS})$"))
+        .expect("valid transport secret key regex")
 });
 
 pub(crate) static AWS_SECRET_ACCESS_KEY_VALUE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -51,11 +65,4 @@ pub(crate) static GOOGLE_API_KEY_RE: Lazy<Regex> =
 
 pub(crate) static STRIPE_SECRET_KEY_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"sk_(?:live|test)_[A-Za-z0-9]{16,}").expect("valid Stripe secret key regex")
-});
-
-pub(crate) static GENERIC_SECRET_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(
-        r#"(?i)(["']?\b(?:api_key|apikey|token|secret|password|passwd|pwd|access_key|private_key|credential|auth)\b["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s"',}\];]+))"#,
-    )
-    .expect("valid generic secret regex")
 });

@@ -163,9 +163,17 @@ ID to stderr so the suppression remains auditable.
 | Transport | Traffic sent to the host |
 |---|---|
 | Stdio line mode (`--mcp-proxy`) | Emits the original allowed request in a `forward` object so the caller can forward it. The caller handles the downstream response. |
-| Stdio bridge (`--mcp-proxy -- <cmd>`) | Forwards the downstream process's stdout with text redaction applied line by line. |
-| HTTP with SSE responses | Redacts each SSE `data:` payload while streaming it to the client. |
+| Stdio bridge (`--mcp-proxy -- <cmd>`) | Masks secrets in each line of the downstream process's stdout. |
+| HTTP with SSE responses | Masks each SSE `data:` payload while streaming it to the client. |
 | HTTP with non-SSE responses | Relays the original body and `Content-Length` by default. Selected tools can opt in to [text redaction](#opt-in-redaction-for-http-json-results). |
+
+In the 1.2.2 development build, the bridge and SSE stream decode strings
+in each complete JSON line before checking for secrets. For example,
+`"café\npassword=TEST-ONLY\n"` becomes
+`"café\npassword=[REDACTED:generic_secret]\n"`. The proxy rewrites only
+affected tokens and keeps the original line ending. It reassembles HTTP
+chunks up to the line boundary. It checks plain text and incomplete JSON
+as text, without joining separate SSE `data:` fields.
 
 ### JSON-RPC batches
 
@@ -263,7 +271,7 @@ Security and session controls:
   recorded as `session_id` in `--audit-log` JSONL events.
 - **Chunked and close-delimited SSE secret redaction**: outgoing `GET` and
   `POST` `text/event-stream` bodies (both `Transfer-Encoding: chunked` and
-  close-delimited) pass `data:` payloads through `redact_text` in real time,
+  close-delimited) inspect `data:` payloads line by line,
   incrementing `redacted_events` in `/metrics` and stripping stale
   `Content-Length` headers on rewritten streams.
 
