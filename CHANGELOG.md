@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guard now masks SSE data after an initial UTF-8 BOM and on CR-only lines.
 - Pages deployment waits for the artifact from the current workflow run.
 - The MCP stdio bridge and SSE stream now mask secrets in decoded JSON text, including assignments after escaped line breaks. Unchanged fields and line endings retain their original bytes.
 

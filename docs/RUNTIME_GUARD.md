@@ -173,7 +173,8 @@ in each complete JSON line before checking for secrets. For example,
 `"café\npassword=[REDACTED:generic_secret]\n"`. The proxy rewrites only
 affected tokens and keeps the original line ending. It reassembles HTTP
 chunks up to the line boundary. It checks plain text and incomplete JSON
-as text, without joining separate SSE `data:` fields.
+as text, without joining separate SSE `data:` fields. The stream preserves
+an initial UTF-8 BOM and recognizes CR, LF and CRLF line endings.
 
 ### JSON-RPC batches
 
