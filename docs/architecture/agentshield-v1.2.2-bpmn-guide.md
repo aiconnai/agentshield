@@ -2,7 +2,7 @@
 
 O [BPMN editável](agentshield-v1.2.2-processes.bpmn) descreve o código em `33587dd65e951df8cf9aa00139d44477f1242536`. Abra o arquivo completo em um visualizador BPMN 2.0 e selecione o diagrama pelo nome. Os processos são descritivos e usam `isExecutable="false"`. Os ramos rotulados representam as condições observadas no código.
 
-Esta revisão descreve a implementação da `main` antes da publicação da v1.2.2. O [snapshot da v1.2.1](agentshield-v1.2.1-bpmn-guide.md) permanece disponível. Os [contratos](to-be/CONTRACTS.md) distinguem o resultado da política, a gravação do status e a entrega da resposta.
+O controle `AS-MCP-003` também inclui a correção posterior do mascaramento de strings JSON em stdio e SSE. O [snapshot da v1.2.1](agentshield-v1.2.1-bpmn-guide.md) permanece disponível. Os [contratos](to-be/CONTRACTS.md) distinguem o resultado da política, a gravação do status e a entrega da resposta.
 
 ## Mapa de capacidades
 
@@ -89,8 +89,8 @@ O resultado `no_adapter_allowed` permite que o pipeline prossiga com a análise 
 | Transporte | Tratamento da resposta |
 | --- | --- |
 | Stdio em modo linha | Emite o objeto `forward` no stdout quando a solicitação é encaminhável. |
-| Ponte stdio | Aplica mascaramento por linha na saída do processo filho. |
-| SSE | Aplica mascaramento no conteúdo das linhas `data:`. |
+| Ponte stdio | Examina cada linha do processo filho e decodifica strings de linhas JSON completas antes de mascarar. |
+| SSE | Reconstrói cada linha `data:` recebida em chunks e aplica o mesmo tratamento de strings JSON da ponte stdio. |
 | HTTP sem SSE, padrão ou ferramenta fora da lista | Retransmite os bytes do corpo. |
 | HTTP sem SSE, ferramenta selecionada | Inspeciona o resultado antes de liberar os cabeçalhos. Preserva os bytes, entrega texto mascarado ou retém a resposta. |
 
@@ -108,7 +108,7 @@ As referências de implementação, os nós BPMN e os testes correspondentes est
 
 ## Como verificar esta revisão
 
-O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida os 18 controles. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 46 testes únicos em 13 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O verificador exige uma aprovação por nome exato. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
+O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida os 18 controles. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 48 testes únicos em 14 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O verificador exige uma aprovação por nome exato. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
 
 Para repetir o job a partir da raiz do repositório, execute em Bash com Python 3 e Rust estável.
 
