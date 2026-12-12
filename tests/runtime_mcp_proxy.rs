@@ -220,6 +220,37 @@ fn run_with_open_stdin_and_request(server_script: &str, input: &[u8]) -> Output 
 }
 
 #[test]
+fn bridge_masks_multiline_json_without_changing_the_response_envelope() {
+    let output = run_with_open_stdin_and_request(
+        r#"
+import json, sys
+req = json.loads(sys.stdin.readline())
+sample = "café 🧪\npassword=TEST-ONLY-stdio\nfin\r\n"
+content = [{"type": "text", "text": sample}, {"type": "text", "text": "unchanged"}]
+print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"content": content}}))
+"#,
+        b"{\"jsonrpc\":\"2.0\",\"id\":\"run-42\",\"method\":\"tools/call\",\"params\":{\"name\":\"read_sample\",\"arguments\":{}}}\n",
+    );
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1);
+    assert!(stdout.ends_with('\n'));
+    assert!(!stdout.contains("TEST-ONLY"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("TEST-ONLY"));
+    let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        reply,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": "run-42",
+            "result": {"content": [
+                {"type":"text", "text":"café 🧪\npassword=[REDACTED:generic_secret]\nfin\r\n"},
+                {"type":"text", "text":"unchanged"}
+            ]}
+        })
+    );
+}
+
+#[test]
 fn downstream_exit_reaches_client_without_waiting_for_stdin() {
     let output = run_transport_with_stdin_held_open(
         r#"
