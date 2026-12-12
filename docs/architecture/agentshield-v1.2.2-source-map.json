@@ -1,7 +1,7 @@
 {
   "source_commit": "33587dd65e951df8cf9aa00139d44477f1242536",
   "bpmn": "agentshield-v1.2.2-processes.bpmn",
-  "regression_scope": "Revisão de trabalho para a v1.2.2. source_commit identifica a implementação observada. O job BPMN Traceability exige um resultado por teste único no checkout atual. As asserções cobrem os cenários vinculados. A revisão semântica do texto continua manual.",
+  "regression_scope": "Revisão de trabalho para a v1.2.2. source_commit identifica a base observada. AS-MCP-003 inclui também a correção posterior de mascaramento de strings JSON. O job BPMN Traceability exige um resultado por teste único no checkout atual. As asserções cobrem os cenários vinculados. A revisão semântica do texto continua manual.",
   "controls": [
     {
       "id": "AS-ROOT-001",
@@ -302,19 +302,22 @@
       "source": [
         "src/runtime/mcp_proxy_stdio.rs#run_line_mode",
         "src/runtime/mcp_proxy_stdio.rs#pump_server_output",
+        "src/runtime/redaction/transport.rs#redact_transport_line",
         "src/runtime/mcp_proxy_http/sse.rs#redact_sse_line",
         "src/http_transport.rs#relay_response_body",
         "src/runtime/mcp_proxy_http/forward.rs#relay_response_body"
       ],
-      "expected": "O modo linha emite forward. A ponte stdio aplica mascaramento por linha ao stdout do filho. SSE mascara as linhas data:. HTTP sem SSE, por padrão ou fora da seleção, retransmite os bytes do corpo. Para lote bloqueado apenas com notificações, stdio omite a resposta e HTTP retorna 202 sem corpo.",
+      "expected": "O modo linha emite forward. A ponte stdio e as linhas data: de SSE aplicam mascaramento ao texto decodificado de cada linha JSON completa, preservando o enquadramento. HTTP sem SSE, por padrão ou fora da seleção, retransmite os bytes do corpo. Para lote bloqueado apenas com notificações, stdio omite a resposta e HTTP retorna 202 sem corpo.",
       "tests": [
+        "tests/runtime_mcp_proxy.rs#bridge_masks_multiline_json_without_changing_the_response_envelope",
+        "src/runtime/mcp_proxy_http/sse.rs#sse_masks_multiline_json_and_preserves_framing_across_chunks",
         "src/runtime/mcp_proxy_http/mod.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
         "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
         "src/runtime/mcp_proxy_http/mod.rs#blocked_notification_only_batch_is_accepted_without_body",
         "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects",
         "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_relays_non_sse_body_and_content_length"
       ],
-      "scope_note": "Os testes exercitam HTTP, SSE e o bloqueio de notificações. A ponte stdio também foi conferida no código."
+      "scope_note": "A regressão de stdio executa a CLI com um processo filho. A de SSE usa fluxos em memória e divide um escape JSON entre dois chunks HTTP."
     },
     {
       "id": "AS-MCP-004",
