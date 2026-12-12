@@ -80,8 +80,8 @@ def wait_ready(child, port, target):
     while time.monotonic() < deadline:
         if child.poll() is not None:
             raise RuntimeError("Guard exited at startup")
+        conn = http.client.HTTPConnection(HOST, port, timeout=1)
         try:
-            conn = http.client.HTTPConnection(HOST, port, timeout=1)
             conn.request("GET", "/health")
             response = conn.getresponse()
             health = json.loads(response.read())

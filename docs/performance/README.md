@@ -4,10 +4,10 @@ Run manually from the repo root on Linux or macOS with Python 3.9+ (standard
 library only). Use the same release build and host for comparisons.
 
 ```sh
-python3 -B scripts/guard_bench_test.py
+python3 -B tests/fixtures/guard_bench/guard_bench_test.py
 cargo build --release --locked --features full
-python3 scripts/guard_bench.py --requests 500 --concurrency 1
-python3 scripts/guard_bench.py --requests 500 --concurrency 8
+python3 tests/fixtures/guard_bench/guard_bench.py --requests 500 --concurrency 1
+python3 tests/fixtures/guard_bench/guard_bench.py --requests 500 --concurrency 8
 ```
 
 Use `--binary PATH` for another build with Guard enabled. Each invocation
@@ -53,3 +53,12 @@ after one warm-up. Other compilation jobs were running on this host.
 
 The run verifies the harness under load. A single run in fixed order on a
 busy host cannot isolate the latency cost of masking.
+
+
+## Test boundary
+
+Run this test fixture with a trusted local AgentShield executable. The
+`--binary` argument selects a program to execute. The runner uses an argument
+list without a shell. It writes only to a private temporary directory with
+fixed filenames. CI runs the fixture explicitly. Like other test fixtures,
+it is outside the production self-scan and the published Rust package.

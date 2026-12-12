@@ -1,4 +1,4 @@
-"""Run with python3 -B scripts/guard_bench_test.py."""
+"""Run with python3 -B tests/fixtures/guard_bench/guard_bench_test.py."""
 
 import io
 import json
