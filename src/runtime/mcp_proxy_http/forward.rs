@@ -462,37 +462,89 @@ pub(crate) async fn send_http_response(
     .map_err(ShieldError::Io)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// One audit-log record's identifying fields, borrowed from the request.
+pub(crate) struct AuditRecord<'a> {
+    pub(crate) client_addr: &'a SocketAddr,
+    pub(crate) method: &'a str,
+    pub(crate) path: &'a str,
+    pub(crate) decision: &'a str,
+    pub(crate) rule_id: Option<&'a str>,
+    pub(crate) tool_name: Option<&'a str>,
+    pub(crate) session_id: Option<&'a str>,
+}
+
+/// Append one JSONL event to the audit log, if one is configured.
+///
+/// Auditing never stops the proxy: a failure to open or write the file is
+/// counted in `metrics` and reported on stderr when an outage starts and when
+/// it ends, not once per request.
 pub(crate) fn log_audit(
     audit_path: &Option<PathBuf>,
-    client_addr: &SocketAddr,
-    method: &str,
-    path: &str,
-    decision: &str,
-    rule_id: Option<&str>,
-    tool_name: Option<&str>,
-    session_id: Option<&str>,
+    metrics: &AtomicMetrics,
+    record: AuditRecord<'_>,
 ) {
-    if let Some(path_buf) = audit_path {
-        let event = HttpAuditEvent {
-            timestamp: jiff::Timestamp::now().to_string(),
-            client_addr: client_addr.to_string(),
-            method: method.to_string(),
-            path: path.to_string(),
-            decision: decision.to_string(),
-            rule_id: rule_id.map(String::from),
-            tool_name: tool_name.map(String::from),
-            session_id: session_id.map(String::from),
-        };
-        if let Ok(json_line) = serde_json::to_string(&event) {
-            use std::io::Write;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path_buf)
-            {
-                let _ = writeln!(file, "{}", json_line);
-            }
+    let Some(path_buf) = audit_path else {
+        return;
+    };
+    let event = HttpAuditEvent {
+        timestamp: jiff::Timestamp::now().to_string(),
+        client_addr: record.client_addr.to_string(),
+        method: record.method.to_string(),
+        path: record.path.to_string(),
+        decision: record.decision.to_string(),
+        rule_id: record.rule_id.map(String::from),
+        tool_name: record.tool_name.map(String::from),
+        session_id: record.session_id.map(String::from),
+    };
+    let result = serde_json::to_string(&event)
+        .map_err(io::Error::from)
+        .and_then(|json_line| append_audit_line(path_buf, &json_line));
+    if let Some(message) = note_audit_outcome(metrics, path_buf, result) {
+        eprintln!("{message}");
+    }
+}
+
+/// Append `line` and a newline with a single `write`, so concurrent
+/// connections cannot interleave partial records.
+fn append_audit_line(path: &std::path::Path, line: &str) -> io::Result<()> {
+    use std::io::Write;
+
+    let mut record = String::with_capacity(line.len() + 1);
+    record.push_str(line);
+    record.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(record.as_bytes())
+}
+
+/// Track the audit log's health. Returns the stderr message to print when the
+/// state changes (first failure of an outage, or recovery), else `None`.
+pub(crate) fn note_audit_outcome(
+    metrics: &AtomicMetrics,
+    path: &std::path::Path,
+    result: io::Result<()>,
+) -> Option<String> {
+    match result {
+        Ok(()) => metrics
+            .audit_degraded
+            .swap(false, Ordering::Relaxed)
+            .then(|| {
+                format!(
+                    "agentshield: audit log {} is writable again",
+                    path.display()
+                )
+            }),
+        Err(err) => {
+            metrics.audit_write_failures.fetch_add(1, Ordering::Relaxed);
+            (!metrics.audit_degraded.swap(true, Ordering::Relaxed)).then(|| {
+                format!(
+                    "agentshield: warning: cannot write audit log {}: {err}; \
+                     requests are still served and further failures are not repeated until it recovers",
+                    path.display()
+                )
+            })
         }
     }
 }

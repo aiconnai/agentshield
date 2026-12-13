@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use serde::Serialize;
@@ -46,6 +46,10 @@ pub(crate) struct AtomicMetrics {
     pub(crate) get_sse_slots: AtomicU64,
     pub(crate) post_sse_slots: AtomicU64,
     pub(crate) active_sessions: AtomicU64,
+    /// Failed attempts to open or write the `--audit-log` file.
+    pub(crate) audit_write_failures: AtomicU64,
+    /// Whether the last audit-log write failed. Used to warn once per outage.
+    pub(crate) audit_degraded: AtomicBool,
 }
 
 impl AtomicMetrics {
@@ -62,6 +66,8 @@ impl AtomicMetrics {
             get_sse_slots: AtomicU64::new(0),
             post_sse_slots: AtomicU64::new(0),
             active_sessions: AtomicU64::new(0),
+            audit_write_failures: AtomicU64::new(0),
+            audit_degraded: AtomicBool::new(false),
         }
     }
 

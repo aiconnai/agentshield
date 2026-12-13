@@ -278,6 +278,28 @@ Security and session controls:
   incrementing `redacted_events` in `/metrics` and stripping stale
   `Content-Length` headers on rewritten streams.
 
+Audit log (`--audit-log`):
+
+The HTTP guard appends one JSON object per line (JSONL) for each request it
+admits, rejects or inspects. Fields: `timestamp`, `client_addr`, `method`,
+`path`, `decision`, and, when known, `rule_id`, `tool_name` and `session_id`.
+`decision` is one of:
+
+| `decision` | Meaning |
+|---|---|
+| `allowed` | Forwarded. `tool_name` names the tools of a `tools/call`. |
+| `allowed_warned` | Forwarded with a `warn` verdict. `rule_id` and `tool_name` identify it. |
+| `allowed_suppressed` | Forwarded because a `fail_on = "never"` override suppressed a block. `rule_id` is the suppressed rule. |
+| `blocked` | Not forwarded. `rule_id` is the rule in the JSON-RPC error and `tool_name` the blocked tool (for a batch, only the tools that blocked; `AGENTSHIELD-RUNTIME-BATCH-REJECTED` is not listed). |
+| `rejected_*`, `session_terminate` | Rejected by transport checks (header, `Origin`, method, session ID, JSON) or a session `DELETE`. |
+
+For a batch, `rule_id` and `tool_name` hold the distinct values joined by `,`.
+Arguments and secrets are never written to the log.
+
+A failure to open or write the log does not stop the proxy. The guard prints
+one warning to stderr when the log stops working and one notice when it works
+again, instead of one per request.
+
 The HTTP guard admits up to 64 concurrent connections. It has separate
 limits of 32 GET and 16 POST SSE slots. A GET reserves a slot before
 forwarding when it uses the legacy `/sse` endpoint or explicitly accepts

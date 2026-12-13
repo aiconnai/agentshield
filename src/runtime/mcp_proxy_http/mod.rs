@@ -5,6 +5,7 @@
 //! unauthorized operations, and sanitizing sensitive secrets from outgoing
 //! Server-Sent Event (SSE) streams in real time.
 
+mod audit;
 pub(crate) mod forward;
 mod response_redaction;
 pub(crate) mod server;
@@ -1382,5 +1383,193 @@ mod tests {
         );
         let resp = send_wire(addr, wire.as_bytes()).await;
         assert!(resp.starts_with("HTTP/1.1 202 Accepted"), "{resp}");
+    }
+
+    // --- audit log content and failure handling ---
+
+    /// Upstream stub that drains the request head and answers `{}` as JSON.
+    async fn answer_empty_json(mut upstream: TcpStream) {
+        let (read_half, mut write_half) = upstream.split();
+        let mut reader = BufReader::new(read_half);
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+            if line.trim().is_empty() {
+                break;
+            }
+            line.clear();
+        }
+        let body = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        write_half.write_all(resp.as_bytes()).await.unwrap();
+        let _ = write_half.shutdown().await;
+    }
+
+    async fn post_json_to(addr: std::net::SocketAddr, body: &str) -> String {
+        let wire = format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        send_wire(addr, wire.as_bytes()).await
+    }
+
+    fn audit_events(path: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("audit line is JSON"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn blocked_tool_call_audit_records_rule_id_and_tool_name() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let (addr, _metrics, _sessions) = spawn_proxy_with_upstream(
+            Vec::new(),
+            Some(temp.path().to_path_buf()),
+            |_upstream| async move { panic!("blocked request must never contact upstream") },
+        )
+        .await;
+
+        let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"http.get","arguments":{"url":"http://169.254.169.254/latest/meta-data"}}}"#;
+        let resp = post_json_to(addr, body).await;
+        assert!(resp.contains("AGENTSHIELD-RUNTIME-METADATA-SSRF"), "{resp}");
+
+        let events = audit_events(temp.path());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["decision"], "blocked");
+        assert_eq!(events[0]["rule_id"], "AGENTSHIELD-RUNTIME-METADATA-SSRF");
+        assert_eq!(events[0]["tool_name"], "http.get");
+    }
+
+    #[tokio::test]
+    async fn blocked_batch_audit_names_only_the_blocking_tool() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let (addr, _metrics, _sessions) = spawn_proxy_with_upstream(
+            Vec::new(),
+            Some(temp.path().to_path_buf()),
+            |_upstream| async move { panic!("blocked batch must never contact upstream") },
+        )
+        .await;
+
+        let body = r#"[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"calculator.add","arguments":{"a":1}}},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"http.get","arguments":{"url":"http://169.254.169.254/"}}}]"#;
+        let resp = post_json_to(addr, body).await;
+        assert!(resp.contains("AGENTSHIELD-RUNTIME-METADATA-SSRF"), "{resp}");
+
+        let events = audit_events(temp.path());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["decision"], "blocked");
+        assert_eq!(events[0]["rule_id"], "AGENTSHIELD-RUNTIME-METADATA-SSRF");
+        assert_eq!(events[0]["tool_name"], "http.get");
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_call_params_audit_uses_invalid_input_rule() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let (addr, _metrics, _sessions) = spawn_proxy_with_upstream(
+            Vec::new(),
+            Some(temp.path().to_path_buf()),
+            |_upstream| async move { panic!("fail-closed request must never contact upstream") },
+        )
+        .await;
+
+        let resp = post_json_to(addr, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call"}"#).await;
+        assert!(resp.contains("AGENTSHIELD-RUNTIME-INVALID-INPUT"), "{resp}");
+
+        let events = audit_events(temp.path());
+        assert_eq!(events[0]["decision"], "blocked");
+        assert_eq!(events[0]["rule_id"], "AGENTSHIELD-RUNTIME-INVALID-INPUT");
+        assert!(events[0].get("tool_name").is_none(), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn warn_verdict_is_forwarded_and_audited() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+            Vec::new(),
+            Some(temp.path().to_path_buf()),
+            answer_empty_json,
+        )
+        .await;
+
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"log.write","arguments":{"token":"ghp_EXAMPLEEXAMPLEEXAMPLEEXAMPLE00"}}}"#;
+        let resp = post_json_to(addr, body).await;
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(!resp.contains("Blocked by AgentShield"), "{resp}");
+        assert_eq!(metrics.allowed_requests.load(Ordering::Relaxed), 1);
+
+        let events = audit_events(temp.path());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["decision"], "allowed_warned");
+        assert_eq!(events[0]["tool_name"], "log.write");
+        assert!(
+            events[0]["rule_id"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("AGENTSHIELD-RUNTIME-")),
+            "{events:?}"
+        );
+        // The raw secret must never reach the audit log.
+        let raw = std::fs::read_to_string(temp.path()).unwrap();
+        assert!(!raw.contains("ghp_EXAMPLE"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn clean_tool_call_audit_stays_allowed_with_tool_name() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let (addr, _metrics, _sessions) = spawn_proxy_with_upstream(
+            Vec::new(),
+            Some(temp.path().to_path_buf()),
+            answer_empty_json,
+        )
+        .await;
+
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"calculator.add","arguments":{"a":1,"b":2}}}"#;
+        let resp = post_json_to(addr, body).await;
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+
+        let events = audit_events(temp.path());
+        assert_eq!(events[0]["decision"], "allowed");
+        assert_eq!(events[0]["tool_name"], "calculator.add");
+        assert!(events[0].get("rule_id").is_none(), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn unwritable_audit_log_does_not_take_the_proxy_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad_path = dir.path().join("missing-dir").join("audit.jsonl");
+        let (addr, metrics, _sessions) =
+            spawn_proxy_with_upstream(Vec::new(), Some(bad_path.clone()), answer_empty_json).await;
+
+        let resp = post_json_to(addr, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert_eq!(metrics.allowed_requests.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 1);
+        assert!(!bad_path.exists());
+    }
+
+    #[test]
+    fn audit_failure_is_reported_once_per_outage() {
+        use super::forward::note_audit_outcome;
+
+        let metrics = AtomicMetrics::new();
+        let path = std::path::Path::new("audit.jsonl");
+        let denied = || Err(std::io::Error::other("denied"));
+
+        let first = note_audit_outcome(&metrics, path, denied());
+        assert!(first.is_some_and(|msg| msg.contains("audit.jsonl") && msg.contains("denied")));
+        assert!(note_audit_outcome(&metrics, path, denied()).is_none());
+        assert!(note_audit_outcome(&metrics, path, denied()).is_none());
+        assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 3);
+
+        // A success ends the outage; the next failure warns again.
+        assert!(note_audit_outcome(&metrics, path, Ok(())).is_some());
+        assert!(note_audit_outcome(&metrics, path, Ok(())).is_none());
+        assert!(note_audit_outcome(&metrics, path, denied()).is_some());
+        assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 4);
     }
 }

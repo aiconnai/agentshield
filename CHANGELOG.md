@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenClaw, Hermes Agent and Cursor Rules record the code files they do not analyze as `parser_unsupported` coverage gaps, following the MCP adapter's policy, so `--require-complete-coverage` and `certify` no longer pass a skill whose scripts were never read. A file that another adapter analyzes is not a gap.
 - Cursor Rules records a `.cursor/mcp.json` that is not valid JSON as a `parser_failed` gap instead of dropping its servers silently.
 - Vercel AI SDK detection requires an `ai` or `@ai-sdk/*` dependency in `package.json`. A `package.json` that only mentions `"ai"`, for example in `keywords`, no longer selects the adapter.
+- The HTTP Guard audit log records `rule_id` and `tool_name` for blocked `tools/call` requests and `tool_name` for forwarded ones. Forwarded `warn` verdicts are recorded as `allowed_warned`. Failures to open or write the log are reported on stderr once per outage instead of being dropped, and the proxy keeps serving.
 
 ### Security
 
