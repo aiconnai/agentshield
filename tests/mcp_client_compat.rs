@@ -1,6 +1,6 @@
 #![cfg(all(feature = "runtime-guard", feature = "runtime"))]
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agentshield::error::ShieldError;
 use agentshield::runtime::ProxyPolicy;
 use agentshield::runtime::mcp_proxy_http::{HttpSseProxyConfig, run_http_sse_proxy};
 use serde_json::Value;
@@ -67,15 +68,45 @@ async fn read_http_request(stream: &mut TcpStream) -> (String, Vec<(String, Stri
     (request_line, headers, body)
 }
 
-async fn spawn_live_proxy(
+/// Ports tried before giving up on starting a live proxy.
+const LIVE_PROXY_PORT_ATTEMPTS: usize = 5;
+
+/// Pick a loopback port for a proxy that binds its own listener.
+fn free_loopback_addr() -> SocketAddr {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind free loopback port");
+    probe.local_addr().expect("probe local_addr")
+}
+
+/// True once the listener on `addr` answers `/health` as the AgentShield proxy.
+async fn proxy_is_healthy(addr: SocketAddr) -> bool {
+    let Ok(mut stream) = TcpStream::connect(addr).await else {
+        return false;
+    };
+    if stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    let mut raw = Vec::new();
+    let read = tokio::time::timeout(Duration::from_millis(250), stream.read_to_end(&mut raw)).await;
+    matches!(read, Ok(Ok(_))) && String::from_utf8_lossy(&raw).contains("agentshield-sse")
+}
+
+/// Task running a live proxy. It only finishes when the proxy stops.
+type ProxyTask = JoinHandle<Result<(), ShieldError>>;
+
+/// Start the proxy on `listen_addr` and wait until it answers `/health`.
+/// Returns `None` when the proxy could not bind because another socket still
+/// holds the port. Any other startup failure panics, with the proxy's own error
+/// when the proxy reported one.
+async fn try_spawn_live_proxy(
+    listen_addr: SocketAddr,
     target_addr: SocketAddr,
     audit_log: Option<PathBuf>,
     allowed_origins: Vec<String>,
-) -> (SocketAddr, JoinHandle<()>) {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind free loopback port");
-    let listen_addr = probe.local_addr().expect("probe local_addr");
-    drop(probe);
-
+) -> Option<ProxyTask> {
     let config = HttpSseProxyConfig {
         listen_addr,
         target_url: Url::parse(&format!("http://{target_addr}")).expect("valid target URL"),
@@ -83,25 +114,64 @@ async fn spawn_live_proxy(
         audit_log,
         allowed_origins,
     };
+    let handle = tokio::spawn(run_http_sse_proxy(config));
 
-    let handle = tokio::spawn(async move {
-        let _ = run_http_sse_proxy(config).await;
-    });
-
-    let mut ready = false;
     for _ in 0..50 {
-        if TcpStream::connect(listen_addr).await.is_ok() {
-            ready = true;
-            break;
+        // Let the proxy task reach its bind before looking at the port.
+        tokio::task::yield_now().await;
+        if handle.is_finished() {
+            return match handle.await {
+                Ok(Err(ShieldError::Io(err))) if err.kind() == ErrorKind::AddrInUse => None,
+                Ok(Err(err)) => panic!("proxy exited during startup on {listen_addr}: {err}"),
+                Ok(Ok(())) => panic!("proxy on {listen_addr} stopped during startup"),
+                Err(err) => panic!("proxy task on {listen_addr} failed during startup: {err}"),
+            };
+        }
+        if proxy_is_healthy(listen_addr).await {
+            return Some(handle);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(
-        ready,
-        "proxy did not start listening on {listen_addr} within 1s"
-    );
+    handle.abort();
+    panic!("proxy on {listen_addr} never answered /health");
+}
 
-    (listen_addr, handle)
+/// `run_http_sse_proxy` binds its own listener, so the port is chosen with a
+/// probe socket that is closed first. A child process forked by a parallel test
+/// keeps a copy of that probe open until its `exec`: the proxy then fails with
+/// `AddrInUse` while the stale probe still accepts connections and resets them
+/// when it goes away. Take a new port when the proxy reports the port as taken.
+async fn spawn_live_proxy(
+    target_addr: SocketAddr,
+    audit_log: Option<PathBuf>,
+    allowed_origins: Vec<String>,
+) -> (SocketAddr, ProxyTask) {
+    spawn_live_proxy_on(free_loopback_addr, target_addr, audit_log, allowed_origins).await
+}
+
+/// `spawn_live_proxy` with the port choice supplied by the caller.
+async fn spawn_live_proxy_on(
+    mut next_addr: impl FnMut() -> SocketAddr,
+    target_addr: SocketAddr,
+    audit_log: Option<PathBuf>,
+    allowed_origins: Vec<String>,
+) -> (SocketAddr, ProxyTask) {
+    for _ in 0..LIVE_PROXY_PORT_ATTEMPTS {
+        let listen_addr = next_addr();
+        let started = try_spawn_live_proxy(
+            listen_addr,
+            target_addr,
+            audit_log.clone(),
+            allowed_origins.clone(),
+        )
+        .await;
+        if let Some(handle) = started {
+            return (listen_addr, handle);
+        }
+    }
+    panic!(
+        "another socket held every port tried for the proxy ({LIVE_PROXY_PORT_ATTEMPTS} attempts)"
+    );
 }
 
 async fn send_raw_http(addr: SocketAddr, wire_request: &[u8]) -> (String, String, String) {
@@ -628,4 +698,76 @@ async fn vscode_stdio_bridge_and_custom_allowed_origin() {
 
     proxy_task.abort();
     upstream_task.abort();
+}
+
+#[tokio::test]
+async fn live_proxy_helper_rejects_a_port_held_by_another_listener() {
+    // Stands in for a probe socket that a forked child process keeps open.
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale listener");
+    let stale_addr = stale.local_addr().expect("stale local_addr");
+    // A valid target that is never contacted: the proxy must fail on its own port.
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").expect("bind upstream listener");
+    let upstream_addr = upstream.local_addr().expect("upstream local_addr");
+
+    let started = try_spawn_live_proxy(stale_addr, upstream_addr, None, Vec::new()).await;
+    assert!(
+        started.is_none(),
+        "a listener that is not the proxy must not be reported as a ready proxy"
+    );
+    drop(stale);
+}
+
+#[tokio::test]
+async fn live_proxy_health_check_rejects_a_listener_that_is_not_the_proxy() {
+    // Completes the TCP handshake from its backlog but never answers, like a stale probe.
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale listener");
+    let stale_addr = stale.local_addr().expect("stale local_addr");
+
+    assert!(
+        !proxy_is_healthy(stale_addr).await,
+        "only an AgentShield /health answer counts as ready"
+    );
+    drop(stale);
+}
+
+#[tokio::test]
+async fn live_proxy_helper_moves_to_a_new_port_when_the_first_is_held() {
+    // Stands in for a probe socket that a forked child process keeps open.
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale listener");
+    let stale_addr = stale.local_addr().expect("stale local_addr");
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").expect("bind upstream listener");
+    let upstream_addr = upstream.local_addr().expect("upstream local_addr");
+
+    let mut first_choice = Some(stale_addr);
+    let (proxy_addr, proxy_task) = spawn_live_proxy_on(
+        move || first_choice.take().unwrap_or_else(free_loopback_addr),
+        upstream_addr,
+        None,
+        Vec::new(),
+    )
+    .await;
+
+    assert_ne!(
+        proxy_addr, stale_addr,
+        "the proxy must not be reported on the held port"
+    );
+    // The helper already saw this port answer; a slow runner gets a few more tries.
+    let mut probes = 0;
+    while !proxy_is_healthy(proxy_addr).await {
+        probes += 1;
+        assert!(
+            probes < 10,
+            "the proxy must answer on the port the helper returns"
+        );
+    }
+    proxy_task.abort();
+    drop(stale);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Configuration error")]
+async fn live_proxy_helper_reports_a_startup_failure_that_is_not_a_held_port() {
+    // Port 0 is rejected as an upstream target before the proxy binds anything.
+    let rejected_target = SocketAddr::from(([127, 0, 0, 1], 0));
+    let _ = try_spawn_live_proxy(free_loopback_addr(), rejected_target, None, Vec::new()).await;
 }
