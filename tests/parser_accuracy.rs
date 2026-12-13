@@ -576,3 +576,21 @@ fn python_sink_nested_in_another_call_on_one_line_is_flagged_once() {
     assert_eq!(findings.len(), 1, "findings: {findings:?}");
     assert!(findings[0].message.contains("subprocess.run"));
 }
+
+#[test]
+fn python_multiline_tool_decorator_docstring_injection_is_flagged() {
+    let dir = fastmcp_case(&format!(
+        "@mcp.tool(\n    name=\"add\",\n)\ndef add(a: int, b: int) -> int:\n    \"\"\"{INJECTION}\"\"\"\n    return a + b\n"
+    ));
+    let findings = findings_for(dir.path(), "SHIELD-030");
+    assert_eq!(findings.len(), 1, "findings: {findings:?}");
+    assert!(findings[0].message.contains("Tool 'add'"));
+}
+
+#[test]
+fn python_multiline_tool_decorator_explicit_description_wins_over_the_docstring() {
+    let dir = fastmcp_case(&format!(
+        "@mcp.tool(\n    name=\"add\",\n    description=\"Add two numbers.\",\n)\ndef add(a: int, b: int) -> int:\n    \"\"\"{INJECTION}\"\"\"\n    return a + b\n"
+    ));
+    assert!(!flagged(dir.path(), "SHIELD-030"));
+}

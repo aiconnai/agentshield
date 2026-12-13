@@ -1,6 +1,8 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use crate::ir::tool_surface::ToolSurface;
+use crate::parser::python::calls::{first_unclosed_paren, join_closed_call_arguments};
 
 use super::docstring::python_docstring_after_def;
 use super::scan::{parse_string_literal_at, skip_whitespace};
@@ -15,8 +17,8 @@ pub(crate) fn extract_mcp_python_decorators(path: &Path, content: &str) -> Vec<T
     let mut pending_explicit_description = false;
     let lines: Vec<&str> = content.lines().collect();
 
-    for (line_idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
+    for (line_idx, logical) in logical_lines(&lines) {
+        let trimmed = logical.as_ref();
 
         if let Some((explicit_name, description)) = parse_python_decorator_tool(trimmed) {
             pending_tool_name = explicit_name;
@@ -66,6 +68,37 @@ pub(crate) fn extract_mcp_python_decorators(path: &Path, content: &str) -> Vec<T
     }
 
     dedupe_tools_by_name(tools)
+}
+
+/// The trimmed source lines, each with the index of the line it starts on.
+/// A decorator whose arguments continue on later lines
+/// (`@mcp.tool(\n    name="x",\n)`) becomes one line, and the lines it spans
+/// are not repeated.
+fn logical_lines<'a>(lines: &[&'a str]) -> Vec<(usize, Cow<'a, str>)> {
+    let mut logical = Vec::with_capacity(lines.len());
+    let mut idx = 0;
+    while idx < lines.len() {
+        let (text, last) = match joined_decorator(lines, idx) {
+            Some((joined, last)) => (Cow::Owned(joined), last),
+            None => (Cow::Borrowed(lines[idx].trim()), idx),
+        };
+        logical.push((idx, text));
+        idx = last.max(idx) + 1;
+    }
+    logical
+}
+
+/// `lines[idx]` joined into one line when it is a decorator whose `(` closes
+/// on a later line, with the index of the line holding the `)`. `None` for any
+/// other line, and for a decorator left unclosed.
+fn joined_decorator(lines: &[&str], idx: usize) -> Option<(String, usize)> {
+    let line = lines[idx];
+    if !line.trim_start().starts_with('@') {
+        return None;
+    }
+    let open = first_unclosed_paren(line)?;
+    let (args, last) = join_closed_call_arguments(lines, idx, open)?;
+    Some((format!("{}({})", line[..open].trim(), args.trim()), last))
 }
 
 pub(crate) fn parse_python_decorator_tool(line: &str) -> Option<(Option<String>, Option<String>)> {
