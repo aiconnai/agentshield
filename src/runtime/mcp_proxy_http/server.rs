@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::forward::{ForwardRequest, forward_http_request, log_audit, send_http_response};
+use super::audit::{AuditFacts, blocked_facts, forwarded_facts};
+use super::forward::{
+    AuditRecord, ForwardRequest, forward_http_request, log_audit, send_http_response,
+};
 use super::response_redaction::plan_request;
 use super::types::{
     AtomicMetrics, HttpSseProxyConfig, MAX_HTTP_HEAD_BYTES, SessionRegistry, is_origin_allowed,
@@ -128,19 +131,18 @@ pub(crate) async fn handle_connection(
     };
     let headers = &head.headers;
     let session_id = header_values(headers, "mcp-session-id").last();
+    let audit = RequestAudit {
+        config: &config,
+        metrics: &metrics,
+        peer_addr: &peer_addr,
+        method,
+        path,
+        session_id,
+    };
 
     if headers.iter().any(|line| header_field(line).is_none()) {
         metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        log_audit(
-            &config.audit_log,
-            &peer_addr,
-            method,
-            path,
-            "rejected_malformed_header",
-            None,
-            None,
-            session_id,
-        );
+        audit.log("rejected_malformed_header");
         let res = send_http_response(
             &mut client_write,
             400,
@@ -155,16 +157,7 @@ pub(crate) async fn handle_connection(
 
     if header_values(headers, "transfer-encoding").next().is_some() {
         metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        log_audit(
-            &config.audit_log,
-            &peer_addr,
-            method,
-            path,
-            "rejected_transfer_encoding",
-            None,
-            None,
-            session_id,
-        );
+        audit.log("rejected_transfer_encoding");
         let res = send_http_response(
             &mut client_write,
             400,
@@ -179,16 +172,7 @@ pub(crate) async fn handle_connection(
 
     let Ok(parsed_content_length) = content_length(headers) else {
         metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        log_audit(
-            &config.audit_log,
-            &peer_addr,
-            method,
-            path,
-            "rejected_invalid_content_length",
-            None,
-            None,
-            session_id,
-        );
+        audit.log("rejected_invalid_content_length");
         let res = send_http_response(
             &mut client_write,
             400,
@@ -221,16 +205,7 @@ pub(crate) async fn handle_connection(
         .any(|origin| !is_origin_allowed(origin, &config.allowed_origins))
     {
         metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        log_audit(
-            &config.audit_log,
-            &peer_addr,
-            method,
-            path,
-            "rejected_origin",
-            None,
-            None,
-            session_id,
-        );
+        audit.log("rejected_origin");
         let res = send_http_response(
             &mut client_write,
             403,
@@ -247,16 +222,7 @@ pub(crate) async fn handle_connection(
     if let Some(sid) = session_id {
         if !is_valid_session_id(sid) {
             metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            log_audit(
-                &config.audit_log,
-                &peer_addr,
-                method,
-                path,
-                "rejected_invalid_session_id",
-                None,
-                None,
-                Some(sid),
-            );
+            audit.log("rejected_invalid_session_id");
             let res = send_http_response(
                 &mut client_write,
                 400,
@@ -277,16 +243,7 @@ pub(crate) async fn handle_connection(
     if method != "POST" {
         if !matches!(method, "GET" | "HEAD" | "DELETE" | "OPTIONS") {
             metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            log_audit(
-                &config.audit_log,
-                &peer_addr,
-                method,
-                path,
-                "rejected_method",
-                None,
-                None,
-                session_id,
-            );
+            audit.log("rejected_method");
             let res = send_http_response(
                 &mut client_write,
                 405,
@@ -301,16 +258,7 @@ pub(crate) async fn handle_connection(
 
         if content_length > 0 {
             metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            log_audit(
-                &config.audit_log,
-                &peer_addr,
-                method,
-                path,
-                "rejected_unexpected_body",
-                None,
-                None,
-                session_id,
-            );
+            audit.log("rejected_unexpected_body");
             let res = send_http_response(
                 &mut client_write,
                 400,
@@ -394,16 +342,7 @@ pub(crate) async fn handle_connection(
         // answered with a JSON-RPC parse error instead of being forwarded.
         let Ok(request) = serde_json::from_slice::<Value>(&body) else {
             metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            log_audit(
-                &config.audit_log,
-                &peer_addr,
-                method,
-                path,
-                "rejected_invalid_json",
-                None,
-                None,
-                session_id,
-            );
+            audit.log("rejected_invalid_json");
             let resp_body = serde_json::to_vec(&parse_error_response()).unwrap_or_default();
             return send_http_response(
                 &mut client_write,
@@ -424,21 +363,18 @@ pub(crate) async fn handle_connection(
                 Err(error) => (ProxyDecision::Block(error), None),
             }
         };
+        // Audit facts need the request, which is dropped below; compute them
+        // only when an audit log is configured.
+        let facts = config.audit_log.is_some().then(|| match &decision {
+            ProxyDecision::Block(error) => blocked_facts(&request, error, &config.policy),
+            forwarded => forwarded_facts(&request, forwarded, &config.policy),
+        });
         drop(request);
 
         match decision {
             ProxyDecision::Block(err_val) => {
                 metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-                log_audit(
-                    &config.audit_log,
-                    &peer_addr,
-                    method,
-                    path,
-                    "blocked",
-                    None,
-                    None,
-                    session_id,
-                );
+                audit.log_facts(facts.as_ref());
 
                 // A blocked batch of notifications has no response
                 // objects: acknowledge it without a body, as MCP
@@ -464,31 +400,9 @@ pub(crate) async fn handle_connection(
                 )
                 .await;
             }
-            ProxyDecision::Forward => {
+            ProxyDecision::Forward | ProxyDecision::ForwardSuppressed { .. } => {
                 metrics.allowed_requests.fetch_add(1, Ordering::Relaxed);
-                log_audit(
-                    &config.audit_log,
-                    &peer_addr,
-                    method,
-                    path,
-                    "allowed",
-                    None,
-                    None,
-                    session_id,
-                );
-            }
-            ProxyDecision::ForwardSuppressed { rule_id } => {
-                metrics.allowed_requests.fetch_add(1, Ordering::Relaxed);
-                log_audit(
-                    &config.audit_log,
-                    &peer_addr,
-                    method,
-                    path,
-                    "allowed_suppressed",
-                    Some(&rule_id),
-                    None,
-                    session_id,
-                );
+                audit.log_facts(facts.as_ref());
             }
         }
 
@@ -513,16 +427,7 @@ pub(crate) async fn handle_connection(
 
     // Forward bodyless GET/HEAD/DELETE/OPTIONS requests.
     if method == "DELETE" {
-        log_audit(
-            &config.audit_log,
-            &peer_addr,
-            method,
-            path,
-            "session_terminate",
-            None,
-            None,
-            session_id,
-        );
+        audit.log("session_terminate");
     }
     forward_http_request(
         &config.target_url,
@@ -540,6 +445,52 @@ pub(crate) async fn handle_connection(
         &mut client_write,
     )
     .await
+}
+
+/// The request-scoped part of an audit record, so call sites name only the
+/// decision (and, for tool calls, the facts derived from the request).
+struct RequestAudit<'a> {
+    config: &'a HttpSseProxyConfig,
+    metrics: &'a AtomicMetrics,
+    peer_addr: &'a SocketAddr,
+    method: &'a str,
+    path: &'a str,
+    session_id: Option<&'a str>,
+}
+
+impl RequestAudit<'_> {
+    /// Audit a request rejected or routed before any tool inspection.
+    fn log(&self, decision: &str) {
+        self.write(decision, None, None);
+    }
+
+    /// Audit a request inspected by the tool policy. `facts` is `Some` exactly
+    /// when an audit log is configured.
+    fn log_facts(&self, facts: Option<&AuditFacts>) {
+        if let Some(facts) = facts {
+            self.write(
+                facts.decision,
+                facts.rule_id.as_deref(),
+                facts.tool_name.as_deref(),
+            );
+        }
+    }
+
+    fn write(&self, decision: &str, rule_id: Option<&str>, tool_name: Option<&str>) {
+        log_audit(
+            &self.config.audit_log,
+            self.metrics,
+            AuditRecord {
+                client_addr: self.peer_addr,
+                method: self.method,
+                path: self.path,
+                decision,
+                rule_id,
+                tool_name,
+                session_id: self.session_id,
+            },
+        );
+    }
 }
 
 /// Drain up to `max_bytes` from `reader` with a short timeout after sending an

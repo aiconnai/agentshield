@@ -392,6 +392,13 @@ read, and parser runs. Use `--require-complete-coverage` in CI to turn
 unexpected gaps into scan errors. Rust callers can obtain this detail with
 `scan_with_coverage_details`.
 
+A code file that no adapter analyzes is reported as a `parser_unsupported` gap,
+for example a script in a language without a parser, or a `.js` file next to an
+OpenClaw `SKILL.md` or in a Cursor project, where the adapter does not parse
+scripts. A file that another adapter parses is not a gap. Data files,
+documents and images are not gaps. A `.cursor/mcp.json` that is not valid JSON
+(including JSON with comments) is reported as a `parser_failed` gap.
+
 Use `--status-file <path>` when a runner needs the scan outcome, exit code,
 and effective finding count as JSON alongside the report. Choose a new path
 for each invocation.

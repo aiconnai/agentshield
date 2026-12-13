@@ -31,6 +31,12 @@ pub(crate) fn classify_argument(
         return ArgumentSource::Literal(val);
     }
 
+    // `["git", "status"]` / `("git", "status")`: a sequence of string
+    // literals is as fixed as one literal.
+    if let Some(val) = literal_sequence(first_arg) {
+        return ArgumentSource::Literal(val);
+    }
+
     // f-string or format
     if first_arg.starts_with("f\"") || first_arg.starts_with("f'") || first_arg.contains(".format(")
     {
@@ -172,6 +178,64 @@ pub(crate) fn python_string_literal(arg: &str) -> Option<String> {
             return Some(value);
         }
     }
+}
+
+/// Elements of a list or tuple display (`[...]`, `(...)`) joined with spaces
+/// when every element is a string literal. `None` for an empty display, a
+/// non-literal element (names, f-strings, concatenation, `*args`, a
+/// comprehension), or text that merely starts with a bracket (`[a][0]`,
+/// `["a"] + extra`).
+fn literal_sequence(arg: &str) -> Option<String> {
+    let arg = arg.trim();
+    let close = match arg.chars().next()? {
+        '[' => ']',
+        '(' => ')',
+        _ => return None,
+    };
+    if !arg.ends_with(close) || matching_close(arg)? != arg.len() - 1 {
+        return None;
+    }
+    let inner = arg[1..arg.len() - 1].trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let elements = split_top_level_args(inner)
+        .into_iter()
+        .map(|piece| python_string_literal(piece.trim()))
+        .collect::<Option<Vec<_>>>()?;
+    Some(elements.join(" "))
+}
+
+/// Byte index of the bracket that closes the one `text` starts with, skipping
+/// string literals.
+fn matching_close(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in text.char_indices() {
+        if let Some(current) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == current {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(crate) use crate::parser::common::sanitized_label_for_var;

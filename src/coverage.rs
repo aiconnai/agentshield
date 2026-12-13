@@ -233,6 +233,9 @@ pub(crate) enum ParserOutcome {
 struct CoverageEvents {
     skipped: BTreeMap<(PathBuf, DetailedCoverageReason), Option<String>>,
     parser: BTreeMap<PathBuf, (ParserOutcome, &'static str)>,
+    /// Code files an adapter walked but chose not to analyze. A file another
+    /// adapter did analyze is not a gap, so these are resolved at snapshot time.
+    unanalyzed: BTreeMap<PathBuf, (&'static str, String)>,
     artifacts: BTreeSet<PathBuf>,
     load_work: ScanLoadWork,
 }
@@ -295,6 +298,25 @@ impl CoverageRecorder {
         }
     }
 
+    /// Record a code file that the calling adapter walked but does not analyze.
+    ///
+    /// Several adapters can match one tree, and another one may parse the same
+    /// file. The entry therefore becomes a `parser_unsupported` gap only if no
+    /// adapter recorded a parser outcome for the path by the time the coverage
+    /// is snapshotted.
+    pub(crate) fn record_unanalyzed(
+        &self,
+        path: &Path,
+        language: &'static str,
+        detail: impl Into<String>,
+    ) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events
+            .unanalyzed
+            .entry(path.to_path_buf())
+            .or_insert((language, detail.into()));
+    }
+
     pub(crate) fn record_walk(&self) {
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         events.load_work.walks += 1;
@@ -327,9 +349,21 @@ impl CoverageRecorder {
                 detail: detail.clone(),
             })
             .collect();
+        let mut parser_outcomes = events.parser.clone();
+        for (path, (language, detail)) in &events.unanalyzed {
+            if parser_outcomes.contains_key(path) {
+                continue;
+            }
+            parser_outcomes.insert(path.clone(), (ParserOutcome::Unsupported, *language));
+            skipped.push(DetailedCoverageEntry {
+                path: relative_display(&canonical_root, root, path),
+                reason: DetailedCoverageReason::ParserUnsupported,
+                detail: Some(detail.clone()),
+            });
+        }
         skipped.sort_by(|a, b| (&a.path, a.reason).cmp(&(&b.path, b.reason)));
         let mut parser = ParserCoverage::default();
-        for &(outcome, language) in events.parser.values() {
+        for &(outcome, language) in parser_outcomes.values() {
             match outcome {
                 ParserOutcome::Parsed => parser.parsed += 1,
                 ParserOutcome::Partial => parser.partial += 1,
@@ -366,5 +400,82 @@ fn relative_display(canonical_root: &Path, root: &Path, path: &Path) -> String {
         ".".to_owned()
     } else {
         parts.join("/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unanalyzed_file_becomes_a_parser_unsupported_gap() {
+        let recorder = CoverageRecorder::default();
+        let root = Path::new("/scan");
+        recorder.record_unanalyzed(&root.join("run.js"), "JavaScript", "not analyzed");
+
+        let coverage = recorder.snapshot_details(root);
+
+        assert_eq!(coverage.parser.unsupported, 1);
+        assert_eq!(
+            coverage.skipped,
+            vec![DetailedCoverageEntry {
+                path: "run.js".into(),
+                reason: DetailedCoverageReason::ParserUnsupported,
+                detail: Some("not analyzed".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn unanalyzed_file_that_another_adapter_parsed_is_not_a_gap() {
+        let recorder = CoverageRecorder::default();
+        let root = Path::new("/scan");
+        let path = root.join("server.ts");
+        recorder.record_unanalyzed(&path, "TypeScript", "not analyzed");
+        recorder.record_parser(&path, "TypeScript", ParserOutcome::Parsed, None);
+
+        let coverage = recorder.snapshot_details(root);
+
+        assert!(coverage.skipped.is_empty(), "{coverage:?}");
+        assert_eq!(coverage.parser.parsed, 1);
+        assert_eq!(coverage.parser.unsupported, 0);
+    }
+
+    #[test]
+    fn unanalyzed_file_that_another_adapter_failed_to_parse_keeps_the_failure() {
+        let recorder = CoverageRecorder::default();
+        let root = Path::new("/scan");
+        let path = root.join("server.ts");
+        recorder.record_unanalyzed(&path, "TypeScript", "not analyzed");
+        recorder.record_parser(
+            &path,
+            "TypeScript",
+            ParserOutcome::Failed,
+            Some("boom".into()),
+        );
+
+        let coverage = recorder.snapshot_details(root);
+
+        assert_eq!(coverage.skipped.len(), 1, "{coverage:?}");
+        assert_eq!(
+            coverage.skipped[0].reason,
+            DetailedCoverageReason::ParserFailed
+        );
+        assert_eq!(coverage.parser.failed, 1);
+        assert_eq!(coverage.parser.unsupported, 0);
+    }
+
+    #[test]
+    fn unanalyzed_file_is_reported_once_across_adapters() {
+        let recorder = CoverageRecorder::default();
+        let root = Path::new("/scan");
+        let path = root.join("run.js");
+        recorder.record_unanalyzed(&path, "JavaScript", "first adapter");
+        recorder.record_unanalyzed(&path, "JavaScript", "second adapter");
+
+        let coverage = recorder.snapshot_details(root);
+
+        assert_eq!(coverage.skipped.len(), 1, "{coverage:?}");
+        assert_eq!(coverage.parser.unsupported, 1);
     }
 }

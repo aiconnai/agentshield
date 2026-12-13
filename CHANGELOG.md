@@ -5,6 +5,28 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `DsseEnvelope::verify_with_keys` verifies a certification envelope against trusted Ed25519 public keys. It ignores signatures from other keys, rejects unsigned envelopes and treats `keyid` as an unauthenticated hint, as DSSE specifies.
+
+### Fixed
+
+- SHIELD-030 reads the docstring of a Python tool as its description when the decorator has no `description=`, as FastMCP does. Prompt injection in a tool docstring was previously not reported. An explicit description still takes precedence.
+- A list or tuple of string literals passed to `subprocess.run`, `call`, `check_call`, `check_output` or `Popen` is classified as a literal command, so `subprocess.run(["git", "status"])` no longer raises a Critical SHIELD-001. A list with any non-literal element stays tainted.
+- The Python parser reads the full arguments of a call whose first argument contains a nested call or a `)` inside a string. `open(os.path.expanduser(path), "a")` was recorded as a read because the mode argument was cut off.
+- OpenClaw, Hermes Agent and Cursor Rules record the code files they do not analyze as `parser_unsupported` coverage gaps, following the MCP adapter's policy, so `--require-complete-coverage` and `certify` no longer pass a skill whose scripts were never read. A file that another adapter analyzes is not a gap.
+- Cursor Rules records a `.cursor/mcp.json` that is not valid JSON as a `parser_failed` gap instead of dropping its servers silently.
+- Vercel AI SDK detection requires an `ai` or `@ai-sdk/*` dependency in `package.json`. A `package.json` that only mentions `"ai"`, for example in `keywords`, no longer selects the adapter.
+- The HTTP Guard audit log records `rule_id` and `tool_name` for blocked `tools/call` requests and `tool_name` for forwarded ones. Forwarded `warn` verdicts are recorded as `allowed_warned`. Failures to open or write the log are reported on stderr once per outage instead of being dropped, and the proxy keeps serving.
+- Attestations record the release version as `rules_version` instead of a fixed `"v0.5"`.
+- SARIF rules take `defaultConfiguration.level` from the rule's default severity instead of from its first finding. Each result keeps its own level.
+
+### Security
+
+- `DsseEnvelope::verify` and `verify_detailed` only check each signature against the key named by its own `keyid`, so a payload re-signed with another key passes them. Their docs and [CERTIFICATION.md](docs/CERTIFICATION.md) now say so and point to `verify_with_keys`, which requires a key obtained separately.
+
 ## [1.2.3] - 2026-12-12
 
 ### Added

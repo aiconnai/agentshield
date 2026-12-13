@@ -2,7 +2,8 @@ use std::io;
 use std::path::Path;
 
 use crate::adapter::walk::{
-    CheckedDir, EntryKind, read_source_file, record_io_error, source_walker_for,
+    CheckedDir, EntryKind, read_source_file, record_io_error, record_unanalyzed_code,
+    source_walker_for,
 };
 use crate::config::ScanPathFilter;
 use crate::ir::{Language, SourceFile};
@@ -119,6 +120,8 @@ fn collect_artifact_tree(
                 | Language::Markdown
         ) {
             push_source_file(root, path, filter, source_files, false);
+        } else {
+            record_unanalyzed_code(filter.coverage(), path, "Hermes");
         }
     }
 }

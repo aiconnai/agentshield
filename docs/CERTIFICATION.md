@@ -67,11 +67,16 @@ A `\` in a path is written as `\\` and a newline as `\n`. The file set is exactl
 
 Deliberate pruning, such as skipping dependency directories, leaves those paths outside the attested scope. If the scan records a coverage gap, such as a truncated read, an unreadable path, a walk-depth limit, or incomplete parsing, `certify` exits with code 2 before reading a signing key or writing an envelope. Run `agentshield scan . --format json` to inspect the coverage details.
 
-`v1` envelopes are not valid DSSE (standard verifiers reject their signatures) and their subject digest does not identify content. The library verifier (`DsseEnvelope::verify_detailed`) still verifies them and reports `VerifiedLegacy`. It accepts the legacy encoding only when the payload's `predicateType` is `v1`, so a `v2` envelope can never be verified with it. Re-run `agentshield certify` to produce a `v2` envelope.
+`v1` envelopes are not valid DSSE (standard verifiers reject their signatures) and their subject digest does not identify content. The library verifiers (`DsseEnvelope::verify_with_keys` and `DsseEnvelope::verify_detailed`) still verify them and report `VerifiedLegacy`. It accepts the legacy encoding only when the payload's `predicateType` is `v1`, so a `v2` envelope can never be verified with it. Re-run `agentshield certify` to produce a `v2` envelope.
 
 An unsigned envelope has no signatures. It can be archived, inspected, and passed between systems, but consumers must treat it as unauthenticated evidence.
 
-A signed envelope includes one or more Ed25519 signatures. Consumers can verify that the payload was signed by the corresponding key and detect payload tampering.
+A signed envelope includes one or more Ed25519 signatures. Each signature's `keyid` names the signer's public key, but it travels inside the envelope, so it proves nothing about who signed. To authenticate the signer and detect payload tampering, verify against a public key you obtained separately, such as one published with your releases:
+
+- In Rust, call `DsseEnvelope::verify_with_keys(&[expected_public_key])` with raw 32-byte Ed25519 public keys. A signature counts only if it verifies under one of them; signatures from other keys are ignored. It fails if the envelope is unsigned, if no signature verifies under a trusted key, or if a signature whose `keyid` names a trusted key does not verify. As the DSSE protocol specifies, `keyid` is only a hint: every signature is tried against every trusted key.
+- With a standard DSSE verifier, pin the expected public key in the same way.
+
+`DsseEnvelope::verify` and `DsseEnvelope::verify_detailed` only check that each signature matches the key named by its own `keyid`. Anyone can edit the payload, re-sign it with another key and pass those checks, so do not use them to decide whether to trust an attestation.
 
 ## CI usage pattern
 

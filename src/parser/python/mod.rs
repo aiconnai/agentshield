@@ -678,4 +678,117 @@ def touch_files(user_path, data):
             );
         }
     }
+
+    fn ops_of(code: &str) -> Vec<crate::ir::execution_surface::FileOperation> {
+        PythonParser
+            .parse_file(Path::new("test.py"), code)
+            .unwrap()
+            .file_operations
+    }
+
+    #[test]
+    fn open_with_nested_call_path_keeps_its_mode_argument() {
+        use crate::ir::execution_surface::FileOpType::{Read, Write};
+        let code = r#"
+import os
+def f():
+    open(os.path.expanduser("~/a"), "a")
+    open(os.path.expanduser("~/b"), mode="w")
+    open(os.path.expanduser("~/c"), "r+")
+    open(os.path.expanduser("~/d"), "x")
+    open(os.path.expanduser("~/e"), "r")
+    open(os.path.expanduser("~/f"))
+    open(os.path.join(base, "g"), encoding="utf-8")
+"#;
+        let ops: Vec<_> = ops_of(code).into_iter().map(|op| op.operation).collect();
+        assert_eq!(ops, vec![Write, Write, Write, Write, Read, Read, Read]);
+    }
+
+    #[test]
+    fn open_mode_survives_a_closing_paren_inside_a_string_path() {
+        use crate::ir::execution_surface::FileOpType::Write;
+        let ops = ops_of("def f():\n    open(\"/tmp/a)b\", \"w\")\n");
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].operation, Write);
+    }
+
+    #[test]
+    fn nested_call_arguments_do_not_change_the_path_classification() {
+        let ops = ops_of("def f(p):\n    open(os.path.expanduser(p), \"a\")\n");
+        assert_eq!(ops.len(), 1);
+        assert!(ops[0].path_arg.is_tainted());
+    }
+
+    fn command_arg_of(call: &str) -> ArgumentSource {
+        let code = format!("import subprocess\ndef f(user, extra):\n    {call}\n");
+        first_command(&code).command_arg
+    }
+
+    #[test]
+    fn literal_list_or_tuple_command_is_a_literal_for_every_process_function() {
+        for func in ["run", "call", "check_call", "check_output", "Popen"] {
+            let list = command_arg_of(&format!(
+                "subprocess.{func}([\"git\", \"status\"], capture_output=True, text=True)"
+            ));
+            assert!(
+                matches!(list, ArgumentSource::Literal(ref v) if v == "git status"),
+                "{func} list: {list:?}"
+            );
+            let tuple = command_arg_of(&format!("subprocess.{func}((\"git\", \"log\"))"));
+            assert!(
+                matches!(tuple, ArgumentSource::Literal(ref v) if v == "git log"),
+                "{func} tuple: {tuple:?}"
+            );
+            let keyword = command_arg_of(&format!("subprocess.{func}(args=[\"git\", \"diff\"])"));
+            assert!(
+                matches!(keyword, ArgumentSource::Literal(_)),
+                "{func} args=: {keyword:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn literal_list_accepts_trailing_comma_adjacent_literals_and_multiline() {
+        let trailing = command_arg_of("subprocess.run([\"git\", \"status\",])");
+        assert!(matches!(trailing, ArgumentSource::Literal(ref v) if v == "git status"));
+        let adjacent = command_arg_of("subprocess.run([\"git\", \"sta\" \"tus\"])");
+        assert!(matches!(adjacent, ArgumentSource::Literal(ref v) if v == "git status"));
+        let comma_in_literal = command_arg_of("subprocess.run([\"echo\", \"a, b\"])");
+        assert!(matches!(comma_in_literal, ArgumentSource::Literal(ref v) if v == "echo a, b"));
+
+        let code = "import subprocess\ndef f():\n    subprocess.run(\n        [\n            \"git\",\n            \"status\",\n        ],\n        check=True,\n    )\n";
+        assert!(matches!(
+            first_command(code).command_arg,
+            ArgumentSource::Literal(ref v) if v == "git status"
+        ));
+    }
+
+    #[test]
+    fn list_with_a_non_literal_element_stays_tainted() {
+        for call in [
+            "subprocess.run([\"git\", user])",
+            "subprocess.run([\"git\", f\"{user}\"])",
+            "subprocess.run([\"git\", \"-C\" + user])",
+            "subprocess.run([\"git\", *extra])",
+            "subprocess.run((\"git\", user))",
+            "subprocess.run([\"git\", os.environ[\"X\"]])",
+            "subprocess.run([\"git\", \"{}\".format(user)])",
+            "subprocess.run([c for c in extra])",
+            "subprocess.run(unknown_list)",
+            "subprocess.run([])",
+            "subprocess.run([\"git\"] + extra)",
+            "subprocess.run([\"git\", \"status\"][0])",
+        ] {
+            let arg = command_arg_of(call);
+            assert!(arg.is_tainted(), "{call} must stay tainted, got {arg:?}");
+        }
+        assert!(matches!(
+            command_arg_of("subprocess.run(unknown_list)"),
+            ArgumentSource::Unknown
+        ));
+        assert!(matches!(
+            command_arg_of("subprocess.run([\"git\", user])"),
+            ArgumentSource::Unknown
+        ));
+    }
 }

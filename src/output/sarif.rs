@@ -78,13 +78,16 @@ pub(crate) fn render_fingerprinted(
         .map(|finding| {
             let meta = meta_by_id.get(finding.rule_id.as_str()).copied();
             let owasp = meta.and_then(|m| m.owasp_mcp);
+            // The rule's default comes from its metadata; results carry their
+            // own level. Without metadata, fall back to the first finding.
+            let default_severity = meta.map_or(finding.severity, |m| m.default_severity);
 
             let mut rule = json!({
                 "id": finding.rule_id,
                 "name": finding.rule_name,
                 "shortDescription": { "text": finding.rule_name },
                 "defaultConfiguration": {
-                    "level": severity_to_sarif_level(finding.severity),
+                    "level": severity_to_sarif_level(default_severity),
                 },
             });
 
@@ -390,6 +393,38 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|t| t["id"] == "MCP05")
+        );
+    }
+
+    #[test]
+    fn rule_default_level_comes_from_rule_metadata_not_first_finding() {
+        let mut first = make_finding("SHIELD-003");
+        first.severity = Severity::Medium;
+        let second = make_finding("SHIELD-003");
+        let meta = make_meta("SHIELD-003", None);
+        let rendered =
+            render_with_metadata(&[first, second], "fixture", Path::new("."), &[meta]).unwrap();
+        let log: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let run = &log["runs"][0];
+
+        assert_eq!(
+            run["tool"]["driver"]["rules"][0]["defaultConfiguration"]["level"],
+            "error"
+        );
+        // Each result keeps the level of its own finding.
+        assert_eq!(run["results"][0]["level"], "warning");
+        assert_eq!(run["results"][1]["level"], "error");
+    }
+
+    #[test]
+    fn rule_default_level_falls_back_to_finding_without_metadata() {
+        let mut finding = make_finding("SHIELD-003");
+        finding.severity = Severity::Medium;
+        let rendered = render(&[finding], "fixture", Path::new(".")).unwrap();
+        let log: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(
+            log["runs"][0]["tool"]["driver"]["rules"][0]["defaultConfiguration"]["level"],
+            "warning"
         );
     }
 
