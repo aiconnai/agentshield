@@ -108,6 +108,9 @@ pub struct ScannerInfo {
     pub name: String,
     pub version: String,
     pub rule_count: usize,
+    /// Version of the built-in rule set. Built-in rules ship with the
+    /// binary, so this equals `version`. Releases up to 1.2.3 wrote a fixed
+    /// `"v0.5"` here.
     pub rules_version: String,
 }
 
@@ -567,7 +570,9 @@ pub fn build_attestation_with_fingerprints(
         name: "agentshield".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         rule_count,
-        rules_version: "v0.5".to_string(),
+        // Built-in rules ship with the binary, so the rule set version is the
+        // scanner version.
+        rules_version: env!("CARGO_PKG_VERSION").to_string(),
     };
 
     AttestationPayload {
@@ -780,6 +785,15 @@ mod tests {
         // Scanner info should be populated
         assert_eq!(payload.predicate.scanner.name, "agentshield");
         assert!(payload.predicate.scanner.rule_count > 0);
+    }
+
+    #[test]
+    fn rules_version_names_the_built_in_rule_set_of_this_release() {
+        let payload = build_attestation(Path::new("/project"), &[], &[], &[], None);
+        assert_eq!(
+            payload.predicate.scanner.rules_version,
+            env!("CARGO_PKG_VERSION")
+        );
     }
 
     fn fixed_payload() -> AttestationPayload {
