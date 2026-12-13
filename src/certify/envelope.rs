@@ -177,6 +177,80 @@ fn legacy_pae(payload_type: &str, payload_b64: &str) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
+// Signature verification helpers
+// ---------------------------------------------------------------------------
+
+/// Which encoding a valid signature covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignatureEncoding {
+    Standard,
+    Legacy,
+}
+
+impl DsseVerification {
+    fn from_legacy_flag(used_legacy: bool) -> Self {
+        if used_legacy {
+            Self::VerifiedLegacy
+        } else {
+            Self::Verified
+        }
+    }
+}
+
+/// The byte strings a signature over this envelope may cover.
+struct SignedMessages {
+    standard: Vec<u8>,
+    /// Present only for [`LEGACY_PREDICATE_TYPE`] payloads.
+    legacy: Option<Vec<u8>>,
+}
+
+impl SignedMessages {
+    /// Which encoding `signature` covers under `key`, if any.
+    fn check(
+        &self,
+        key: &ed25519_dalek::VerifyingKey,
+        signature: &ed25519_dalek::Signature,
+    ) -> Option<SignatureEncoding> {
+        use ed25519_dalek::Verifier;
+
+        if key.verify(&self.standard, signature).is_ok() {
+            return Some(SignatureEncoding::Standard);
+        }
+        self.legacy
+            .as_deref()
+            .filter(|legacy| key.verify(legacy, signature).is_ok())
+            .map(|_| SignatureEncoding::Legacy)
+    }
+}
+
+fn verifying_key(
+    key_bytes: &[u8; 32],
+) -> Result<ed25519_dalek::VerifyingKey, crate::error::ShieldError> {
+    ed25519_dalek::VerifyingKey::from_bytes(key_bytes)
+        .map_err(|e| crate::error::ShieldError::Internal(format!("Invalid verifying key: {}", e)))
+}
+
+fn decode_signature(
+    sig: &DsseSignature,
+) -> Result<ed25519_dalek::Signature, crate::error::ShieldError> {
+    use crate::error::ShieldError;
+
+    let sig_bytes = BASE64
+        .decode(&sig.sig)
+        .map_err(|e| ShieldError::Internal(format!("Invalid signature base64: {}", e)))?;
+    let sig_array: [u8; 64] = sig_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| ShieldError::Internal("Invalid signature length".to_string()))?;
+    Ok(ed25519_dalek::Signature::from_bytes(&sig_array))
+}
+
+/// Whether `keyid` is the hex encoding of one of `trusted_keys`.
+fn names_trusted_key(keyid: &str, trusted_keys: &[[u8; 32]]) -> bool {
+    hex::decode(keyid).is_ok_and(|bytes| trusted_keys.iter().any(|key| bytes == key))
+}
+
+// ---------------------------------------------------------------------------
 // DsseEnvelope implementation
 // ---------------------------------------------------------------------------
 
@@ -217,35 +291,38 @@ impl DsseEnvelope {
         Ok(())
     }
 
-    /// Verify all signatures in the envelope.
+    /// Check that every signature matches the key named by its own `keyid`.
     ///
     /// Returns `Ok(false)` if the envelope is unsigned and `Ok(true)` if every
     /// signature verifies (including legacy envelopes, see
     /// [`DsseEnvelope::verify_detailed`]). Returns `Err` if any signature is
     /// invalid.
+    ///
+    /// This is a self-consistency check, not proof of who signed: the
+    /// `keyid` travels inside the envelope, so anyone can re-sign an edited
+    /// payload with their own key and pass. Use
+    /// [`DsseEnvelope::verify_with_keys`] to require a trusted signer.
     pub fn verify(&self) -> Result<bool, crate::error::ShieldError> {
         Ok(self.verify_detailed()? != DsseVerification::Unsigned)
     }
 
-    /// Verify all signatures and report which PAE encoding they used.
+    /// Check every signature against the key named by its own `keyid` and
+    /// report which PAE encoding they used.
     ///
     /// Signatures are checked over the standard DSSE PAE of the raw payload.
     /// Only when the payload's `predicateType` is [`LEGACY_PREDICATE_TYPE`] is
     /// the legacy encoding accepted as a fallback.
+    ///
+    /// Like [`DsseEnvelope::verify`], this does not authenticate the signer.
+    /// Use [`DsseEnvelope::verify_with_keys`] for that.
     pub fn verify_detailed(&self) -> Result<DsseVerification, crate::error::ShieldError> {
         use crate::error::ShieldError;
-        use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
         if self.signatures.is_empty() {
             return Ok(DsseVerification::Unsigned);
         }
 
-        let body = self.payload_bytes()?;
-        let standard = pae(&self.payload_type, &body);
-        let legacy_allowed = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| value.get("predicateType")?.as_str().map(str::to_owned))
-            .is_some_and(|predicate| predicate == LEGACY_PREDICATE_TYPE);
+        let messages = self.signed_messages()?;
         let mut used_legacy = false;
 
         for sig in &self.signatures {
@@ -255,40 +332,100 @@ impl DsseEnvelope {
                 .as_slice()
                 .try_into()
                 .map_err(|_| ShieldError::Internal("Invalid key length".to_string()))?;
-            let verifying_key = VerifyingKey::from_bytes(&key_array)
-                .map_err(|e| ShieldError::Internal(format!("Invalid verifying key: {}", e)))?;
+            let verifying_key = verifying_key(&key_array)?;
 
-            let sig_bytes = BASE64
-                .decode(&sig.sig)
-                .map_err(|e| ShieldError::Internal(format!("Invalid signature base64: {}", e)))?;
-            let sig_array: [u8; 64] = sig_bytes
-                .as_slice()
-                .try_into()
-                .map_err(|_| ShieldError::Internal("Invalid signature length".to_string()))?;
-            let signature = Signature::from_bytes(&sig_array);
-
-            match verifying_key.verify(&standard, &signature) {
-                Ok(()) => {}
-                Err(error) => {
-                    let legacy_ok = legacy_allowed
-                        && verifying_key
-                            .verify(&legacy_pae(&self.payload_type, &self.payload), &signature)
-                            .is_ok();
-                    if !legacy_ok {
-                        return Err(ShieldError::Internal(format!(
-                            "Signature verification failed: {}",
-                            error
-                        )));
-                    }
-                    used_legacy = true;
+            match messages.check(&verifying_key, &decode_signature(sig)?) {
+                Some(SignatureEncoding::Standard) => {}
+                Some(SignatureEncoding::Legacy) => used_legacy = true,
+                None => {
+                    return Err(ShieldError::Internal(format!(
+                        "Signature verification failed for keyid {}",
+                        sig.keyid
+                    )));
                 }
             }
         }
 
-        Ok(if used_legacy {
-            DsseVerification::VerifiedLegacy
-        } else {
-            DsseVerification::Verified
+        Ok(DsseVerification::from_legacy_flag(used_legacy))
+    }
+
+    /// Verify the envelope against trusted Ed25519 public keys.
+    ///
+    /// Each entry of `trusted_keys` is a raw 32-byte Ed25519 public key. A
+    /// signature counts only if it verifies under one of them. As the DSSE
+    /// protocol specifies, `keyid` is an unauthenticated hint: every
+    /// signature is tried against every trusted key, and signatures from
+    /// other keys are ignored.
+    ///
+    /// Returns [`DsseVerification::Verified`] or
+    /// [`DsseVerification::VerifiedLegacy`] (never `Unsigned`). Returns `Err`
+    /// when `trusted_keys` is empty, a trusted key is not a valid Ed25519
+    /// point, the envelope is unsigned, a signature is malformed, a signature
+    /// whose `keyid` names a trusted key fails to verify, or no signature
+    /// verifies under a trusted key.
+    pub fn verify_with_keys(
+        &self,
+        trusted_keys: &[[u8; 32]],
+    ) -> Result<DsseVerification, crate::error::ShieldError> {
+        use crate::error::ShieldError;
+
+        if trusted_keys.is_empty() {
+            return Err(ShieldError::Internal(
+                "At least one trusted key is required to verify an envelope".to_string(),
+            ));
+        }
+        if self.signatures.is_empty() {
+            return Err(ShieldError::Internal(
+                "Envelope is unsigned; expected a signature from a trusted key".to_string(),
+            ));
+        }
+
+        let keys = trusted_keys
+            .iter()
+            .map(verifying_key)
+            .collect::<Result<Vec<_>, _>>()?;
+        let messages = self.signed_messages()?;
+        let mut accepted: Option<SignatureEncoding> = None;
+
+        for sig in &self.signatures {
+            let signature = decode_signature(sig)?;
+            match keys.iter().find_map(|key| messages.check(key, &signature)) {
+                Some(encoding) => {
+                    if accepted != Some(SignatureEncoding::Legacy) {
+                        accepted = Some(encoding);
+                    }
+                }
+                None if names_trusted_key(&sig.keyid, trusted_keys) => {
+                    return Err(ShieldError::Internal(format!(
+                        "Signature verification failed for trusted keyid {}",
+                        sig.keyid
+                    )));
+                }
+                None => {}
+            }
+        }
+
+        match accepted {
+            Some(encoding) => Ok(DsseVerification::from_legacy_flag(
+                encoding == SignatureEncoding::Legacy,
+            )),
+            None => Err(ShieldError::Internal(
+                "No signature verifies under a trusted key".to_string(),
+            )),
+        }
+    }
+
+    /// Messages a valid signature may cover: the standard DSSE PAE and, for
+    /// [`LEGACY_PREDICATE_TYPE`] payloads only, the legacy encoding.
+    fn signed_messages(&self) -> Result<SignedMessages, crate::error::ShieldError> {
+        let body = self.payload_bytes()?;
+        let legacy_allowed = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|value| value.get("predicateType")?.as_str().map(str::to_owned))
+            .is_some_and(|predicate| predicate == LEGACY_PREDICATE_TYPE);
+        Ok(SignedMessages {
+            standard: pae(&self.payload_type, &body),
+            legacy: legacy_allowed.then(|| legacy_pae(&self.payload_type, &self.payload)),
         })
     }
 
@@ -741,6 +878,121 @@ mod tests {
         let envelope = legacy_signed_envelope(PREDICATE_TYPE);
         let error = envelope.verify().expect_err("must not verify");
         assert!(error.to_string().contains("verification failed"), "{error}");
+    }
+
+    fn public_key(private_key: &[u8; 32]) -> [u8; 32] {
+        ed25519_dalek::SigningKey::from_bytes(private_key)
+            .verifying_key()
+            .to_bytes()
+    }
+
+    fn signed_envelope(private_key: &[u8; 32]) -> DsseEnvelope {
+        let mut envelope = DsseEnvelope::new(&fixed_payload()).expect("envelope");
+        envelope.sign(private_key).expect("sign");
+        envelope
+    }
+
+    const TRUSTED_KEY: [u8; 32] = [7u8; 32];
+    const OTHER_KEY: [u8; 32] = [8u8; 32];
+
+    #[test]
+    fn verify_with_keys_accepts_a_signature_from_the_expected_key() {
+        let envelope = signed_envelope(&TRUSTED_KEY);
+        assert_eq!(
+            envelope
+                .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+                .expect("trusted signature verifies"),
+            DsseVerification::Verified
+        );
+    }
+
+    #[test]
+    fn verify_with_keys_rejects_an_envelope_re_signed_with_another_key() {
+        // An attacker edits the payload and re-signs it with their own key.
+        // The self-describing keyid makes the self-consistency check pass,
+        // which is why callers need verify_with_keys.
+        let mut payload = fixed_payload();
+        payload.predicate.scanner.version = "forged".into();
+        let mut forged = DsseEnvelope::new(&payload).expect("envelope");
+        forged.sign(&OTHER_KEY).expect("sign");
+        assert_eq!(
+            forged.verify_detailed().expect("self-consistent"),
+            DsseVerification::Verified
+        );
+
+        let error = forged
+            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .expect_err("untrusted signer must be rejected");
+        assert!(error.to_string().contains("trusted key"), "{error}");
+    }
+
+    #[test]
+    fn verify_with_keys_rejects_a_tampered_payload_signed_by_the_expected_key() {
+        let mut envelope = signed_envelope(&TRUSTED_KEY);
+        let mut payload = fixed_payload();
+        payload.predicate.scanner.version = "tampered".into();
+        envelope.payload = BASE64.encode(serde_json::to_vec(&payload).expect("serialize"));
+
+        let error = envelope
+            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .expect_err("tampered payload must be rejected");
+        assert!(error.to_string().contains("verification failed"), "{error}");
+    }
+
+    #[test]
+    fn verify_with_keys_rejects_an_unsigned_envelope() {
+        let envelope = DsseEnvelope::new(&fixed_payload()).expect("envelope");
+        let error = envelope
+            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .expect_err("unsigned envelope must be rejected");
+        assert!(error.to_string().contains("unsigned"), "{error}");
+    }
+
+    #[test]
+    fn verify_with_keys_requires_at_least_one_trusted_key() {
+        let envelope = signed_envelope(&TRUSTED_KEY);
+        let error = envelope
+            .verify_with_keys(&[])
+            .expect_err("no trusted keys must be rejected");
+        assert!(error.to_string().contains("trusted key"), "{error}");
+    }
+
+    #[test]
+    fn verify_with_keys_ignores_signatures_from_untrusted_keys() {
+        let mut envelope = signed_envelope(&OTHER_KEY);
+        envelope.sign(&TRUSTED_KEY).expect("sign");
+        assert_eq!(
+            envelope
+                .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+                .expect("trusted signature verifies"),
+            DsseVerification::Verified
+        );
+    }
+
+    #[test]
+    fn verify_with_keys_treats_the_keyid_as_an_unauthenticated_hint() {
+        let mut envelope = signed_envelope(&TRUSTED_KEY);
+        envelope.signatures[0].keyid = String::new();
+        assert_eq!(
+            envelope
+                .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+                .expect("signature verifies without a keyid"),
+            DsseVerification::Verified
+        );
+    }
+
+    #[test]
+    fn verify_with_keys_reports_legacy_envelopes_and_rejects_legacy_v2() {
+        let signer = public_key(&[9u8; 32]);
+        assert_eq!(
+            legacy_signed_envelope(LEGACY_PREDICATE_TYPE)
+                .verify_with_keys(&[signer])
+                .expect("legacy verifies"),
+            DsseVerification::VerifiedLegacy
+        );
+        legacy_signed_envelope(PREDICATE_TYPE)
+            .verify_with_keys(&[signer])
+            .expect_err("legacy encoding is never accepted for v2");
     }
 
     #[test]
