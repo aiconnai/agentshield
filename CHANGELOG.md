@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SHIELD-030 reads the docstring of a Python tool as its description when the decorator has no `description=`, as FastMCP does. Prompt injection in a tool docstring was previously not reported. An explicit description still takes precedence.
 - A list or tuple of string literals passed to `subprocess.run`, `call`, `check_call`, `check_output` or `Popen` is classified as a literal command, so `subprocess.run(["git", "status"])` no longer raises a Critical SHIELD-001. A list with any non-literal element stays tainted.
 - The Python parser reads the full arguments of a call whose first argument contains a nested call or a `)` inside a string. `open(os.path.expanduser(path), "a")` was recorded as a read because the mode argument was cut off.
+- OpenClaw, Hermes Agent and Cursor Rules record the code files they do not analyze as `parser_unsupported` coverage gaps, following the MCP adapter's policy, so `--require-complete-coverage` and `certify` no longer pass a skill whose scripts were never read. A file that another adapter analyzes is not a gap.
+- Cursor Rules records a `.cursor/mcp.json` that is not valid JSON as a `parser_failed` gap instead of dropping its servers silently.
+- Vercel AI SDK detection requires an `ai` or `@ai-sdk/*` dependency in `package.json`. A `package.json` that only mentions `"ai"`, for example in `keywords`, no longer selects the adapter.
 
 ### Security
 

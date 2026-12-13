@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::adapter::walk::{
-    CheckedDir, DetectionRoot, EntryKind, read_source_file, source_walker_for,
+    CheckedDir, DetectionRoot, EntryKind, read_source_file, record_unanalyzed_code,
+    source_walker_for,
 };
 use crate::config::ScanPathFilter;
 use crate::error::Result;
@@ -98,6 +99,8 @@ fn collect_skill_source_files(
             language,
             Language::Python | Language::Shell | Language::Markdown
         ) {
+            // Not read, so say so instead of hiding the file from the report.
+            record_unanalyzed_code(filter.coverage(), path, "OpenClaw");
             continue;
         }
 

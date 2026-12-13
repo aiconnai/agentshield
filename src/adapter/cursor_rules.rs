@@ -10,13 +10,16 @@ use std::path::Path;
 
 use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::config::ScanPathFilter;
+use crate::coverage::ParserOutcome;
 use crate::error::Result;
 use crate::ir::execution_surface::{CommandInvocation, EnvAccess, ExecutionSurface};
 use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
 
-use super::walk::{CheckedDir, DetectionRoot, read_source_file};
+use super::walk::{
+    CheckedDir, DetectionRoot, read_source_file, record_unanalyzed_code, source_walker_for,
+};
 
 /// Cursor Rules adapter.
 ///
@@ -81,11 +84,29 @@ impl super::Adapter for CursorRulesAdapter {
                 filter.coverage(),
                 true,
             ) {
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&sf.content) {
-                    parse_mcp_servers(&value, &mcp_json_path, &mut tools, &mut execution);
+                match serde_json::from_str::<serde_json::Value>(&sf.content) {
+                    Ok(value) => {
+                        parse_mcp_servers(&value, &mcp_json_path, &mut tools, &mut execution);
+                    }
+                    Err(error) => {
+                        // The servers in this file were not analyzed. Do not
+                        // let that look like a project with no servers.
+                        filter.coverage().record_parser(
+                            &mcp_json_path,
+                            "JSON",
+                            ParserOutcome::Failed,
+                            Some(format!("invalid JSON: {error}")),
+                        );
+                    }
                 }
                 source_files.push(sf);
             }
+        }
+
+        // This adapter reads only the two files above. Code elsewhere in the
+        // project is not analyzed here, so report it rather than hide it.
+        for entry in source_walker_for(&directory, directory.path(), filter) {
+            record_unanalyzed_code(filter.coverage(), entry.path(), "Cursor Rules");
         }
 
         let dependencies = super::mcp::parse_dependencies(root, filter);

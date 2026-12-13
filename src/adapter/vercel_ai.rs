@@ -42,11 +42,7 @@ impl super::Adapter for VercelAiAdapter {
         };
         let package_json = root.join("package.json");
         if let Some(content) = directory.read(&package_json) {
-            if content.contains("\"ai\"")
-                || content.contains("@ai-sdk/")
-                || content.contains("\"@ai-sdk/openai\"")
-                || content.contains("\"@ai-sdk/anthropic\"")
-            {
+            if declares_ai_sdk_dependency(&content) {
                 return true;
             }
         }
@@ -97,6 +93,29 @@ impl super::Adapter for VercelAiAdapter {
             Some(extract_vercel_ai_tools_from_source),
         )
     }
+}
+
+/// Dependency sections of `package.json` that name a package this project uses.
+const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "devDependencies", "peerDependencies"];
+
+/// True when `package.json` depends on `ai` or an `@ai-sdk/*` package.
+///
+/// The names are matched as dependency keys, not as text, so `"keywords":
+/// ["ai"]`, a package called `ai` or a script named `ai` do not count.
+fn declares_ai_sdk_dependency(package_json: &str) -> bool {
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(package_json) else {
+        return false;
+    };
+    DEPENDENCY_SECTIONS.iter().any(|section| {
+        manifest
+            .get(section)
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|dependencies| {
+                dependencies
+                    .keys()
+                    .any(|name| name == "ai" || name.starts_with("@ai-sdk/"))
+            })
+    })
 }
 
 pub(crate) fn extract_vercel_ai_tools_from_source(path: &Path, content: &str) -> Vec<ToolSurface> {
@@ -156,6 +175,52 @@ mod tests {
 
         let adapter = VercelAiAdapter;
         assert!(adapter.detect(dir.path()));
+    }
+
+    fn detects_package_json(content: &str) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), content).unwrap();
+        VercelAiAdapter.detect(dir.path())
+    }
+
+    #[test]
+    fn detects_ai_sdk_in_every_dependency_section() {
+        for section in ["dependencies", "devDependencies", "peerDependencies"] {
+            for package in [
+                "ai",
+                "@ai-sdk/openai",
+                "@ai-sdk/anthropic",
+                "@ai-sdk/google",
+            ] {
+                let manifest = format!(r#"{{"{section}": {{"{package}": "^1.0.0"}}}}"#);
+                assert!(detects_package_json(&manifest), "{manifest}");
+            }
+        }
+    }
+
+    #[test]
+    fn ai_keyword_alone_does_not_detect_vercel_ai() {
+        assert!(!detects_package_json(
+            r#"{"name": "x", "keywords": ["ai"]}"#
+        ));
+    }
+
+    #[test]
+    fn ai_name_script_or_unrelated_dependency_does_not_detect_vercel_ai() {
+        for manifest in [
+            r#"{"name": "ai"}"#,
+            r#"{"scripts": {"ai": "node ai.js"}}"#,
+            r#"{"dependencies": {"openai": "^4.0.0"}}"#,
+            r#"{"dependencies": {"left-pad": "1.0.0"}, "description": "\"ai\" helper"}"#,
+            r#"{"keywords": ["@ai-sdk/openai"], "dependencies": {"openai": "^4.0.0"}}"#,
+        ] {
+            assert!(!detects_package_json(manifest), "{manifest}");
+        }
+    }
+
+    #[test]
+    fn unparsable_package_json_does_not_detect_vercel_ai() {
+        assert!(!detects_package_json(r#"{"dependencies": {"ai": "#));
     }
 
     #[test]

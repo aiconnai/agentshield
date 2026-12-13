@@ -22,7 +22,7 @@ use std::path::Path;
 use sha2::Digest;
 
 use crate::config::ScanPathFilter;
-use crate::coverage::{CoverageRecorder, DetailedCoverageReason};
+use crate::coverage::{CoverageRecorder, DetailedCoverageReason, ParserOutcome};
 use crate::ir::{Language, SourceFile};
 use crate::semantics::{is_test_directory_in, is_test_file_in};
 
@@ -584,6 +584,56 @@ pub(super) fn code_language(language: Language) -> Option<&'static str> {
         Language::JavaScript => Some("JavaScript"),
         Language::Shell => Some("Shell"),
         _ => None,
+    }
+}
+
+/// Languages that are code but have no parser. Mirrors the list the MCP
+/// inventory uses in `inventory.rs`; keep the two in step.
+fn unsupported_code_language(extension: &str) -> Option<&'static str> {
+    match extension.to_ascii_lowercase().as_str() {
+        "c" | "h" => Some("C"),
+        "cc" | "cpp" | "cxx" | "hpp" => Some("C++"),
+        "cs" => Some("C#"),
+        "go" => Some("Go"),
+        "java" => Some("Java"),
+        "kt" | "kts" => Some("Kotlin"),
+        "lua" => Some("Lua"),
+        "php" => Some("PHP"),
+        "rb" => Some("Ruby"),
+        "rs" => Some("Rust"),
+        "swift" => Some("Swift"),
+        _ => None,
+    }
+}
+
+/// Report a file an adapter walked but does not analyze, when it is code.
+///
+/// This is the policy the MCP inventory applies: a source file in a language
+/// without a parser is a `parser_unsupported` gap, while data files, documents
+/// and images are not gaps. A code file in a language that has a parser but
+/// that this adapter does not read is recorded as unanalyzed; it stays a gap
+/// only if no other adapter parses the same path.
+pub(super) fn record_unanalyzed_code(coverage: &CoverageRecorder, path: &Path, adapter: &str) {
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy())
+        .unwrap_or_default();
+    let language = Language::from_extension(&extension);
+    if let Some(name) = code_language(language) {
+        coverage.record_unanalyzed(
+            path,
+            name,
+            format!("the {adapter} adapter does not analyze {name} files"),
+        );
+    } else if language == Language::Unknown {
+        if let Some(name) = unsupported_code_language(&extension) {
+            coverage.record_parser(
+                path,
+                name,
+                ParserOutcome::Unsupported,
+                Some("no code parser is available".into()),
+            );
+        }
     }
 }
 
