@@ -1,6 +1,6 @@
 # AgentShield architecture contracts
 
-These contracts cover the transport masking update on top of [33587dd](https://github.com/aiconnai/agentshield/commit/33587dd65e951df8cf9aa00139d44477f1242536) during preparation for v1.2.2. The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
+These contracts describe AgentShield v1.2.2 at [17ad5c5](https://github.com/aiconnai/agentshield/commit/17ad5c5498a1ffd4c5d93f7d47b5243350f3e566). The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
 
 ## 1. Execution outcomes and exit codes
 
@@ -15,7 +15,7 @@ The CLI translates command results into process exit codes. A policy decision, a
 | `discover` | `agentshield.discovery/v1` emitted (soft profile warnings allowed) | — | Explicit `--root` open failure or Unix path-gate error | — | — |
 | `doctor` | Diagnostics report emitted (incl. `target_config_trust_note`) | — | Config load failure (`--config`) | — | — |
 | `init` / `ci install` | Artifact written cleanly | Overwrite refused without `--force` | Config / IO error | — | — |
-| `rules` | Rules listed cleanly | — | Strict `--rules-dir` missing / non-directory / invalid rule | — | — |
+| `list-rules` | Rules listed cleanly | — | Strict `--rules-dir` missing / non-directory / invalid rule | — | — |
 | `guard` (`--stdin` / `--mcp-proxy` / `--listen --target`) | `allow` / `warn` / clean HTTP SIGINT shutdown | — | `GuardMode` conflict/incomplete flags (`exit 2`), or `--listen --target` without `runtime` feature | `GUARD_BLOCK_EXIT` (`--stdin` block or invalid/oversized input; `--mcp-proxy` shutdown after any block) | `run_transport` forwards unblocked child exit code |
 | `wrap` | — | — | Policy load / override merge / listener bind error | — | Propagates wrapped child exit code |
 
@@ -56,7 +56,7 @@ A scoped [fix](../../../src/fix/mod.rs) rechecks the canonical path and original
   - Ignored-policy notices go **strictly to `stderr`** (never injected into JSON, SARIF, or HTML report files).
   - `doctor` (`src/doctor.rs`) exposes additive `target_config_trusted_by_default` and `target_config_trust_note` (printed as `Trust notice:` on console) so operators see beforehand whether an external `.agentshield.toml` would be ignored.
 - **Custom rules contract:**
-  - **Explicit paths** (`--rules-dir`, `[rules].custom_dir`, and `agentshield rules --rules-dir`): loaded via `load_custom_rules_from_dir_strict` / `RuleEngine::load_custom_rules_from_strict` — fails closed with `ShieldError::Config` (`exit 2`) if missing, not a directory, unreadable, or containing invalid YAML/JSON/regex.
+  - **Explicit paths** (`--rules-dir`, `[rules].custom_dir`, and `agentshield list-rules --rules-dir`): loaded via `load_custom_rules_from_dir_strict` / `RuleEngine::load_custom_rules_from_strict` — fails closed with `ShieldError::Config` (`exit 2`) if missing, not a directory, unreadable, or containing invalid YAML/JSON/regex.
   - **Implicit target path** (`.agentshield/rules/` when trusted): loaded deterministically (sorted filenames) via `load_custom_rules_from_dir`; missing directories return empty, and invalid sibling files emit `tracing::warn!` while preserving valid rules.
 - **NoAdapter precedence:** `scan` evaluates adapter detection (`ShieldError::NoAdapter`) before opening `--baseline`.
 
@@ -85,7 +85,7 @@ A scoped [fix](../../../src/fix/mod.rs) rechecks the canonical path and original
   - `--mcp-proxy`: stdio JSON-RPC bridge; blocked `tools/call` returns JSON-RPC error `-32001` without forwarding, redacts downstream stdout secrets, and returns exit `3` at shutdown if any block occurred.
   - `--listen --target`: the proxy validates the HTTP origin before binding and preserves its authority, including a non-default port. It enforces RFC 9112 request framing, checks `Origin` and `Mcp-Session-Id`, and redacts SSE `data:` frames. Connection and stream limits reserve capacity for ordinary requests during SSE traffic.
 
-The [shared line redactor](../../../src/runtime/redaction/transport.rs) inspects decoded strings in complete JSON lines from downstream stdio and SSE `data:` fields. It rewrites only affected tokens. Each SSE field is checked independently, including when a single field spans HTTP chunks. Plain text retains the text redactor.
+The [shared line redactor](../../../src/runtime/redaction/transport.rs) inspects decoded strings in complete JSON lines from downstream stdio and SSE `data:` fields. It rewrites only affected tokens. Each SSE field is checked independently, including when a single field spans HTTP chunks. The reader recognizes an initial UTF-8 BOM and CR, LF or CRLF line endings. Plain text retains the text redactor.
 
 ### HTTP response masking pilot
 
@@ -102,7 +102,7 @@ The [loopback E2E](../../../tests/guard_http_chaining.rs) verifies exact text re
 
 ## 5. Egress Wrapper Engine (`src/egress/proxy.rs`)
 
-- **Cross-process policy handoff:** Static scan `--emit-egress-policy` writes `DataStore_EgressPolicy` TOML; `wrap` loads it independently and intersects `--override` rules (`HTTP(S)_PROXY` set on child, `ALL_PROXY` / `NO_PROXY` stripped).
+- **Cross-process policy handoff:** `scan --emit-egress-policy` writes the policy as TOML. A separate `wrap` invocation loads it and can restrict it further with `--override-policy`. The [child environment](../../../src/egress/proxy.rs) sets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` and clears `NO_PROXY`, including lowercase variants. Only traffic sent through the proxy is subject to its policy.
 - **Hardened HTTP framing & tunnel pinning:**
   - Incremental header read up to `MAX_HEADER_BYTES = 8192` with `10s` read timeout (`408` / `431` / `400`).
   - `Transfer-Encoding` rejected (`501`), strict `Content-Length <= 10 MiB` (`413`), and `Connection: close` rewriting preventing keep-alive smuggling.
@@ -122,4 +122,4 @@ The [loopback E2E](../../../tests/guard_http_chaining.rs) verifies exact text re
 
 ### BPMN Traceability
 
-The [CI job](../../../.github/workflows/ci.yml) validates 18 controls against the v1.2.2 working model. The [checker](../../../.github/scripts/check-bpmn-traceability.py) resolves IDs and anchors and groups 48 distinct tests by Cargo target. CI runs exact names with all features and requires one passing result per target and name. Missing, ignored, failed or duplicate results fail the check. A shared test may support multiple controls. The checker includes both the main test lists and any separate `published_test` entry. The [checker tests](../../../.github/scripts/test_bpmn_traceability.py) guard against removed controls and empty evidence. Human review still checks the correspondence between assertions and prose.
+The [CI job](../../../.github/workflows/ci.yml) checks 21 controls against the v1.2.2 model. The [checker](../../../.github/scripts/check-bpmn-traceability.py) resolves IDs and anchors and groups 63 distinct tests across 17 Cargo targets. CI runs exact names with all features and requires one passing result per target and name. Missing, ignored, failed or duplicate results fail the check. A shared test may support multiple controls. The checker includes both the main test lists and any separate `published_test` entry. The [checker tests](../../../.github/scripts/test_bpmn_traceability.py) guard against removed controls and empty evidence. Human review still checks the correspondence between assertions and prose.

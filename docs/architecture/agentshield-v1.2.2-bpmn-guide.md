@@ -1,14 +1,25 @@
-# AgentShield v1.2.2 — processos AS-IS em preparação
+# AgentShield v1.2.2 — mapa de processos
 
-O [BPMN editável](agentshield-v1.2.2-processes.bpmn) descreve o código em `33587dd65e951df8cf9aa00139d44477f1242536`. Abra o arquivo completo em um visualizador BPMN 2.0 e selecione o diagrama pelo nome. Os processos são descritivos e usam `isExecutable="false"`. Os ramos rotulados representam as condições observadas no código.
+[Ver a visão geral em SVG](agentshield-v1.2.2-overview.svg) · [Abrir o modelo BPMN 2.0](agentshield-v1.2.2-processes.bpmn) · [Consultar a matriz de testes](agentshield-v1.2.2-source-map.json)
 
-O controle `AS-MCP-003` também inclui a correção posterior do mascaramento de strings JSON em stdio e SSE. O [snapshot da v1.2.1](agentshield-v1.2.1-bpmn-guide.md) permanece disponível. Os [contratos](to-be/CONTRACTS.md) distinguem o resultado da política, a gravação do status e a entrega da resposta.
+Comece por **Visão geral — comandos do AgentShield**. O primeiro losango da [CLI](../../src/bin/cli.rs) direciona o comando para uma das oito chamadas. O segundo reúne os caminhos antes do retorno. Projeto, Código e Execução identificam as áreas nos rótulos das setas. As atividades com **+** têm um diagrama de detalhe.
+
+![Mapa da CLI com os comandos de projeto, análise de código e execução](agentshield-v1.2.2-overview.svg)
+
+O arquivo reúne **21 diagramas** na revisão [17ad5c5](https://github.com/aiconnai/agentshield/commit/17ad5c5498a1ffd4c5d93f7d47b5243350f3e566). Os processos são descritivos e usam `isExecutable="false"`. Em um editor com suporte a múltiplos diagramas, selecione a vista pelo nome. O atributo `calledElement` identifica o processo chamado. Os subprocessos `Scan_Core` e `Proxy_Message` têm vistas próprias.
+
+Para acompanhar um resultado do scanner, abra **Scan — comando e status** e depois **Scan — análise, política e saída**. Para acompanhar uma chamada MCP, passe por **Guard — seleção do modo de execução**, **ciclo de vida do proxy MCP**, **decisão para uma mensagem ou lote** e **entrega da resposta por transporte**. Os fluxos da GitHub Action, da CI e da distribuição têm entradas independentes.
+
+Os [contratos](to-be/CONTRACTS.md) detalham o resultado da política, a gravação do status e a entrega da resposta. A [versão anterior](agentshield-v1.2.1-bpmn-guide.md) continua disponível.
 
 ## Mapa de capacidades
 
 | Capacidade | Entrada | Diagramas |
 | --- | --- | --- |
+| Consultas | `discover`, `doctor`, `list-rules` e `list-suppressions` | **Projeto — consultas e diagnóstico** |
+| Preparação | `init`, `ci install` e `quickstart` | **Projeto — configuração e instalação da CI**, **Quickstart — primeira análise** |
 | Análise estática | CLI `scan`. GitHub Action, VS Code e SDK Python invocam a CLI e processam suas saídas | **Scan — comando e status**, **Scan — análise, política e saída**, **GitHub Action — classificação do scan** |
+| Seleção de modo | `guard` e suas opções de transporte | **Guard — seleção do modo de execução** |
 | Avaliação pontual | Evento JSON em `guard --stdin` | **Guard — avaliação pontual por stdin** |
 | Proteção contínua | Proxy MCP stdio ou HTTP | **Guard — ciclo de vida do proxy MCP**, **Guard — decisão para uma mensagem ou lote**, **Guard — entrega da resposta por transporte** |
 | Política de saída | Processo filho iniciado via `wrap` | **Wrap — política de saída e processo filho** |
@@ -18,27 +29,33 @@ O controle `AS-MCP-003` também inclui a correção posterior do mascaramento de
 
 A Action chama o scanner, verifica as saídas e pode entregar SARIF. O VS Code transforma o relatório JSON em diagnósticos e oferece ações sobre achados. O SDK Python chama o binário e converte o resultado em `ScanReport`. Fontes [Action](../../action.yml), [VS Code](../../vscode/src/scanner.ts) e [Python](../../python/agentshield/__init__.py).
 
-O [checklist de release](../RELEASE_CHECKLIST.md) cobre crates.io, Homebrew, verificações pós-publicação e outras etapas operacionais. O modelo apresenta os workflows de distribuição separadamente porque cada execução tem gatilho e resultado próprios. Comandos auxiliares e operações fora desses fluxos estão fora do escopo deste recorte.
+O [checklist de release](../RELEASE_CHECKLIST.md) cobre crates.io, Homebrew, verificações pós-publicação e outras etapas operacionais. O modelo apresenta os workflows de distribuição separadamente porque cada execução tem gatilho e resultado próprios.
 
-O [workflow Python](../../.github/workflows/python.yml) testa o pacote antes de gerar os cinco wheels e o sdist. Uma execução manual com `publish=false` permite conferir os artefatos na CI. A publicação no PyPI exige uma execução manual com `publish=true` ou um push de tag `v*` com `PYPI_PUBLISH=true`. O [workflow da extensão](../../.github/workflows/vscode.yml) reutiliza o VSIX testado e publica no Marketplace via OIDC.
+No [workflow Python](../../.github/workflows/python.yml), a falha dos testes impede a geração de pacotes. Com testes aprovados, o fluxo termina sem build em pull requests e pushes na branch principal. Tags `v*` e execuções manuais geram os cinco wheels e o sdist. Uma execução manual com `publish=false` permite conferir os artefatos na CI. A publicação no PyPI exige uma execução manual com `publish=true` ou um push de tag `v*` com `PYPI_PUBLISH=true`. O [workflow da extensão](../../.github/workflows/vscode.yml) reutiliza o VSIX testado e publica no Marketplace via OIDC.
 
 ## Contratos observados
+
+Na [preparação do projeto](../../src/bin/cli/setup.rs), `init` e `ci install` recusam a sobrescrita de um arquivo existente sem `--force` e retornam `1`. O `quickstart` preserva a configuração existente nesse caso e continua para a análise. Com um relatório, retorna `0` se a política aprovar e `1` se reprovar. Se nenhum adaptador se aplicar, mostra `INCONCLUSIVE` e retorna `0`. O mesmo resultado inconclusivo em `scan` retorna `2`.
+
+O [inventário local](../../src/bin/cli/discover.rs) identifica configurações de clientes sem executar o scanner. O [diagnóstico](../../src/doctor.rs) mostra os adaptadores e a confiança da configuração. As demais consultas listam [regras](../../src/bin/cli/rules.rs) e [supressões](../../src/bin/cli/reporting.rs).
 
 | Operação | Resultado e evidência |
 | --- | --- |
 | `scan` | `passed` usa código `0`, `failed_policy` usa `1`, e `no_adapter` e `scan_error` usam `2`. A ausência confirmada de adaptador exige que a detecção e o carregamento de adaptadores não tenham falhado. O veredito inicial pode ser recalculado após o filtro de baseline. A cobertura obrigatória interrompe o scan antes da saída normal quando há lacunas. |
 | `scan --status-file` | Grava e sincroniza um temporário no diretório de destino. `persist_noclobber` protege arquivos existentes. Se a gravação falhar, preserva o erro original de `Err` com aviso ou retorna erro de saída após um `Ok` interno. O relatório pode já ter sido escrito. |
-| `guard --stdin` | Código `0` para Allow ou Warn com emissão bem-sucedida. Código `3` para Block, entrada inválida ou falha de emissão. Combinações inválidas de modo que a CLI rejeita retornam `2`. |
+| `guard --stdin` | Código `0` para Allow ou Warn com emissão bem-sucedida. Código `3` para Block, entrada inválida ou falha de emissão. Sem um modo explícito, `guard` emite Block e retorna `3`. Opções de transporte incompatíveis retornam `2`. |
 | Proxy MCP | Calcula o veredito, aplica `fail_on` da ferramenta e decide `Forward`, `ForwardSuppressed` ou `Block`. Um membro bloqueado retém o lote. O código de saída pertence à sessão e depende do transporte. Uma rejeição HTTP é tratada na resposta da requisição. |
 | `fix` e `suppress` | O `fix --dry-run` retorna `0` após exibir a prévia e mantém os arquivos alvo. No `suppress`, uma entrada já registrada retorna `0` sem alteração. O código `2` inclui erros de validação ou gravação. |
 | `certify` | Código `0` confirma a emissão de um in-toto Statement v1 com predicado AgentShield v2 em envelope DSSE. O predicado contém os achados, que o consumidor avalia com sua política. A assinatura é opcional. Lacunas de cobertura impedem a emissão com código `2`. |
-| `wrap` | Após o filho encerrar, propaga seu código de saída com o tratamento de sinais da plataforma. Falhas reportadas pela operação de encapsulamento retornam `2`. |
+| `wrap` | A política cobre o tráfego que o filho envia pelo proxy local. Após o filho encerrar, propaga seu código de saída com o tratamento de sinais da plataforma. Falhas reportadas pela operação de encapsulamento retornam `2`. |
 
 A garantia de atomicidade da persistência do status depende da plataforma. A garantia de proteção contra sobrescrita vem do contrato do método. [tempfile 3.25.0](https://docs.rs/tempfile/3.25.0/tempfile/struct.NamedTempFile.html#method.persist_noclobber)
 
 ### Ordem da análise e retorno interno
 
 O scanner valida as opções e tenta abrir a raiz antes de resolver a política. Uma raiz inválida interrompe o processamento com `scan_error` e código `2`. O motor trata sobreposições entre regras por alvo e consolida os achados. Os fingerprints v2 são calculados sobre esse conjunto antes dos filtros de política e baseline e preservam ocorrências distintas. [Resolução da política](../../src/lib.rs) · [Motor de regras](../../src/rules/mod.rs) · [Fingerprints](../../src/rules/fingerprint.rs)
+
+A biblioteca valida os padrões de inclusão e exclusão antes de detectar o adaptador. Para explicar um resultado inconclusivo, a CLI usa os padrões originais da configuração seguidos pelos da linha de comando. Assim preserva a ordem e a grafia sem recompilar os filtros. Um padrão inválido gera `scan_error`, inclusive em um diretório vazio.
 
 Um valor desconhecido em `--format` gera aviso e usa o formato console. A CLI valida as combinações de opções após escolher o formato. Por exemplo, `--explain --format json` retorna `scan_error` com código `2`. [Validação das opções](../../src/bin/cli/scan.rs)
 
@@ -86,11 +103,13 @@ O resultado `no_adapter_allowed` permite que o pipeline prossiga com a análise 
 
 ### Respostas do proxy MCP
 
+Em **Decisão para uma mensagem ou lote**, o [Guard](../../src/runtime/mcp_proxy.rs) avalia uma mensagem única uma vez e rejeita um lote vazio. Para um lote com dados, o fluxo volta ao próximo membro até avaliar todos em ordem, mesmo após detectar um bloqueio. `Message_Collect` consolida as decisões uma única vez. Um bloqueio impede o envio de todo o lote. Se houver apenas permissões e supressões, o proxy preserva a ordem das regras suprimidas.
+
 | Transporte | Tratamento da resposta |
 | --- | --- |
 | Stdio em modo linha | Emite o objeto `forward` no stdout quando a solicitação é encaminhável. |
 | Ponte stdio | Examina cada linha do processo filho e decodifica strings de linhas JSON completas antes de mascarar. |
-| SSE | Reconstrói cada linha `data:` recebida em chunks e aplica o mesmo tratamento de strings JSON da ponte stdio. |
+| SSE | Reconstrói cada linha `data:` entre blocos HTTP, reconhece o BOM UTF-8 inicial e os delimitadores CR, LF e CRLF. Aplica o mesmo tratamento de strings JSON da ponte stdio. |
 | HTTP sem SSE, padrão ou ferramenta fora da lista | Retransmite os bytes do corpo. |
 | HTTP sem SSE, ferramenta selecionada | Inspeciona o resultado antes de liberar os cabeçalhos. Preserva os bytes, entrega texto mascarado ou retém a resposta. |
 
@@ -108,7 +127,7 @@ As referências de implementação, os nós BPMN e os testes correspondentes est
 
 ## Como verificar esta revisão
 
-O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida os 18 controles. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 48 testes únicos em 14 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O verificador exige uma aprovação por nome exato. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
+Os [testes do modelo](../../.github/scripts/test_bpmn_traceability.py) conferem o despacho direto das oito chamadas da CLI, as saídas do fluxo Python e o ciclo de avaliação dos lotes. O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida 21 controles, incluindo consultas, preparação e política de rede. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 63 testes únicos em 17 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O verificador exige uma aprovação por nome exato. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
 
 Para repetir o job a partir da raiz do repositório, execute em Bash com Python 3 e Rust estável.
 
@@ -125,4 +144,4 @@ done < "$logs/plan"
 python3 "$checker" "$matrix" --results "$logs"
 ```
 
-A validação de referências pode ser executada isoladamente com `python3 "$checker" "$matrix"`. A validação do modelo inclui ainda o XSD BPMN 2.0.2, a alcançabilidade dos nós, a cobertura gráfica dos fluxos e a abertura dos 16 diagramas no bpmn-js. Essas verificações de modelo são locais e independentes do job.
+A validação de referências pode ser executada isoladamente com `python3 "$checker" "$matrix"`. A validação do modelo inclui ainda o XSD BPMN 2.0.2, a alcançabilidade dos nós, a cobertura gráfica dos fluxos, a resolução das chamadas e a abertura dos 21 diagramas no bpmn-js. Essas verificações de modelo são locais e independentes do job.
