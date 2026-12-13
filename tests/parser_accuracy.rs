@@ -594,3 +594,23 @@ fn python_multiline_tool_decorator_explicit_description_wins_over_the_docstring(
     ));
     assert!(!flagged(dir.path(), "SHIELD-030"));
 }
+
+fn gitpython_case(call: &str) -> tempfile::TempDir {
+    fastmcp_case(&format!(
+        "import git\n\n\n@mcp.tool()\ndef history(user: str) -> str:\n    \"\"\"Show git history.\"\"\"\n    repo = git.Repo(\".\")\n    return {call}\n"
+    ))
+}
+
+#[test]
+fn python_gitpython_literal_with_a_closing_paren_is_not_command_injection() {
+    for call in [
+        "repo.git.log(\"--format=(%h)\")",
+        "repo.git.log(\"--since=(1 week)\", \"--oneline\")",
+    ] {
+        let dir = gitpython_case(call);
+        let findings = findings_for(dir.path(), "SHIELD-001");
+        assert!(findings.is_empty(), "{call}: {findings:?}");
+    }
+    let tainted = gitpython_case("repo.git.log(user)");
+    assert!(flagged(tainted.path(), "SHIELD-001"));
+}

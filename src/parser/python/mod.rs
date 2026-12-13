@@ -192,6 +192,42 @@ def stage_files(repo, files):
         assert_eq!(parsed.commands[0].function, "repo.git.add");
     }
 
+    fn gitpython_command_arg(call: &str) -> ArgumentSource {
+        let code = format!("import os\ndef f(repo, branch):\n    {call}\n");
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), &code)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 1, "{call}: {:?}", parsed.commands);
+        parsed.commands[0].command_arg.clone()
+    }
+
+    #[test]
+    fn gitpython_arguments_run_to_the_balanced_close() {
+        for (call, expected) in [
+            ("repo.git.log(\"--format=(%h)\")", "--format=(%h)"),
+            (
+                "repo.git.log(\"--since=(1 week)\", \"--oneline\")",
+                "--since=(1 week)",
+            ),
+            ("repo.git.log(\"(\" \")\")", "()"),
+        ] {
+            let arg = gitpython_command_arg(call);
+            assert!(
+                matches!(arg, ArgumentSource::Literal(ref v) if v == expected),
+                "{call}: {arg:?}"
+            );
+        }
+        let env = gitpython_command_arg("repo.git.checkout(os.environ.get(\"BRANCH\"))");
+        assert!(
+            matches!(env, ArgumentSource::EnvVar { ref name } if name == "os.environ.get(\"BRANCH\")"),
+            "{env:?}"
+        );
+        assert!(matches!(
+            gitpython_command_arg("repo.git.checkout(branch, get_opts())"),
+            ArgumentSource::Parameter { ref name } if name == "branch"
+        ));
+    }
+
     #[test]
     fn no_false_positive_on_non_client_get() {
         let code = r#"

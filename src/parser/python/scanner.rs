@@ -375,6 +375,28 @@ fn scan_chained_pathlib_io(
 /// without a bound a line of `f(f(f(...)))` costs quadratic time.
 pub(crate) const MAX_NESTED_CALL_DEPTH: usize = 16;
 
+/// The `(` offset and arguments of the call that `CALL_RE` or `GITPYTHON_RE`
+/// matched as `call` on `lines[line_idx]`. Both regexes stop at the first
+/// `)`, which cuts short a call that nests another (`open(expand(p), "a")`)
+/// or holds a `)` in a string, so the arguments are re-read up to the
+/// balanced close. `captured`, the regex's own arguments, stands when the
+/// call does not close within the lookahead window.
+fn balanced_call_arguments(
+    lines: &[&str],
+    line_idx: usize,
+    call: regex::Match<'_>,
+    captured: &str,
+) -> (usize, String) {
+    let open = call.start()
+        + call
+            .as_str()
+            .find('(')
+            .expect("call match contains its opening paren");
+    let args = join_closed_call_arguments(lines, line_idx, open)
+        .map_or_else(|| captured.to_string(), |(joined, _end)| joined);
+    (open, args)
+}
+
 /// Record the calls that open inside the arguments of a call `CALL_RE`
 /// matched on `lines[line_idx]`. `CALL_RE` matches never overlap, so in
 /// `str(subprocess.run(user, shell=True))` it sees only `str`. `outer_calls`
@@ -556,16 +578,7 @@ pub(crate) fn scan_python_source(
                 call_range.start(),
                 call_range.end(),
             );
-            // `CALL_RE` stops at the first `)`, which truncates the arguments
-            // of a call that nests another call (`open(expand(p), "a")`) or
-            // holds a `)` in a string. Re-read them up to the balanced close.
-            let open = call_range.start()
-                + call_range
-                    .as_str()
-                    .find('(')
-                    .expect("call match contains its opening paren");
-            let args = join_closed_call_arguments(&masked_refs, line_idx, open)
-                .map_or_else(|| cap[2].to_string(), |(joined, _end)| joined);
+            let (open, args) = balanced_call_arguments(&masked_refs, line_idx, call_range, &cap[2]);
             record_call(&ctx, name_match.as_str(), &args, call_location, parsed);
             outer_calls.push((open, call_range.end()));
         }
@@ -585,9 +598,10 @@ pub(crate) fn scan_python_source(
                 continue;
             }
             let full_call = format!("{}.git.{}", &cap[1], &cap[2]);
-            let args_str = &cap[3];
-            let arg_source = classify_argument(args_str, param_names, &sanitized);
             let call_range = cap.get(0).expect("GitPython call capture");
+            let (_open, args) =
+                balanced_call_arguments(&masked_refs, line_idx, call_range, &cap[3]);
+            let arg_source = classify_argument(&args, param_names, &sanitized);
             parsed.commands.push(CommandInvocation {
                 function: full_call,
                 command_arg: arg_source,
