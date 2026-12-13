@@ -2,6 +2,10 @@
 
 The current stable release is [v1.2.2](releases/1.2.2.md). Track follow-ups in [GitHub Issues](https://github.com/aiconnai/agentshield/issues).
 
+## v1.2.3 — release candidate
+
+The [candidate notes](releases/1.2.3.md) cover Guard result counters, CLI filter handling and BPMN verification. Review the [release checklist](RELEASE_CHECKLIST.md) before tagging. Keep installer defaults and Homebrew checksums on v1.2.2 until the new artifacts are available and verified.
+
 ## v1.2.2 — reliability and compatibility
 
 | Work | State | Evidence or completion criterion |

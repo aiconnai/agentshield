@@ -631,6 +631,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
+The [1.2.3 candidate notes](docs/releases/1.2.3.md) describe the new Guard counters and CLI changes.
 The [1.2.2 release notes](docs/releases/1.2.2.md) cover Guard response masking and client compatibility.
 For release-specific notes, see `docs/releases/1.2.1.md`, `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
 `docs/releases/1.0.2.md`, `docs/releases/1.0.1.md`, `docs/releases/1.0.0.md`,

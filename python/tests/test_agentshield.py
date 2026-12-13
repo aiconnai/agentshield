@@ -10,7 +10,7 @@ from agentshield import SecurityBlockError, shield
 
 
 def test_version():
-    assert agentshield.__version__ == "1.2.2"
+    assert agentshield.__version__ == "1.2.3"
 
 
 def test_find_binary():

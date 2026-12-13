@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.3] - 2026-12-12
+
+- Align the extension package version with the 1.2.3 CLI. The scan integration is unchanged.
+
 ## [1.2.2] - 2026-12-12
 
 - Align the extension package version with the 1.2.2 CLI. The scan integration is unchanged.
