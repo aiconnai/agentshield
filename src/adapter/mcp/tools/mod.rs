@@ -297,6 +297,79 @@ def d():
     }
 
     #[test]
+    fn multiline_decorator_arguments_are_read() {
+        let content = r#"
+@mcp.tool(
+    name="explicit",
+    description="From decorator",
+)
+def a():
+    """From docstring."""
+
+@mcp.tool(
+    name="documented",
+)
+def b():
+    """From docstring."""
+
+@server.tool(
+    "positional",  # a comment with ) in it
+    "Positional description",
+)
+async def c():
+    pass
+
+@mcp.tool(
+    description=DESCRIPTION,
+)
+def d():
+    """From docstring."""
+
+@mcp.tool(
+    name="stacked")
+@other.decorator(
+    "x",
+)
+def e():
+    """Stacked docstring."""
+"#;
+        assert_eq!(
+            described(content),
+            vec![
+                ("explicit".to_string(), Some("From decorator".to_string())),
+                (
+                    "documented".to_string(),
+                    Some("From docstring.".to_string())
+                ),
+                (
+                    "positional".to_string(),
+                    Some("Positional description".to_string())
+                ),
+                ("d".to_string(), None),
+                (
+                    "stacked".to_string(),
+                    Some("Stacked docstring.".to_string())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn multiline_decorator_tool_is_defined_at_the_decorator_line() {
+        let content = "\n@mcp.tool(\n    name=\"x\",\n)\ndef x():\n    pass\n";
+        let tools = extract_mcp_python_decorators(Path::new("test.py"), content);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].defined_at.as_ref().map(|loc| loc.line), Some(2));
+    }
+
+    #[test]
+    fn unterminated_multiline_decorator_does_not_swallow_the_file() {
+        let content = "@mcp.tool(\n    name=\"broken\",\ndef a():\n    pass\n";
+        let tools = extract_mcp_python_decorators(Path::new("test.py"), content);
+        assert!(tools.is_empty(), "{tools:?}");
+    }
+
+    #[test]
     fn multiline_docstring_is_dedented_and_trimmed() {
         let content = r#"
 @mcp.tool()

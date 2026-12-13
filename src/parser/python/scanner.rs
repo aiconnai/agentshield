@@ -8,8 +8,9 @@ use crate::parser::common::ScopedSanitizers;
 use crate::semantics::looks_sensitive_name;
 
 use super::calls::{
-    CALL_NAME_BEFORE_PAREN_RE, CallContext, first_unclosed_paren, is_definition_header,
-    is_non_call_keyword, join_call_arguments, join_closed_call_arguments, record_call,
+    CALL_NAME_BEFORE_PAREN_RE, CallContext, code_parens, first_unclosed_paren,
+    is_definition_header, is_non_call_keyword, join_call_arguments, join_closed_call_arguments,
+    record_call,
 };
 use super::classify::{classify_argument, is_write_open_mode, loc, loc_from_range};
 use super::imports::PythonImports;
@@ -369,6 +370,111 @@ fn scan_chained_pathlib_io(
     }
 }
 
+/// How many parentheses deep a nested call may sit on its line and still be
+/// recorded. Each nested call re-reads its arguments to the balanced close, so
+/// without a bound a line of `f(f(f(...)))` costs quadratic time.
+pub(crate) const MAX_NESTED_CALL_DEPTH: usize = 16;
+
+/// The `(` offset and arguments of the call that `CALL_RE` or `GITPYTHON_RE`
+/// matched as `call` on `lines[line_idx]`. Both regexes stop at the first
+/// `)`, which cuts short a call that nests another (`open(expand(p), "a")`)
+/// or holds a `)` in a string, so the arguments are re-read up to the
+/// balanced close. `captured`, the regex's own arguments, stands when the
+/// call does not close within the lookahead window.
+fn balanced_call_arguments(
+    lines: &[&str],
+    line_idx: usize,
+    call: regex::Match<'_>,
+    captured: &str,
+) -> (usize, String) {
+    let open = call.start()
+        + call
+            .as_str()
+            .find('(')
+            .expect("call match contains its opening paren");
+    let args = join_closed_call_arguments(lines, line_idx, open)
+        .map_or_else(|| captured.to_string(), |(joined, _end)| joined);
+    (open, args)
+}
+
+/// Record the calls that open inside the arguments of a call `CALL_RE`
+/// matched on `lines[line_idx]`. `CALL_RE` matches never overlap, so in
+/// `str(subprocess.run(user, shell=True))` it sees only `str`. `outer_calls`
+/// holds the `(` offset and match end of each `CALL_RE` match; a nested call
+/// whose `(` is one of those was already recorded and is skipped. Calls
+/// written inside string literals are not calls, and calls deeper than
+/// [`MAX_NESTED_CALL_DEPTH`] are not recorded. `outer_calls` must be in line
+/// order. Returns the `(` offsets of the calls recorded here.
+fn record_nested_calls(
+    ctx: &CallContext<'_>,
+    lines: &[&str],
+    line_idx: usize,
+    file_path: &Path,
+    outer_calls: &[(usize, usize)],
+    parsed: &mut ParsedFile,
+) -> Vec<usize> {
+    let line = lines[line_idx];
+    let parens = code_parens(line);
+    // An outer call spans to its balanced `)`, or to the end of the line when
+    // it closes on a later one. `CALL_RE` stops at the first `)`, which may
+    // come earlier.
+    let spans: Vec<(usize, usize)> = outer_calls
+        .iter()
+        .map(|&(open, match_end)| {
+            let balanced_end = parens
+                .binary_search_by_key(&open, |&(paren, _)| paren)
+                .ok()
+                .map(|idx| parens[idx].1.map_or(line.len(), |close| close + 1));
+            (
+                open,
+                balanced_end.map_or(match_end, |end| end.max(match_end)),
+            )
+        })
+        .collect();
+
+    let mut recorded = Vec::new();
+    // Furthest end of the spans opened before the current `(`.
+    let mut covered_to = 0;
+    let mut next_span = 0;
+    // Closing offsets of the parentheses that enclose the current `(`.
+    let mut enclosing: Vec<usize> = Vec::new();
+    for &(paren, close) in &parens {
+        while enclosing.last().is_some_and(|&end| end < paren) {
+            enclosing.pop();
+        }
+        let depth = enclosing.len();
+        enclosing.push(close.unwrap_or(usize::MAX));
+        while let Some(&(open, end)) = spans.get(next_span) {
+            if open >= paren {
+                break;
+            }
+            covered_to = covered_to.max(end);
+            next_span += 1;
+        }
+
+        let nested = covered_to > paren;
+        let is_outer = outer_calls
+            .binary_search_by_key(&paren, |&(open, _)| open)
+            .is_ok();
+        if !nested || is_outer || depth > MAX_NESTED_CALL_DEPTH {
+            continue;
+        }
+        let Some(name_match) = CALL_NAME_BEFORE_PAREN_RE.find(&line[..paren]) else {
+            continue;
+        };
+        let name = name_match.as_str().trim_end();
+        if is_non_call_keyword(name) {
+            continue;
+        }
+        let (args, _end_line) = join_call_arguments(lines, line_idx, paren);
+        let end = close.map_or(line.len(), |close| close + 1);
+        let call_location = loc_from_range(file_path, line_idx + 1, line, name_match.start(), end);
+        record_call(ctx, name, &args, call_location, parsed);
+        recorded.push(paren);
+    }
+    recorded
+}
+
 pub(crate) fn scan_python_source(
     content: &str,
     file_path: &Path,
@@ -448,14 +554,23 @@ pub(crate) fn scan_python_source(
             });
         }
 
+        let ctx = CallContext {
+            param_names,
+            http_client_vars,
+            imports: &imports,
+            sanitized: &sanitized,
+            path_vars: &path_vars,
+            caller: scopes.current_name(),
+        };
+
         // Check function calls. Calls that close on this line are matched by
         // `CALL_RE`; a call whose parenthesis stays open is joined with its
         // continuation lines below.
-        let mut single_line_call_starts: Vec<usize> = Vec::new();
+        // `(` offset and match end of each `CALL_RE` match.
+        let mut outer_calls: Vec<(usize, usize)> = Vec::new();
         for cap in CALL_RE.captures_iter(line) {
             let name_match = cap.get(1).expect("call name capture");
             let call_range = cap.get(0).expect("call capture");
-            single_line_call_starts.push(name_match.start());
             let call_location = loc_from_range(
                 file_path,
                 line_num,
@@ -463,31 +578,18 @@ pub(crate) fn scan_python_source(
                 call_range.start(),
                 call_range.end(),
             );
-            // `CALL_RE` stops at the first `)`, which truncates the arguments
-            // of a call that nests another call (`open(expand(p), "a")`) or
-            // holds a `)` in a string. Re-read them up to the balanced close.
-            let open = call_range.start()
-                + call_range
-                    .as_str()
-                    .find('(')
-                    .expect("call match contains its opening paren");
-            let args = join_closed_call_arguments(&masked_refs, line_idx, open)
-                .map_or_else(|| cap[2].to_string(), |(joined, _end)| joined);
-            record_call(
-                &CallContext {
-                    param_names,
-                    http_client_vars,
-                    imports: &imports,
-                    sanitized: &sanitized,
-                    path_vars: &path_vars,
-                    caller: scopes.current_name(),
-                },
-                name_match.as_str(),
-                &args,
-                call_location,
-                parsed,
-            );
+            let (open, args) = balanced_call_arguments(&masked_refs, line_idx, call_range, &cap[2]);
+            record_call(&ctx, name_match.as_str(), &args, call_location, parsed);
+            outer_calls.push((open, call_range.end()));
         }
+        let nested_opens = record_nested_calls(
+            &ctx,
+            &masked_refs,
+            line_idx,
+            file_path,
+            &outer_calls,
+            parsed,
+        );
 
         // GitPython command execution (FN-2 fix):
         // Detect `repo.git.log(...)`, `repo.git.add(...)`, etc.
@@ -496,9 +598,10 @@ pub(crate) fn scan_python_source(
                 continue;
             }
             let full_call = format!("{}.git.{}", &cap[1], &cap[2]);
-            let args_str = &cap[3];
-            let arg_source = classify_argument(args_str, param_names, &sanitized);
             let call_range = cap.get(0).expect("GitPython call capture");
+            let (_open, args) =
+                balanced_call_arguments(&masked_refs, line_idx, call_range, &cap[3]);
+            let arg_source = classify_argument(&args, param_names, &sanitized);
             parsed.commands.push(CommandInvocation {
                 function: full_call,
                 command_arg: arg_source,
@@ -521,23 +624,16 @@ pub(crate) fn scan_python_source(
         // lines. Join the arguments up to the balanced closing paren.
         if !is_definition_header(trimmed) {
             if let Some(open) = first_unclosed_paren(line) {
+                let already_recorded = outer_calls.iter().any(|&(outer, _)| outer == open)
+                    || nested_opens.contains(&open);
                 if let Some(name_match) = CALL_NAME_BEFORE_PAREN_RE.find(&line[..open]) {
                     let name_start = name_match.start();
-                    if !single_line_call_starts.contains(&name_start)
-                        && !is_non_call_keyword(name_match.as_str().trim_end())
-                    {
+                    if !already_recorded && !is_non_call_keyword(name_match.as_str().trim_end()) {
                         let (args, _end_line) = join_call_arguments(&masked_refs, line_idx, open);
                         let call_location =
                             loc_from_range(file_path, line_num, line, name_start, line.len());
                         record_call(
-                            &CallContext {
-                                param_names,
-                                http_client_vars,
-                                imports: &imports,
-                                sanitized: &sanitized,
-                                path_vars: &path_vars,
-                                caller: scopes.current_name(),
-                            },
+                            &ctx,
                             name_match.as_str().trim_end(),
                             &args,
                             call_location,

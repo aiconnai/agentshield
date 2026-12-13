@@ -192,6 +192,42 @@ def stage_files(repo, files):
         assert_eq!(parsed.commands[0].function, "repo.git.add");
     }
 
+    fn gitpython_command_arg(call: &str) -> ArgumentSource {
+        let code = format!("import os\ndef f(repo, branch):\n    {call}\n");
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), &code)
+            .unwrap();
+        assert_eq!(parsed.commands.len(), 1, "{call}: {:?}", parsed.commands);
+        parsed.commands[0].command_arg.clone()
+    }
+
+    #[test]
+    fn gitpython_arguments_run_to_the_balanced_close() {
+        for (call, expected) in [
+            ("repo.git.log(\"--format=(%h)\")", "--format=(%h)"),
+            (
+                "repo.git.log(\"--since=(1 week)\", \"--oneline\")",
+                "--since=(1 week)",
+            ),
+            ("repo.git.log(\"(\" \")\")", "()"),
+        ] {
+            let arg = gitpython_command_arg(call);
+            assert!(
+                matches!(arg, ArgumentSource::Literal(ref v) if v == expected),
+                "{call}: {arg:?}"
+            );
+        }
+        let env = gitpython_command_arg("repo.git.checkout(os.environ.get(\"BRANCH\"))");
+        assert!(
+            matches!(env, ArgumentSource::EnvVar { ref name } if name == "os.environ.get(\"BRANCH\")"),
+            "{env:?}"
+        );
+        assert!(matches!(
+            gitpython_command_arg("repo.git.checkout(branch, get_opts())"),
+            ArgumentSource::Parameter { ref name } if name == "branch"
+        ));
+    }
+
     #[test]
     fn no_false_positive_on_non_client_get() {
         let code = r#"
@@ -717,6 +753,145 @@ def f():
         let ops = ops_of("def f(p):\n    open(os.path.expanduser(p), \"a\")\n");
         assert_eq!(ops.len(), 1);
         assert!(ops[0].path_arg.is_tainted());
+    }
+
+    fn callees_named<'a>(parsed: &'a ParsedFile, callee: &str) -> Vec<&'a crate::parser::CallSite> {
+        parsed
+            .call_sites
+            .iter()
+            .filter(|site| site.callee == callee)
+            .collect()
+    }
+
+    #[test]
+    fn sink_nested_in_another_call_on_one_line_is_recorded_once() {
+        for line in [
+            "return str(subprocess.run(user, shell=True))",
+            "return len(str(subprocess.run(user, shell=True)))",
+            "return wrap(f(user), subprocess.run(user, shell=True))",
+            "return wrap((subprocess.run(user, shell=True)))",
+            "return (subprocess.run(user, shell=True))",
+            "x = \"a(\" + str(subprocess.run(user, shell=True))",
+        ] {
+            let code = format!("import subprocess\ndef f(user):\n    {line}\n");
+            let parsed = PythonParser
+                .parse_file(Path::new("test.py"), &code)
+                .unwrap();
+            assert_eq!(parsed.commands.len(), 1, "{line}: {:?}", parsed.commands);
+            assert_eq!(parsed.commands[0].function, "subprocess.run", "{line}");
+            assert!(
+                matches!(
+                    parsed.commands[0].command_arg,
+                    ArgumentSource::Parameter { ref name } if name == "user"
+                ),
+                "{line}: {:?}",
+                parsed.commands[0].command_arg
+            );
+            let sites = callees_named(&parsed, "subprocess.run");
+            assert_eq!(sites.len(), 1, "{line}: {sites:?}");
+            assert_eq!(sites[0].arguments.len(), 2, "{line}");
+            assert_eq!(sites[0].caller.as_deref(), Some("f"), "{line}");
+        }
+    }
+
+    #[test]
+    fn nested_call_location_covers_only_the_inner_call() {
+        let code =
+            "import subprocess\ndef f(user):\n    return str(subprocess.run(user, shell=True))\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        let location = &parsed.commands[0].location;
+        assert_eq!(location.line, 3);
+        assert_eq!(location.column, 15);
+        assert_eq!(location.end_column, Some(47));
+    }
+
+    #[test]
+    fn nested_call_opened_on_the_line_may_close_on_a_later_one() {
+        let code = "import subprocess\ndef f(user):\n    print(g(user), subprocess.run(\n        user, shell=True))\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        assert_eq!(parsed.commands.len(), 1, "{:?}", parsed.commands);
+        assert!(matches!(
+            parsed.commands[0].command_arg,
+            ArgumentSource::Parameter { .. }
+        ));
+        assert_eq!(callees_named(&parsed, "subprocess.run").len(), 1);
+        assert_eq!(callees_named(&parsed, "print").len(), 1);
+        assert_eq!(callees_named(&parsed, "g").len(), 1);
+    }
+
+    #[test]
+    fn call_text_inside_a_string_argument_is_not_a_nested_call() {
+        let code = "import os\ndef f(user):\n    log(\"os.system(user)\")\n    log('x', \"subprocess.run(user)\")\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        assert!(parsed.commands.is_empty(), "{:?}", parsed.commands);
+        assert!(
+            parsed.call_sites.iter().all(|site| site.callee == "log"),
+            "{:?}",
+            parsed.call_sites
+        );
+    }
+
+    #[test]
+    fn keywords_and_bare_parentheses_inside_a_call_are_not_calls() {
+        let code = "def f(a, b):\n    g(not (a), (b))\n    h([c for c in (a)])\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        let callees: Vec<_> = parsed
+            .call_sites
+            .iter()
+            .map(|s| s.callee.as_str())
+            .collect();
+        assert_eq!(callees, vec!["g", "h"]);
+    }
+
+    #[test]
+    fn deeply_nested_calls_on_one_line_are_bounded() {
+        use scanner::MAX_NESTED_CALL_DEPTH;
+        let depth = 20_000;
+        let code = format!(
+            "def f(x):\n    y = {}x{}\n",
+            "g(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), &code)
+            .unwrap();
+        assert!(
+            parsed.call_sites.len() <= MAX_NESTED_CALL_DEPTH + 1,
+            "{} call sites",
+            parsed.call_sites.len()
+        );
+    }
+
+    #[test]
+    fn many_sibling_calls_nested_in_one_call_are_all_recorded() {
+        let count = 20_000;
+        let code = format!(
+            "def f(x):\n    y = [g(x)] + wrap((x), {})\n",
+            "h(x), ".repeat(count)
+        );
+        let parsed = PythonParser
+            .parse_file(Path::new("test.py"), &code)
+            .unwrap();
+        assert_eq!(callees_named(&parsed, "h").len(), count);
+    }
+
+    #[test]
+    fn sink_nested_up_to_the_depth_limit_is_found() {
+        use scanner::MAX_NESTED_CALL_DEPTH;
+        let nest = |wraps: usize| {
+            let code = format!(
+                "import os\ndef f(user):\n    {}os.system(user){}\n",
+                "wrap(".repeat(wraps),
+                ")".repeat(wraps)
+            );
+            PythonParser
+                .parse_file(Path::new("test.py"), &code)
+                .unwrap()
+                .commands
+                .len()
+        };
+        assert_eq!(nest(MAX_NESTED_CALL_DEPTH), 1);
+        assert_eq!(nest(MAX_NESTED_CALL_DEPTH + 1), 0);
     }
 
     fn command_arg_of(call: &str) -> ArgumentSource {

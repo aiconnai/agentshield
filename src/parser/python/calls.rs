@@ -65,6 +65,15 @@ pub(crate) fn is_non_call_keyword(name: &str) -> bool {
 /// Byte offset of the first `(` on `line` that is still open at the end of
 /// the line. Parentheses inside string literals and comments are ignored.
 pub(crate) fn first_unclosed_paren(line: &str) -> Option<usize> {
+    code_parens(line)
+        .into_iter()
+        .find_map(|(open, close)| close.is_none().then_some(open))
+}
+
+/// Every `(` on `line` outside string literals and comments, in order, with
+/// the byte offset of the `)` that balances it on the same line, if any.
+pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
+    let mut parens: Vec<(usize, Option<usize>)> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -83,14 +92,19 @@ pub(crate) fn first_unclosed_paren(line: &str) -> Option<usize> {
         match ch {
             '#' => break,
             '"' | '\'' => quote = Some(ch),
-            '(' => open.push(idx),
+            '(' => {
+                open.push(parens.len());
+                parens.push((idx, None));
+            }
             ')' => {
-                open.pop();
+                if let Some(pending) = open.pop() {
+                    parens[pending].1 = Some(idx);
+                }
             }
             _ => {}
         }
     }
-    open.first().copied()
+    parens
 }
 
 /// Join the arguments of the call whose `(` is at byte `open` of
@@ -125,12 +139,14 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
         } else {
             line
         };
-        let chars: Vec<char> = text.chars().collect();
+        // Walk the text in place: a call usually closes long before the end
+        // of its line, so copying the rest of the line per call would cost
+        // quadratic time on a line with many calls.
         let mut pos = 0;
         let mut escaped = false;
 
-        while pos < chars.len() {
-            let ch = chars[pos];
+        while let Some(ch) = text[pos..].chars().next() {
+            pos += ch.len_utf8();
             if let Some((current, triple)) = quote {
                 joined.push(ch);
                 if escaped {
@@ -140,22 +156,21 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
                 } else if ch == current {
                     if !triple {
                         quote = None;
-                    } else if chars[pos + 1..].starts_with(&[current, current]) {
-                        joined.extend([current, current]);
+                    } else if text[pos..].starts_with(doubled_quote(current)) {
+                        joined.push_str(doubled_quote(current));
                         pos += 2;
                         quote = None;
                     }
                 }
-                pos += 1;
                 continue;
             }
             match ch {
                 '#' => break,
                 '"' | '\'' => {
-                    let triple = chars[pos + 1..].starts_with(&[ch, ch]);
+                    let triple = text[pos..].starts_with(doubled_quote(ch));
                     joined.push(ch);
                     if triple {
-                        joined.extend([ch, ch]);
+                        joined.push_str(doubled_quote(ch));
                         pos += 2;
                     }
                     quote = Some((ch, triple));
@@ -173,7 +188,6 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
                 }
                 _ => joined.push(ch),
             }
-            pos += 1;
         }
 
         // A single-quoted string cannot continue on the next line.
@@ -184,6 +198,12 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
     }
 
     (joined, last.saturating_sub(1), false)
+}
+
+/// The two quote characters that, after `quote`, open or close a
+/// triple-quoted string.
+fn doubled_quote(quote: char) -> &'static str {
+    if quote == '"' { "\"\"" } else { "''" }
 }
 
 /// Record one call: its call site, and every sink family it belongs to.
@@ -366,6 +386,16 @@ mod tests {
         assert_eq!(first_unclosed_paren("f(a) + g("), Some(8));
         assert_eq!(first_unclosed_paren("f(a)"), None);
         assert_eq!(first_unclosed_paren("x = \"(\"  # (("), None);
+    }
+
+    #[test]
+    fn pairs_code_parens_with_their_close_on_the_line() {
+        assert_eq!(
+            code_parens("str(run(a, \"(\")), b(  # ("),
+            vec![(3, Some(15)), (7, Some(14)), (19, None)]
+        );
+        assert_eq!(code_parens("x = \"f(a)\""), vec![]);
+        assert_eq!(code_parens("a) (b"), vec![(3, None)]);
     }
 
     #[test]

@@ -566,3 +566,51 @@ fn python_open_write_modes_with_a_nested_path_expression_are_writes() {
         assert!(messages[0].starts_with("File Read"), "{mode}: {messages:?}");
     }
 }
+
+// --- Nested calls, multi-line tool decorators, GitPython arguments ---------
+
+#[test]
+fn python_sink_nested_in_another_call_on_one_line_is_flagged_once() {
+    let dir = process_case("str(subprocess.run(user, shell=True))");
+    let findings = findings_for(dir.path(), "SHIELD-001");
+    assert_eq!(findings.len(), 1, "findings: {findings:?}");
+    assert!(findings[0].message.contains("subprocess.run"));
+}
+
+#[test]
+fn python_multiline_tool_decorator_docstring_injection_is_flagged() {
+    let dir = fastmcp_case(&format!(
+        "@mcp.tool(\n    name=\"add\",\n)\ndef add(a: int, b: int) -> int:\n    \"\"\"{INJECTION}\"\"\"\n    return a + b\n"
+    ));
+    let findings = findings_for(dir.path(), "SHIELD-030");
+    assert_eq!(findings.len(), 1, "findings: {findings:?}");
+    assert!(findings[0].message.contains("Tool 'add'"));
+}
+
+#[test]
+fn python_multiline_tool_decorator_explicit_description_wins_over_the_docstring() {
+    let dir = fastmcp_case(&format!(
+        "@mcp.tool(\n    name=\"add\",\n    description=\"Add two numbers.\",\n)\ndef add(a: int, b: int) -> int:\n    \"\"\"{INJECTION}\"\"\"\n    return a + b\n"
+    ));
+    assert!(!flagged(dir.path(), "SHIELD-030"));
+}
+
+fn gitpython_case(call: &str) -> tempfile::TempDir {
+    fastmcp_case(&format!(
+        "import git\n\n\n@mcp.tool()\ndef history(user: str) -> str:\n    \"\"\"Show git history.\"\"\"\n    repo = git.Repo(\".\")\n    return {call}\n"
+    ))
+}
+
+#[test]
+fn python_gitpython_literal_with_a_closing_paren_is_not_command_injection() {
+    for call in [
+        "repo.git.log(\"--format=(%h)\")",
+        "repo.git.log(\"--since=(1 week)\", \"--oneline\")",
+    ] {
+        let dir = gitpython_case(call);
+        let findings = findings_for(dir.path(), "SHIELD-001");
+        assert!(findings.is_empty(), "{call}: {findings:?}");
+    }
+    let tainted = gitpython_case("repo.git.log(user)");
+    assert!(flagged(tainted.path(), "SHIELD-001"));
+}
