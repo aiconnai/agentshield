@@ -1,8 +1,11 @@
 #![cfg(all(feature = "runtime-guard", feature = "runtime"))]
 
 //! Exercise the CLI, its TOML policy and a real HTTP hop in both directions.
+use std::io::Read;
 use std::net::SocketAddr;
-use std::process::{Child, Command};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -11,12 +14,58 @@ use tokio::net::{TcpListener, TcpStream};
 
 const VERSION: &str = "2025-11-25";
 
+/// Ports tried before giving up on starting the Guard.
+const GUARD_PORT_ATTEMPTS: usize = 5;
+
+/// How long one Guard process may take to answer `/health`.
+const GUARD_READY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// True while one test of this binary holds a [`Startup`] turn.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+/// The turn of one test to bind listeners and spawn its Guard.
+///
+/// The Guard binds its own listener, so its port is chosen with a probe socket
+/// that is closed first. Until the Guard has bound that port, a parallel test
+/// can be handed the same port by its own bind on port 0, and a child process
+/// it forks keeps a copy of the probe open until its `exec`. Tests therefore
+/// take turns from their first bind until their Guard answers.
+struct Startup;
+
+impl Startup {
+    async fn begin() -> Self {
+        while STARTING.swap(true, Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        Self
+    }
+}
+
+impl Drop for Startup {
+    fn drop(&mut self) {
+        STARTING.store(false, Ordering::Release);
+    }
+}
+
 struct Guard(Child);
+
+impl Guard {
+    /// What the process wrote to stderr. Blocks until the process has exited.
+    fn stderr(&mut self) -> String {
+        let mut raw = Vec::new();
+        if let Some(mut pipe) = self.0.stderr.take() {
+            let _ = pipe.read_to_end(&mut raw);
+        }
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+}
 
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        // Stderr is piped to explain a startup exit: show the rest with a failing test.
+        eprint!("{}", self.stderr());
     }
 }
 
@@ -197,7 +246,106 @@ async fn upstream(listener: TcpListener, enabled: bool) {
     }
 }
 
+/// Pick a loopback port for a Guard process, which binds its own listener.
+fn free_loopback_addr() -> SocketAddr {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind free loopback port");
+    probe.local_addr().expect("probe local_addr")
+}
+
+/// How this platform words a bind on a taken port, as the Guard reports it.
+fn addr_in_use_text() -> String {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").expect("bind held loopback port");
+    let taken = held.local_addr().expect("held local_addr");
+    std::net::TcpListener::bind(taken)
+        .expect_err("a held port must not bind twice")
+        .to_string()
+}
+
+/// True once the listener on `addr` answers `/health` as the Guard for `target`.
+async fn guard_is_healthy(addr: SocketAddr, target: SocketAddr) -> bool {
+    let Ok(mut stream) = TcpStream::connect(addr).await else {
+        return false;
+    };
+    if stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    let mut raw = Vec::new();
+    let read = tokio::time::timeout(Duration::from_millis(250), stream.read_to_end(&mut raw)).await;
+    let answer = String::from_utf8_lossy(&raw);
+    matches!(read, Ok(Ok(_)))
+        && answer.contains("agentshield-sse")
+        && answer.contains(&format!("http://{target}/"))
+}
+
+/// Start `agentshield guard` on `listen`. Returns `None` when the process finds
+/// the port taken. Any other exit at startup fails the test.
+async fn try_spawn_guard(
+    listen: SocketAddr,
+    target: SocketAddr,
+    dir: &Path,
+    config: &Path,
+) -> Option<Guard> {
+    let mut guard = Guard(
+        Command::new(env!("CARGO_BIN_EXE_agentshield"))
+            .current_dir(dir)
+            .args([
+                "guard",
+                "--listen",
+                &listen.to_string(),
+                "--target",
+                &format!("http://{target}"),
+                "--config",
+            ])
+            .arg(config)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let ready = tokio::time::timeout(GUARD_READY_TIMEOUT, async {
+        loop {
+            if let Some(status) = guard.0.try_wait().unwrap() {
+                let stderr = guard.stderr();
+                assert!(
+                    stderr.contains(&addr_in_use_text()),
+                    "Guard exited at startup ({status}): {stderr}"
+                );
+                return false;
+            }
+            if guard_is_healthy(listen, target).await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Guard did not answer /health on {listen}"));
+    ready.then_some(guard)
+}
+
+/// Start the Guard on the first candidate port that it does not find taken.
+/// Call it while holding a [`Startup`] turn. The turn keeps the other tests of
+/// this binary away from the port; trying the next candidate covers a port
+/// that something else took after the probe socket was closed.
+async fn spawn_guard_on(
+    candidates: impl IntoIterator<Item = SocketAddr>,
+    target: SocketAddr,
+    dir: &Path,
+    config: &Path,
+) -> (SocketAddr, Guard) {
+    for listen in candidates.into_iter().take(GUARD_PORT_ATTEMPTS) {
+        if let Some(guard) = try_spawn_guard(listen, target, dir, config).await {
+            return (listen, guard);
+        }
+    }
+    panic!("Guard found its port taken on {GUARD_PORT_ATTEMPTS} loopback ports");
+}
+
 async fn run_pilot(enabled: bool) {
+    let turn = Startup::begin().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = listener.local_addr().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -208,31 +356,10 @@ async fn run_pilot(enabled: bool) {
         "[runtime.proxy]\n"
     };
     std::fs::write(&config, policy).unwrap();
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let mut guard = Guard(
-        Command::new(env!("CARGO_BIN_EXE_agentshield"))
-            .current_dir(dir.path())
-            .args([
-                "guard",
-                "--listen",
-                &addr.to_string(),
-                "--target",
-                &format!("http://{target}"),
-                "--config",
-            ])
-            .arg(config)
-            .spawn()
-            .unwrap(),
-    );
     tokio::time::timeout(Duration::from_secs(15), async {
-        while TcpStream::connect(addr).await.is_err() {
-            assert_eq!(guard.0.try_wait().unwrap(), None, "Guard exited at startup");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let ports = std::iter::repeat_with(free_loopback_addr);
+        let (addr, _guard) = spawn_guard_on(ports, target, dir.path(), &config).await;
+        drop(turn);
         tokio::join!(
             upstream(listener, enabled),
             chain(addr, "read_sample", enabled),
@@ -251,4 +378,73 @@ async fn streamable_http_chains_original_text_by_default() {
 #[tokio::test]
 async fn streamable_http_isolates_selected_and_unselected_chains() {
     run_pilot(true).await;
+}
+
+#[tokio::test]
+async fn startup_turns_do_not_overlap() {
+    let first = Startup::begin().await;
+    let second = tokio::time::timeout(Duration::from_millis(50), Startup::begin()).await;
+    assert!(
+        second.is_err(),
+        "a second test must wait while one is starting its Guard"
+    );
+
+    drop(first);
+    tokio::time::timeout(GUARD_READY_TIMEOUT, Startup::begin())
+        .await
+        .expect("a finished turn must let the next test start");
+}
+
+#[tokio::test]
+async fn guard_health_check_rejects_a_listener_that_is_not_the_guard() {
+    let turn = Startup::begin().await;
+    // Completes the TCP handshake from its backlog but never answers, like a
+    // probe socket that a forked child process keeps open.
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale listener");
+    let stale_addr = stale.local_addr().expect("stale local_addr");
+    let target = free_loopback_addr();
+    drop(turn);
+
+    assert!(
+        !guard_is_healthy(stale_addr, target).await,
+        "only the Guard's own /health answer counts as ready"
+    );
+    drop(stale);
+}
+
+#[tokio::test]
+async fn guard_startup_takes_a_new_port_when_the_first_one_is_held() {
+    let turn = Startup::begin().await;
+    // Stands in for a port that another listener got after the probe was closed.
+    let stale = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stale listener");
+    let stale_addr = stale.local_addr().expect("stale local_addr");
+    // A valid target that is never contacted: `/health` is answered by the Guard itself.
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").expect("bind upstream listener");
+    let target = upstream.local_addr().expect("upstream local_addr");
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("guard.toml");
+    std::fs::write(&config, "[runtime.proxy]\n").unwrap();
+
+    let ports = std::iter::once(stale_addr).chain(std::iter::repeat_with(free_loopback_addr));
+    // Returns only once the Guard has answered `/health` on `addr`.
+    let (addr, _guard) = spawn_guard_on(ports, target, dir.path(), &config).await;
+    drop(turn);
+
+    assert_ne!(
+        addr, stale_addr,
+        "a listener that is not the Guard must not be reported as a ready Guard"
+    );
+    drop(stale);
+}
+
+#[tokio::test]
+#[should_panic(expected = "Guard exited at startup")]
+async fn guard_startup_still_fails_when_the_exit_is_not_about_the_port() {
+    let _turn = Startup::begin().await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("guard.toml");
+    std::fs::write(&config, "not a table [[\n").unwrap();
+
+    let ports = std::iter::repeat_with(free_loopback_addr);
+    spawn_guard_on(ports, free_loopback_addr(), dir.path(), &config).await;
 }
