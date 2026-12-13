@@ -199,6 +199,74 @@ fn no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status() {
 }
 
 #[test]
+fn no_adapter_explanation_keeps_config_and_cli_filters_in_order() {
+    let dir = tempdir().unwrap();
+    let config = "[scan]\ninclude = [\"./lib/**\"]\nexclude = [\"old/\"]\nignore_tests = true\n";
+    let config_path = dir.path().join(".agentshield.toml");
+    fs::write(&config_path, config).unwrap();
+
+    let scan = scanner()
+        .current_dir(dir.path())
+        .args([
+            "scan",
+            ".",
+            "--explain",
+            "--include",
+            "./src/**/*.py",
+            "--exclude",
+            "test/",
+            "--status-file",
+            "status.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(scan.status.code(), Some(2));
+    assert_eq!(
+        read_status(&dir.path().join("status.json"))["outcome"],
+        "no_adapter"
+    );
+    let report = String::from_utf8(scan.stdout).unwrap();
+    assert!(report.contains("Test file exclusion: enabled"));
+    assert!(report.contains("Path filters: include ./lib/**, ./src/**/*.py; exclude old/, test/"));
+
+    let quickstart = scanner()
+        .current_dir(dir.path())
+        .args(["quickstart", "."])
+        .output()
+        .unwrap();
+    assert_eq!(quickstart.status.code(), Some(0));
+    assert_eq!(fs::read_to_string(config_path).unwrap(), config);
+    let report = String::from_utf8(quickstart.stdout).unwrap();
+    assert!(report.contains("Gate: INCONCLUSIVE"));
+    assert!(report.contains("Path filters: include ./lib/**; exclude old/"));
+}
+
+#[test]
+fn invalid_cli_glob_is_an_error_before_adapter_detection() {
+    let dir = tempdir().unwrap();
+    let scan = scanner()
+        .current_dir(dir.path())
+        .args([
+            "scan",
+            ".",
+            "--explain",
+            "--include",
+            "[",
+            "--status-file",
+            "status.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(scan.status.code(), Some(2));
+    assert!(scan.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&scan.stderr).contains("invalid scan.include pattern"));
+    assert_eq!(
+        read_status(&dir.path().join("status.json"))["outcome"],
+        "scan_error"
+    );
+}
+
+#[test]
 fn invalid_scan_root_takes_precedence_over_invalid_explicit_config() {
     let directory = tempdir().unwrap();
     let missing_root = directory.path().join("missing root");
