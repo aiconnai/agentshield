@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1472" height="1062" viewBox="0 0 1472 1062" role="img" aria-labelledby="title desc">
+  <title id="title">AgentShield v1.2.2 — do comando ao código de saída</title>
+  <desc id="desc">Visão geral da CLI no diagrama D_CLI. Cada comando segue um caminho exclusivo de projeto, código ou execução. A CLI devolve o código do comando ou relata um erro. Os processos de integração e distribuição têm diagramas próprios.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#50677e"/>
+    </marker>
+    <g id="plus" fill="none" stroke="currentColor" stroke-width="1.45">
+      <rect x="-7" y="-7" width="14" height="14" rx="1"/>
+      <path d="M-5 0H5M0 -5V5"/>
+    </g>
+    <g id="decision" stroke="currentColor" fill="none" stroke-width="3.4">
+      <path d="M-9 -10L9 10M-9 10L9 -10"/>
+    </g>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#172f46}
+      .kicker{font-size:14px;font-weight:bold;letter-spacing:1.65px;fill:#345875}
+      .title{font-size:37px;font-weight:bold;letter-spacing:-.8px}
+      .key{font-size:15px;fill:#455f76}
+      .route{stroke:#50677e;stroke-width:2;fill:none;stroke-linejoin:round;marker-end:url(#arrow)}
+      .cmd{font:600 15px Menlo,Consolas,monospace}
+      .flow{font-size:16px;font-weight:bold}
+      .task{font-size:15.5px;font-weight:600}
+      .caption{font-size:15px;fill:#425d72}
+      .mono{font:14px Menlo,Consolas,monospace}
+      .note{font-size:19px;font-weight:bold}
+    </style>
+  </defs>
+  <rect width="1472" height="1062" fill="white"/>
+  <g>
+    <text x="46" y="41" class="kicker">AGENTSHIELD   /   v1.2.2</text>
+    <text x="46" y="93" class="title">Do comando ao código de saída</text>
+    <text x="1426" y="41" text-anchor="end" class="kicker">VISÃO GERAL   /   BPMN 2.0</text>
+    <g transform="translate(983 86)" color="#345875"><path d="M0 -14L14 0L0 14L-14 0Z" stroke="currentColor" stroke-width="1.7" fill="white"/><use href="#decision" transform="scale(.54)"/></g>
+    <text x="1008" y="91" class="key">Um caminho por execução</text>
+    <use href="#plus" x="1239" y="86" color="#345875"/>
+    <text x="1258" y="91" class="key">Processo detalhado</text>
+    <path d="M46 126H1426M46 990H1426" stroke="#D7E2EB" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(23 104)">
+    <path id="CLI_Start_Route" class="route" d="M101 487L159 487"/>
+    <path id="CLI_Route_Consult" class="route" d="M200 446L200 153L385 153"/>
+    <text x="313" y="143" text-anchor="middle" class="flow" style="fill:#0D685F">Consultar</text>
+    <path id="CLI_Consult_Join" class="route" d="M629 153L718 153L718 446"/>
+    <path id="CLI_Route_Setup" class="route" d="M213 459L213 244L385 244"/>
+    <text x="313" y="234" text-anchor="middle" class="flow" style="fill:#0D685F">Preparar</text>
+    <path id="CLI_Setup_Join" class="route" d="M629 244L705 244L705 459"/>
+    <path id="CLI_Route_Scan" class="route" d="M226 472L226 351L385 351"/>
+    <text x="313" y="341" text-anchor="middle" class="cmd" style="fill:#20579B">scan</text>
+    <path id="CLI_Scan_Join" class="route" d="M629 351L692 351L692 472"/>
+    <path id="CLI_Route_Certify" class="route" d="M236 482L255 482L255 442L385 442"/>
+    <text x="313" y="432" text-anchor="middle" class="cmd" style="fill:#20579B">certify</text>
+    <path id="CLI_Certify_Join" class="route" d="M629 442L663 442L663 482L682 482"/>
+    <path id="CLI_Route_Fix" class="route" d="M236 492L255 492L255 532L385 532"/>
+    <text x="313" y="522" text-anchor="middle" class="cmd" style="fill:#20579B">fix</text>
+    <path id="CLI_Fix_Join" class="route" d="M629 532L663 532L663 492L682 492"/>
+    <path id="CLI_Route_Suppress" class="route" d="M226 502L226 623L385 623"/>
+    <text x="313" y="613" text-anchor="middle" class="cmd" style="fill:#20579B">suppress</text>
+    <path id="CLI_Suppress_Join" class="route" d="M629 623L692 623L692 502"/>
+    <path id="CLI_Route_Guard" class="route" d="M213 515L213 730L385 730"/>
+    <text x="313" y="720" text-anchor="middle" class="cmd" style="fill:#64449D">guard</text>
+    <path id="CLI_Guard_Join" class="route" d="M629 730L705 730L705 515"/>
+    <path id="CLI_Route_Wrap" class="route" d="M200 528L200 821L385 821"/>
+    <text x="313" y="811" text-anchor="middle" class="cmd" style="fill:#64449D">wrap</text>
+    <path id="CLI_Wrap_Join" class="route" d="M629 821L718 821L718 528"/>
+    <path id="CLI_Join_Return" class="route" d="M759 487L796 487"/>
+    <path id="CLI_Return_Exit" class="route" d="M980 487L1050 487"/>
+    <g id="CLI_Start" transform="translate(83 487)" color="#0D685F">
+    <circle r="18" fill="#EBF9F5" stroke="#0D685F" stroke-width="2.5"/>
+    <text x="0" y="50" text-anchor="middle" class="flow" style="fill:#0D685F">Comando aceito</text>
+    </g>
+    <g id="CLI_Route" transform="translate(200 487)" color="#2F4962">
+    <path d="M-41 0L0 -41L41 0L0 41Z" fill="#F6F9FC" stroke="currentColor" stroke-width="2.2"/><use href="#decision"/>
+    </g>
+    <g id="CLI_Join" transform="translate(718 487)" color="#2F4962">
+    <path d="M-41 0L0 -41L41 0L0 41Z" fill="#F6F9FC" stroke="currentColor" stroke-width="2.2"/><use href="#decision"/>
+    </g>
+    <g id="CLI_Return" transform="translate(888 487)" color="#2F4962">
+    <rect x="-92" y="-39" width="184" height="78" rx="10" fill="#F6F9FC" stroke="currentColor" stroke-width="2"/>
+    <text x="0" y="-14" text-anchor="middle" class="task" style="fill:#2F4962">Devolver o código</text>
+    <text x="0" y="5" text-anchor="middle" class="task" style="fill:#2F4962">do comando ou</text>
+    <text x="0" y="24" text-anchor="middle" class="task" style="fill:#2F4962">relatar o erro</text>
+    </g>
+    <g id="CLI_Exit" transform="translate(1068 487)" color="#20384F">
+    <circle r="18" fill="#FFFFFF" stroke="#20384F" stroke-width="5"/>
+    <text x="0" y="50" text-anchor="middle" class="flow" style="fill:#20384F">Fim da execução</text>
+    </g>
+    <g id="CLI_Consult" transform="translate(507 153)" color="#0D685F">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EBF9F5" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#0D685F">Consultar clientes, ambiente,</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#0D685F">regras ou supressões</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Setup" transform="translate(507 244)" color="#0D685F">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EBF9F5" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#0D685F">Preparar o projeto ou</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#0D685F">configurar a CI</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Scan" transform="translate(507 351)" color="#20579B">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Analisar a extensão e</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#20579B">aplicar a política</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Certify" transform="translate(507 442)" color="#20579B">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Emitir atestado DSSE</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#20579B">da análise</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Fix" transform="translate(507 532)" color="#20579B">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Exibir ou aplicar</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#20579B">correções</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Suppress" transform="translate(507 623)" color="#20579B">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Registrar uma supressão</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#20579B">justificada</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Guard" transform="translate(507 730)" color="#64449D">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#F5F0FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#64449D">Avaliar um evento ou</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#64449D">intermediar o tráfego MCP</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g id="CLI_Wrap" transform="translate(507 821)" color="#64449D">
+    <rect x="-122" y="-38" width="244" height="76" rx="10" fill="#F5F0FF" stroke="currentColor" stroke-width="3.7"/>
+    <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#64449D">Aplicar a política de rede</text>
+    <text x="0" y="7" text-anchor="middle" class="task" style="fill:#64449D">ao processo filho</text>
+    <use href="#plus" y="24"/>
+    </g>
+    <g transform="translate(1063 109)">
+      <text class="note" x="0" y="0">Comandos de projeto</text>
+      <path d="M0 19H334" stroke="#D7E2EB" stroke-width="1.5"/>
+      <text class="flow" x="0" y="54" style="fill:#0D685F">Consultar</text>
+      <text class="mono" x="0" y="83">discover · doctor</text>
+      <text class="mono" x="0" y="106">list-rules · list-suppressions</text>
+      <text class="flow" x="0" y="151" style="fill:#0D685F">Preparar</text>
+      <text class="mono" x="0" y="180">init · ci install · quickstart</text>
+      <text class="caption" x="0" y="214">O quickstart inclui a primeira análise.</text>
+    </g>
+    <g transform="translate(1063 621)">
+      <text class="note" x="0" y="0">Saídas do comando scan</text>
+      <path d="M0 19H334" stroke="#D7E2EB" stroke-width="1.5"/>
+      <text class="cmd" x="0" y="54" style="fill:#20579B">0</text><text class="task" x="28" y="54">Política aprovada</text>
+      <text class="cmd" x="0" y="91" style="fill:#20579B">1</text><text class="task" x="28" y="91">Política reprovada</text>
+      <text class="cmd" x="0" y="128" style="fill:#20579B">2</text><text class="task" x="28" y="128">Sem adaptador ou erro</text>
+      <text class="caption" x="0" y="169">Sem adaptador, a análise fica inconclusiva.</text>
+      <text class="caption" x="0" y="193">Nesse caso, quickstart explica o motivo</text>
+      <text class="caption" x="0" y="214">e retorna 0.</text>
+    </g>
+  </g>
+  <text x="46" y="1031" class="caption">A GitHub Action verifica o resultado do scan. Os fluxos de CI e distribuição têm gatilhos próprios.</text>
+  <text x="1426" y="1031" class="kicker" text-anchor="end">D_CLI   /   01</text>
+</svg>

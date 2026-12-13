@@ -4,6 +4,7 @@ import json
 import runpy
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 checker = runpy.run_path(str(Path(__file__).with_name("check-bpmn-traceability.py")))
@@ -15,6 +16,94 @@ class MatrixTests(unittest.TestCase):
     def setUp(self):
         self.matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
         self.control = self.matrix["controls"][0]
+
+    def bpmn_graph(self, process_id):
+        ns = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
+        root = ET.parse(MATRIX.parent / self.matrix["bpmn"]).getroot()
+        process = root.find(f".//*[@id='{process_id}']")
+        self.assertIsNotNone(process, process_id)
+        flows = process.findall(f"{ns}sequenceFlow")
+        elements = {e.get("id"): e for e in process if e.get("id") and e.tag != f"{ns}sequenceFlow"}
+        for node_id, element in elements.items():
+            for kind, end in (("incoming", "targetRef"), ("outgoing", "sourceRef")):
+                declared = sorted((c.text or "").strip() for c in element.findall(f"{ns}{kind}"))
+                actual = sorted(f.get("id") or "" for f in flows if f.get(end) == node_id)
+                self.assertEqual(declared, actual, f"{process_id}:{node_id}.{kind}")
+        edges = [
+            (f.get("sourceRef"), f.get("targetRef"), f.get("name", ""))
+            for f in flows
+        ]
+        for source, target, _ in edges:
+            self.assertIn(source, elements)
+            self.assertIn(target, elements)
+        nodes = {i: (e.tag.rpartition("}")[2], e.get("calledElement")) for i, e in elements.items()}
+        return nodes, edges
+
+    def test_cli_view_routes_each_command_directly_to_its_call(self):
+        nodes, edges = self.bpmn_graph("P_CLI")
+        calls = {
+            "CLI_Consult": ("as:P_Consult", "Projeto · Consultar"),
+            "CLI_Setup": ("as:P_Setup", "Projeto · Preparar"),
+            "CLI_Scan": ("as:P_Scan", "Código · scan"),
+            "CLI_Certify": ("as:P_Certify", "Código · certify"),
+            "CLI_Fix": ("as:P_Fix", "Código · fix"),
+            "CLI_Suppress": ("as:P_Suppress", "Código · suppress"),
+            "CLI_Guard": ("as:P_Guard", "Execução · guard"),
+            "CLI_Wrap": ("as:P_Wrap", "Execução · wrap"),
+        }
+        expected_nodes = {
+            "CLI_Start": ("startEvent", None),
+            "CLI_Route": ("exclusiveGateway", None),
+            "CLI_Join": ("exclusiveGateway", None),
+            "CLI_Return": ("task", None),
+            "CLI_Exit": ("endEvent", None),
+        }
+        expected_edges = [
+            ("CLI_Start", "CLI_Route", ""),
+            ("CLI_Join", "CLI_Return", ""),
+            ("CLI_Return", "CLI_Exit", ""),
+        ]
+        for call, (process, label) in calls.items():
+            expected_nodes[call] = ("callActivity", process)
+            expected_edges.append(("CLI_Route", call, label))
+            expected_edges.append((call, "CLI_Join", ""))
+        self.assertEqual(nodes, expected_nodes)
+        self.assertCountEqual(edges, expected_edges)
+
+    def test_python_tests_outcome_precedes_build_gate(self):
+        nodes, edges = self.bpmn_graph("P_Python")
+        sources = {"Python_Test", "Python_TestsOK", "Python_BuildGate"}
+        targets = {"Python_TestError", "Python_TestOnly", "Python_Build"}
+        self.assertCountEqual(
+            [(s, t, n) for s, t, n in edges if s in sources or t in targets],
+            [
+                ("Python_Test", "Python_TestsOK", ""),
+                ("Python_TestsOK", "Python_TestError", "não"),
+                ("Python_TestsOK", "Python_BuildGate", "sim"),
+                ("Python_BuildGate", "Python_TestOnly", "não"),
+                ("Python_BuildGate", "Python_Build", "sim"),
+            ],
+        )
+        for gate in ("Python_TestsOK", "Python_BuildGate"):
+            self.assertEqual(nodes[gate][0], "exclusiveGateway")
+        for end in ("Python_TestError", "Python_TestOnly"):
+            self.assertEqual(nodes[end][0], "endEvent")
+
+    def test_batch_members_are_evaluated_before_the_http_plan(self):
+        _, edges = self.bpmn_graph("Proxy_Message")
+        routes = {
+            "Message_Empty": [("Message_BadInput", "sim"), ("Message_Type", "não")],
+            "Message_BadInput": [("Message_More", "")],
+            "Message_PassThrough": [("Message_More", "")],
+            "Message_Enforce": [("Message_More", "")],
+            "Message_More": [("Message_Next", "sim"), ("Message_Collect", "não")],
+            "Message_Next": [("Message_Type", "")],
+            "Message_Collect": [("Message_Plan", "")],
+        }
+        for node, expected in routes.items():
+            with self.subTest(node=node):
+                self.assertCountEqual([(t, n) for s, t, n in edges if s == node], expected)
+        self.assertEqual([s for s, t, _ in edges if t == "Message_Plan"], ["Message_Collect"])
 
     def errors(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as directory:
@@ -51,6 +140,7 @@ class MatrixTests(unittest.TestCase):
             "AS-STATUS-001", "AS-FIX-001", "AS-SUPPRESS-001", "AS-CERT-001",
             "AS-GUARD-001", "AS-MCP-001", "AS-MCP-002", "AS-MCP-003",
             "AS-MCP-004", "AS-MCP-005",
+            "AS-CONSULT-001", "AS-SETUP-001", "AS-WRAP-001",
         }
         self.assertEqual(required - ids, set())
 

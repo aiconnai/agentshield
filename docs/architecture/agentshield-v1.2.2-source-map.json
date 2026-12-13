@@ -1,7 +1,7 @@
 {
-  "source_commit": "33587dd65e951df8cf9aa00139d44477f1242536",
+  "source_commit": "17ad5c5498a1ffd4c5d93f7d47b5243350f3e566",
   "bpmn": "agentshield-v1.2.2-processes.bpmn",
-  "regression_scope": "Revisão de trabalho para a v1.2.2. source_commit identifica a base observada. AS-MCP-003 inclui também a correção posterior de mascaramento de strings JSON. O job BPMN Traceability exige um resultado por teste único no checkout atual. As asserções cobrem os cenários vinculados. A revisão semântica do texto continua manual.",
+  "regression_scope": "AgentShield v1.2.2. A revisão inclui o tratamento de BOM e quebras de linha em SSE. O job BPMN Traceability valida as referências e exige um resultado por teste único no checkout atual. A revisão semântica dos fluxos e das asserções continua manual.",
   "controls": [
     {
       "id": "AS-ROOT-001",
@@ -138,7 +138,10 @@
     {
       "id": "AS-SCAN-RETURN-001",
       "nodes": [
+        "CLI_Scan",
         "Scan_Core",
+        "ScanCore_Config",
+        "ScanCore_ConfigError",
         "ScanCore_NoTargets",
         "ScanCore_ExplainReturn",
         "ScanCore_ExplainError",
@@ -150,14 +153,17 @@
       "source": [
         "src/bin/cli/scan.rs#run_scan",
         "src/bin/cli/scan.rs#cmd_scan",
-        "src/bin/cli/scan.rs#ScanStatus::from_error"
+        "src/bin/cli/scan.rs#ScanStatus::from_error",
+        "src/lib.rs#scan_with_resolved_policy_details"
       ],
-      "expected": "Ok carrega o status de passed, failed_policy ou no_adapter com explicação emitida. Err preserva o erro original para derivar no_adapter ou scan_error. no_adapter indica análise inconclusiva. A falha de persistência substitui Ok por erro de saída e mantém Err com aviso.",
+      "expected": "A biblioteca rejeita filtros inválidos antes de detectar o adaptador e a CLI registra scan_error. Ok carrega o status de passed, failed_policy ou no_adapter com explicação emitida. Err preserva o erro original para derivar no_adapter ou scan_error. no_adapter indica análise inconclusiva. A falha de persistência substitui Ok por erro de saída e mantém Err com aviso.",
       "tests": [
         "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
         "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
         "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
-        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix",
+        "tests/scan_status_cli.rs#no_adapter_explanation_keeps_config_and_cli_filters_in_order",
+        "tests/scan_status_cli.rs#invalid_cli_glob_is_an_error_before_adapter_detection"
       ],
       "published_test": {
         "commit": "cdd372f82884b53c3ff56cbfae54ee47bcd8018e",
@@ -188,6 +194,7 @@
     {
       "id": "AS-FIX-001",
       "nodes": [
+        "CLI_Fix",
         "Fix_Build",
         "Fix_PreviewEnd",
         "Fix_Write"
@@ -207,6 +214,7 @@
     {
       "id": "AS-SUPPRESS-001",
       "nodes": [
+        "CLI_Suppress",
         "Suppress_Rescan",
         "Suppress_Write",
         "Suppress_SaveError"
@@ -225,6 +233,7 @@
     {
       "id": "AS-CERT-001",
       "nodes": [
+        "CLI_Certify",
         "Certify_Envelope",
         "Certify_Signature",
         "Certify_End"
@@ -242,31 +251,44 @@
     {
       "id": "AS-GUARD-001",
       "nodes": [
+        "CLI_Guard",
+        "Guard_Validate",
+        "Guard_Mode",
+        "Guard_Stdin",
+        "GuardStdin_NoFlag",
         "GuardStdin_Read",
         "GuardStdin_Block"
       ],
       "source": [
+        "src/bin/cli.rs#validate_guard_mode",
         "src/bin/cli/runtime.rs#cmd_guard"
       ],
-      "expected": "A validação estrita de chaves é opcional e a entrada inválida gera um resultado Block.",
+      "expected": "Sem modo explícito, guard devolve Block (3). No modo --stdin, a validação estrita de chaves é opcional e a entrada inválida gera Block.",
       "tests": [
         "tests/runtime_guard.rs#stdin_schema_validation_is_opt_in",
         "tests/runtime_guard.rs#strict_schema_accepts_nested_arguments",
-        "tests/runtime_guard.rs#malformed_json_produces_block_result_with_invalid_input_finding"
+        "tests/runtime_guard.rs#malformed_json_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#unsupported_guard_invocation_produces_block_result_with_invalid_input_finding"
       ]
     },
     {
       "id": "AS-MCP-001",
       "nodes": [
+        "Guard_Proxy",
+        "Proxy_Message",
+        "Message_Empty",
+        "Message_More",
+        "Message_Next",
         "Message_Collect",
         "Message_BlockEnd"
       ],
       "source": [
         "src/runtime/mcp_proxy.rs#decide_batch"
       ],
-      "expected": "A decisão de bloquear um membro retém o lote todo.",
+      "expected": "O proxy avalia todos os membros antes de decidir sobre o lote. Um lote vazio, um membro inválido ou um bloqueio impedem o envio de todo o lote.",
       "tests": [
-        "src/runtime/mcp_proxy.rs#batch_with_hidden_blocked_call_is_rejected_as_a_whole"
+        "src/runtime/mcp_proxy.rs#batch_with_hidden_blocked_call_is_rejected_as_a_whole",
+        "src/runtime/mcp_proxy.rs#empty_or_malformed_batches_fail_closed"
       ]
     },
     {
@@ -303,14 +325,17 @@
         "src/runtime/mcp_proxy_stdio.rs#run_line_mode",
         "src/runtime/mcp_proxy_stdio.rs#pump_server_output",
         "src/runtime/redaction/transport.rs#redact_transport_line",
+        "src/runtime/mcp_proxy_http/sse.rs#append_sse_fragment",
+        "src/runtime/mcp_proxy_http/sse.rs#write_sse_line",
         "src/runtime/mcp_proxy_http/sse.rs#redact_sse_line",
         "src/http_transport.rs#relay_response_body",
         "src/runtime/mcp_proxy_http/forward.rs#relay_response_body"
       ],
-      "expected": "O modo linha emite forward. A ponte stdio e as linhas data: de SSE aplicam mascaramento ao texto decodificado de cada linha JSON completa, preservando o enquadramento. HTTP sem SSE, por padrão ou fora da seleção, retransmite os bytes do corpo. Para lote bloqueado apenas com notificações, stdio omite a resposta e HTTP retorna 202 sem corpo.",
+      "expected": "O modo linha emite forward. A ponte stdio e as linhas data: de SSE aplicam mascaramento ao texto decodificado de cada linha JSON completa, preservando o enquadramento. SSE reconhece o BOM inicial e os delimitadores CR, LF e CRLF. HTTP sem SSE, por padrão ou fora da seleção, retransmite os bytes do corpo. Para lote bloqueado apenas com notificações, stdio omite a resposta e HTTP retorna 202 sem corpo.",
       "tests": [
         "tests/runtime_mcp_proxy.rs#bridge_masks_multiline_json_without_changing_the_response_envelope",
         "src/runtime/mcp_proxy_http/sse.rs#sse_masks_multiline_json_and_preserves_framing_across_chunks",
+        "src/runtime/mcp_proxy_http/sse.rs#sse_masks_initial_bom_and_cr_fields_in_all_framings",
         "src/runtime/mcp_proxy_http/mod.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
         "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
         "src/runtime/mcp_proxy_http/mod.rs#blocked_notification_only_batch_is_accepted_without_body",
@@ -370,6 +395,81 @@
         "src/runtime/mcp_proxy_http/mod.rs#selected_tool_keeps_existing_sse_redaction",
         "tests/guard_http_chaining.rs#streamable_http_chains_original_text_by_default",
         "tests/guard_http_chaining.rs#streamable_http_isolates_selected_and_unselected_chains"
+      ]
+    },
+    {
+      "id": "AS-CONSULT-001",
+      "nodes": [
+        "CLI_Route",
+        "CLI_Consult",
+        "Consult_Discover",
+        "Consult_Doctor",
+        "Consult_Suppressions",
+        "Consult_Error"
+      ],
+      "source": [
+        "src/bin/cli.rs#main",
+        "src/bin/cli/discover.rs#cmd_discover",
+        "src/discovery/filesystem/mod.rs#discover",
+        "src/doctor.rs#run_doctor",
+        "src/bin/cli/reporting.rs#cmd_list_suppressions"
+      ],
+      "expected": "A consulta discover emite um inventário versionado sem os valores da configuração e rejeita opções inválidas. O diagnóstico de doctor indica a situação de confiança da configuração. A listagem de supressões preserva caracteres multibyte.",
+      "tests": [
+        "tests/discovery_cli.rs#discover_json_is_versioned_and_does_not_leak_config_values",
+        "tests/discovery_cli.rs#discover_rejects_invalid_format_and_parent_root",
+        "src/doctor.rs#reports_trust_warning_when_external_target_has_config",
+        "tests/policy_hardening.rs#list_suppressions_handles_multibyte_fingerprints"
+      ]
+    },
+    {
+      "id": "AS-SETUP-001",
+      "nodes": [
+        "CLI_Setup",
+        "Setup_CI",
+        "Setup_Valid",
+        "Setup_Invalid",
+        "Setup_Refuse",
+        "Setup_Write",
+        "Setup_Quickstart",
+        "Quickstart_Keep",
+        "Quickstart_Write",
+        "Quickstart_Explain",
+        "Quickstart_NoAdapter"
+      ],
+      "source": [
+        "src/bin/cli/setup.rs#cmd_ci_install",
+        "src/ux/ci.rs#github_actions_workflow",
+        "src/bin/cli/setup.rs#cmd_quickstart",
+        "src/ux/explain.rs#quickstart_config_toml",
+        "src/ux/explain.rs#render_no_adapter_explain"
+      ],
+      "expected": "ci install valida a severidade, gera o workflow com os parâmetros da Action e recusa sobrescrita sem --force. quickstart cria ou preserva a configuração e apresenta uma análise inconclusiva quando nenhum adaptador se aplica.",
+      "tests": [
+        "src/ux/ci.rs#ci_workflow_uses_expected_action_inputs",
+        "src/ux/explain/tests.rs#quickstart_config_enables_project_defaults",
+        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
+        "tests/scan_status_cli.rs#no_adapter_explanation_keeps_config_and_cli_filters_in_order",
+        "tests/setup_cli.rs#ci_install_validates_severity_before_writing_the_workflow",
+        "tests/setup_cli.rs#quickstart_writes_config_before_an_inconclusive_first_scan"
+      ],
+      "scope_note": "Os testes da CLI verificam a gravação dos arquivos em diretórios temporários. Sem adaptador, quickstart retorna 0 e scan --explain retorna 2. Ambos exibem os filtros aplicados."
+    },
+    {
+      "id": "AS-WRAP-001",
+      "nodes": [
+        "CLI_Wrap",
+        "Wrap_Load",
+        "Wrap_PolicyError",
+        "Wrap_Run"
+      ],
+      "source": [
+        "src/bin/cli/runtime.rs#cmd_wrap"
+      ],
+      "expected": "wrap rejeita uma política inválida. Com uma política válida, o processo filho recebe as variáveis de proxy para clientes que as respeitam.",
+      "tests": [
+        "tests/wrap_egress.rs#wrap_routes_every_proxy_aware_client_through_the_proxy",
+        "tests/wrap_egress.rs#wrap_refuses_a_policy_with_an_empty_label_pattern"
       ]
     }
   ]

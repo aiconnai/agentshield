@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use agentshield::ScanOptions;
-use agentshield::config::{Config, ScanPathFilter};
+use agentshield::config::{Config, ScanPathFilterSummary};
 use agentshield::doctor::DoctorReport;
 use agentshield::output::OutputFormat;
 use agentshield::rules::Severity;
@@ -66,7 +66,10 @@ pub(super) fn cmd_quickstart(
 
     let policy = agentshield::resolve_scan_policy(&path, &options)?;
     let ignore_tests = ignore_tests || policy.config.scan.ignore_tests;
-    let filters = ScanPathFilter::from_scan_config(&policy.config.scan, ignore_tests)?.summary();
+    let filters = ScanPathFilterSummary {
+        include: policy.config.scan.include.clone(),
+        exclude: policy.config.scan.exclude.clone(),
+    };
     match agentshield::scan_with_resolved_policy_details(&path, &options, policy, &[], &[]) {
         Ok((report, coverage)) => {
             let rendered = agentshield::ux::render_explain_with_coverage(

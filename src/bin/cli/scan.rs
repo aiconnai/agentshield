@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use agentshield::ScanOptions;
 use agentshield::baseline::{BaselineEntry, BaselineFile};
-use agentshield::config::ScanPathFilter;
+use agentshield::config::ScanPathFilterSummary;
 use agentshield::egress::policy::EgressPolicy;
 use agentshield::error::{Result, ShieldError};
 use agentshield::output::OutputFormat;
@@ -172,15 +172,6 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     let mut cfg = policy.config.clone();
 
     let effective_ignore_tests = ignore_tests || cfg.scan.ignore_tests;
-    let mut effective_scan_config = cfg.scan.clone();
-    effective_scan_config
-        .include
-        .extend(include_patterns.iter().cloned());
-    effective_scan_config
-        .exclude
-        .extend(exclude_patterns.iter().cloned());
-    let path_filter_summary =
-        ScanPathFilter::from_scan_config(&effective_scan_config, effective_ignore_tests)?.summary();
 
     let (mut report, coverage) = match agentshield::scan_with_resolved_policy_details(
         &path,
@@ -191,6 +182,14 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     ) {
         Ok(report) => report,
         Err(err) if explain && agentshield::ux::is_no_adapter(&err) => {
+            // The scanner already validated the merged patterns. Keep their original
+            // spelling and order for the explanation without compiling them again.
+            cfg.scan.include.extend(include_patterns);
+            cfg.scan.exclude.extend(exclude_patterns);
+            let path_filter_summary = ScanPathFilterSummary {
+                include: cfg.scan.include,
+                exclude: cfg.scan.exclude,
+            };
             let rendered = agentshield::ux::render_no_adapter_explain(
                 &path,
                 effective_ignore_tests,
