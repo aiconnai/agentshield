@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: aiconnai/agentshield@v1.2.2
+      - uses: aiconnai/agentshield@v1.2.3
         with:
           path: '.'
           fail-on: 'high'

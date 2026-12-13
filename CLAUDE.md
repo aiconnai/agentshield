@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with this repositor
 
 ## Project Overview
 
-**AgentShield** (v1.2.3 candidate, v1.2.2 stable) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
+**AgentShield** (v1.2.3 stable) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
 (MCP servers, OpenClaw skills, CrewAI tools, LangChain tools, GPT Actions, Cursor Rules,
 Hermes Agent projects, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel).
 Official Website: https://aiconnai.github.io/agentshield/
@@ -216,7 +216,7 @@ agentshield/
 │       ├── fuzz_py_parser.rs     # Python parser fuzzing
 │       ├── fuzz_mcp_tools.rs     # MCP tools extractor fuzzing
 │       └── fuzz_composite_flow.rs # Composite flow engine fuzzing
-├── vscode/                       # VS Code extension (v1.2.3 candidate)
+├── vscode/                       # VS Code extension (v1.2.3)
 │   ├── package.json              # Extension manifest
 │   ├── tsconfig.json             # TypeScript config
 │   └── src/                      # Extension source (TypeScript)
@@ -451,4 +451,4 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 | 1.2.0 | 1074 | MCP Streamable HTTP (`/mcp`) reverse proxy + `GuardMode` CLI validation & client compatibility matrix (`tests/mcp_client_compat.rs`), Python docstring/`Popen`/bare `Path` FP fixes, GitHub Action `scan-outcome` & `effective-findings` + dynamic footer, hardened egress HTTP head framing & `403`/`502` `AuditEntry`, single `ResolvedPolicy` + `doctor` trust notice, `0` production module SCCs (`src/semantics.rs`, `src/ir/sanitizer_policy.rs`), unified `8 MiB` coverage across all 11 adapters + MCP `FileInventory` pilot, fail-closed explicit `--rules-dir`, Node 24 / CodeQL v4 / isolated `runtime-guard` CI matrix, and AS-IS/TO-BE BPMN 2.0 architecture docs (`docs/architecture/`) |
 | 1.2.1 | 1152 | Strict policy loading, scan status and coverage enforcement, v2 certification checks, MCP HTTP resource limits, optional strict event validation and async Python tool support. See [release notes](docs/releases/1.2.1.md) for distribution details. |
 | 1.2.2 | 1175 | MCP stdio and SSE masking for decoded JSON, CR and BOM handling, opt-in HTTP tool result masking and scan status checks. See [release notes](docs/releases/1.2.2.md). |
-| 1.2.3 | 1183 | Guard HTTP result counters, reuse of original CLI filter patterns and 63 tests linked to 21 BPMN controls. See [candidate notes](docs/releases/1.2.3.md). |
+| 1.2.3 | 1183 | Guard HTTP result counters, reuse of original CLI filter patterns and 63 tests linked to 21 BPMN controls. See [release notes](docs/releases/1.2.3.md). |

@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.2.2 GA</span>
+        <span class="badge-version">v1.2.3 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,21 @@
 
     <div class="rel-card">
       <h2>
-        v1.2.2 — MCP response masking
+        v1.2.3 — Guard metrics and CLI filters
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 12, 2026</p>
+      <ul>
+        <li>Guard reports how often it keeps, masks or withholds selected HTTP results. These counters record decisions even if delivery fails.</li>
+        <li>When no adapter matches, <code>scan --explain</code> and <code>quickstart</code> reuse the original filter patterns without compiling them again.</li>
+        <li>New tests cover overlapping sessions that reuse request IDs. The BPMN map links 21 controls to 63 tests.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.2.3">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.2.2 — MCP response masking
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 12, 2026</p>
       <ul>

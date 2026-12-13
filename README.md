@@ -3,13 +3,13 @@
 **Find risky behavior in MCP and AI agent extensions before they ship.**
 
 [![CI](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml/badge.svg)](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.2.2%20GA-success.svg)](https://github.com/aiconnai/agentshield/releases/tag/v1.2.2)
+[![Release](https://img.shields.io/badge/Release-v1.2.3%20GA-success.svg)](https://github.com/aiconnai/agentshield/releases/tag/v1.2.3)
 [![Website](https://img.shields.io/badge/Website-aiconnai.github.io%2Fagentshield-emerald.svg)](https://aiconnai.github.io/agentshield/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Crates.io](https://img.shields.io/crates/v/agent-shield.svg)](https://crates.io/crates/agent-shield)
 [![PyPI](https://img.shields.io/pypi/v/aiconnai-agentshield.svg)](https://pypi.org/project/aiconnai-agentshield/)
-[![VS Code](https://img.shields.io/badge/VS%20Code-v1.2.2-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
-[![Open VSX](https://img.shields.io/badge/Open%20VSX-v1.2.2-purple?logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
+[![VS Code](https://img.shields.io/badge/VS%20Code-v1.2.3-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
+[![Open VSX](https://img.shields.io/badge/Open%20VSX-v1.2.3-purple?logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
 [![docs.rs](https://img.shields.io/docsrs/agent-shield)](https://docs.rs/agent-shield)
 
 - [Website & Interactive Playground](https://aiconnai.github.io/agentshield/)
@@ -22,7 +22,7 @@ AgentShield is an offline, high-performance Rust security engine for teams shipp
 
 It catches command injection, credential exfiltration, SSRF, unsafe file access, runtime package installs, prompt-injection surfaces, and dependency hygiene issues before an agent can call those tools.
 
-AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current stable release is [1.2.2](docs/releases/1.2.2.md).
+AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current stable release is [1.2.3](docs/releases/1.2.3.md).
 
 ## At a glance
 
@@ -132,7 +132,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: aiconnai/agentshield@v1.2.2
+      - uses: aiconnai/agentshield@v1.2.3
         with:
           path: '.'
           fail-on: 'high'
@@ -165,13 +165,13 @@ curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh
 brew tap aiconnai/tap && brew install agentshield
 
 # Or install the CLI and Python SDK from PyPI in an active virtual environment
-python -m pip install aiconnai-agentshield==1.2.2
+python -m pip install aiconnai-agentshield==1.2.3
 
 # 🦀 Or install via crates.io
-cargo install agent-shield --features full
+cargo install agent-shield --version 1.2.3 --features full --locked
 
 # Or install from source with Cargo
-cargo install --git https://github.com/aiconnai/agentshield --tag v1.2.2 --features full --force
+cargo install --git https://github.com/aiconnai/agentshield --tag v1.2.3 --features full --force
 
 # First-run setup: config + explained first scan
 agentshield quickstart
@@ -216,19 +216,19 @@ Add AgentShield to `.pre-commit-config.yaml` to block vulnerable tools before ea
 ```yaml
 repos:
   - repo: https://github.com/aiconnai/agentshield
-    rev: v1.2.2
+    rev: v1.2.3
     hooks:
       - id: agentshield
 ```
 
 ### Python SDK
 
-The [`aiconnai-agentshield` 1.2.2 distribution on PyPI](https://pypi.org/project/aiconnai-agentshield/1.2.2/)
+The [`aiconnai-agentshield` 1.2.3 distribution on PyPI](https://pypi.org/project/aiconnai-agentshield/1.2.3/)
 includes the `agentshield` Python module and CLI. In an active virtual environment
 with Python 3.8 or newer, install and verify this release:
 
 ```bash
-python -m pip install aiconnai-agentshield==1.2.2
+python -m pip install aiconnai-agentshield==1.2.3
 python -c "import agentshield; print(agentshield.__version__)"
 python -m agentshield --version
 agentshield --version
@@ -269,7 +269,7 @@ Download from the [latest release](https://github.com/aiconnai/agentshield/relea
 For container consumers, the release image tag is:
 
 ```text
-ghcr.io/aiconnai/agentshield:1.2.2
+ghcr.io/aiconnai/agentshield:1.2.3
 ```
 
 ### Docker
@@ -277,9 +277,9 @@ ghcr.io/aiconnai/agentshield:1.2.2
 The GHCR image is built with the `full` feature set, including runtime `wrap` support and experimental runtime guard commands. The image is published for `linux/amd64` and `linux/arm64`.
 
 ```bash
-docker pull ghcr.io/aiconnai/agentshield:1.2.2
-docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.2 scan .
-docker run --rm ghcr.io/aiconnai/agentshield:1.2.2 --version
+docker pull ghcr.io/aiconnai/agentshield:1.2.3
+docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.3 scan .
+docker run --rm ghcr.io/aiconnai/agentshield:1.2.3 --version
 ```
 
 If the GHCR package is private in your organization, authenticate first:
@@ -631,7 +631,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
-The [1.2.3 candidate notes](docs/releases/1.2.3.md) describe the new Guard counters and CLI changes.
+The [1.2.3 release notes](docs/releases/1.2.3.md) describe the new Guard counters and CLI changes.
 The [1.2.2 release notes](docs/releases/1.2.2.md) cover Guard response masking and client compatibility.
 For release-specific notes, see `docs/releases/1.2.1.md`, `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
 `docs/releases/1.0.2.md`, `docs/releases/1.0.1.md`, `docs/releases/1.0.0.md`,
