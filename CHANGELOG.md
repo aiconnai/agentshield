@@ -5,6 +5,18 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-12
+
+### Added
+
+- Guard reports three counters at `GET /metrics` for selected HTTP results that it leaves unchanged, masks or withholds. Selection remains opt-in.
+- Regression tests cover overlapping Guard sessions with reused request IDs and the limits of text-only masking. The BPMN map now links 21 controls to 63 tests across 17 Cargo targets.
+- Local test tools compare labeled detector cases and measure Guard latency and memory on loopback.
+
+### Changed
+
+- `scan --explain` and `quickstart` reuse the original filter patterns when explaining why no adapter matched. They skip a second compilation and preserve filter validation, display order and exit codes.
+
 ## [1.2.2] - 2026-12-12
 
 ### Added
@@ -540,6 +552,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
+[1.2.3]: https://github.com/aiconnai/agentshield/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/aiconnai/agentshield/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/aiconnai/agentshield/compare/v1.2.0...v1.2.1
 [1.1.1]: https://github.com/aiconnai/agentshield/releases/tag/v1.1.1
