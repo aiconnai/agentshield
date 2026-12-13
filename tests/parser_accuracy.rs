@@ -566,3 +566,13 @@ fn python_open_write_modes_with_a_nested_path_expression_are_writes() {
         assert!(messages[0].starts_with("File Read"), "{mode}: {messages:?}");
     }
 }
+
+// --- Nested calls, multi-line tool decorators, GitPython arguments ---------
+
+#[test]
+fn python_sink_nested_in_another_call_on_one_line_is_flagged_once() {
+    let dir = process_case("str(subprocess.run(user, shell=True))");
+    let findings = findings_for(dir.path(), "SHIELD-001");
+    assert_eq!(findings.len(), 1, "findings: {findings:?}");
+    assert!(findings[0].message.contains("subprocess.run"));
+}
