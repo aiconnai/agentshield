@@ -98,6 +98,22 @@ pub(crate) fn first_unclosed_paren(line: &str) -> Option<usize> {
 /// line breaks become spaces. Parens inside strings and comments do not count.
 /// Returns the joined text and the index of the line holding the close.
 pub(crate) fn join_call_arguments(lines: &[&str], start: usize, open: usize) -> (String, usize) {
+    let (joined, end, _closed) = join_call_arguments_inner(lines, start, open);
+    (joined, end)
+}
+
+/// Like [`join_call_arguments`], but `None` when the call is not closed within
+/// the lookahead window, so the caller can keep what it already has.
+pub(crate) fn join_closed_call_arguments(
+    lines: &[&str],
+    start: usize,
+    open: usize,
+) -> Option<(String, usize)> {
+    let (joined, end, closed) = join_call_arguments_inner(lines, start, open);
+    closed.then_some((joined, end))
+}
+
+fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (String, usize, bool) {
     let mut joined = String::new();
     let mut depth = 1usize;
     let mut quote: Option<(char, bool)> = None;
@@ -151,7 +167,7 @@ pub(crate) fn join_call_arguments(lines: &[&str], start: usize, open: usize) -> 
                 ')' | ']' | '}' => {
                     depth -= 1;
                     if depth == 0 {
-                        return (joined, idx);
+                        return (joined, idx, true);
                     }
                     joined.push(ch);
                 }
@@ -167,7 +183,7 @@ pub(crate) fn join_call_arguments(lines: &[&str], start: usize, open: usize) -> 
         joined.push(' ');
     }
 
-    (joined, last.saturating_sub(1))
+    (joined, last.saturating_sub(1), false)
 }
 
 /// Record one call: its call site, and every sink family it belongs to.

@@ -9,7 +9,7 @@ use crate::semantics::looks_sensitive_name;
 
 use super::calls::{
     CALL_NAME_BEFORE_PAREN_RE, CallContext, first_unclosed_paren, is_definition_header,
-    is_non_call_keyword, join_call_arguments, record_call,
+    is_non_call_keyword, join_call_arguments, join_closed_call_arguments, record_call,
 };
 use super::classify::{classify_argument, is_write_open_mode, loc, loc_from_range};
 use super::imports::PythonImports;
@@ -463,6 +463,16 @@ pub(crate) fn scan_python_source(
                 call_range.start(),
                 call_range.end(),
             );
+            // `CALL_RE` stops at the first `)`, which truncates the arguments
+            // of a call that nests another call (`open(expand(p), "a")`) or
+            // holds a `)` in a string. Re-read them up to the balanced close.
+            let open = call_range.start()
+                + call_range
+                    .as_str()
+                    .find('(')
+                    .expect("call match contains its opening paren");
+            let args = join_closed_call_arguments(&masked_refs, line_idx, open)
+                .map_or_else(|| cap[2].to_string(), |(joined, _end)| joined);
             record_call(
                 &CallContext {
                     param_names,
@@ -473,7 +483,7 @@ pub(crate) fn scan_python_source(
                     caller: scopes.current_name(),
                 },
                 name_match.as_str(),
-                &cap[2],
+                &args,
                 call_location,
                 parsed,
             );

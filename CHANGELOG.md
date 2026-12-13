@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DsseEnvelope::verify_with_keys` verifies a certification envelope against trusted Ed25519 public keys. It ignores signatures from other keys, rejects unsigned envelopes and treats `keyid` as an unauthenticated hint, as DSSE specifies.
 
+### Fixed
+
+- SHIELD-030 reads the docstring of a Python tool as its description when the decorator has no `description=`, as FastMCP does. Prompt injection in a tool docstring was previously not reported. An explicit description still takes precedence.
+- A list or tuple of string literals passed to `subprocess.run`, `call`, `check_call`, `check_output` or `Popen` is classified as a literal command, so `subprocess.run(["git", "status"])` no longer raises a Critical SHIELD-001. A list with any non-literal element stays tainted.
+- The Python parser reads the full arguments of a call whose first argument contains a nested call or a `)` inside a string. `open(os.path.expanduser(path), "a")` was recorded as a read because the mode argument was cut off.
+
 ### Security
 
 - `DsseEnvelope::verify` and `verify_detailed` only check each signature against the key named by its own `keyid`, so a payload re-signed with another key passes them. Their docs and [CERTIFICATION.md](docs/CERTIFICATION.md) now say so and point to `verify_with_keys`, which requires a key obtained separately.
