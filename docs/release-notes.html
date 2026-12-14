@@ -46,7 +46,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.2.3 GA</span>
+        <span class="badge-version">v1.2.4 GA</span>
       </a>
       <nav>
         <ul class="nav-links">
@@ -72,8 +72,21 @@
 
     <div class="rel-card">
       <h2>
-        v1.2.3 — Guard metrics and CLI filters
+        v1.2.4 — Trusted-key DSSE verification and parser accuracy
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 13, 2026</p>
+      <ul>
+        <li><code>DsseEnvelope::verify_with_keys</code> verifies certification envelopes against trusted Ed25519 public keys and fails closed on unsigned envelopes or malformed signature entries. Attestations now record the release version as <code>rules_version</code>.</li>
+        <li>Python parsing and MCP/framework adapters now read tool docstrings for <code>SHIELD-030</code>, extract multi-line tool decorators and same-line nested calls, avoid false positives on literal <code>subprocess</code> lists and GitPython arguments, and record unanalyzed code files as explicit coverage gaps.</li>
+        <li>HTTP Guard audit logs now record <code>rule_id</code>, <code>tool_name</code>, and <code>allowed_warned</code> with stderr outage alerts, and SARIF rules derive <code>defaultConfiguration.level</code> from rule metadata.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.2.4">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.2.3 — Guard metrics and CLI filters
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 12, 2026</p>
       <ul>

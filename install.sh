@@ -3,7 +3,7 @@
 # Usage: curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh
 #
 # Environment variables:
-#   VERSION      - Specify target version (e.g. "v1.2.3"). Defaults to latest.
+#   VERSION      - Specify target version (e.g. "v1.2.4"). Defaults to latest.
 #   INSTALL_DIR  - Target installation directory. Defaults to ~/.local/bin or /usr/local/bin.
 #
 # The archive is verified against the release's published .sha256 file before
@@ -12,7 +12,7 @@
 set -e
 
 REPO="aiconnai/agentshield"
-DEFAULT_VERSION="v1.2.3"
+DEFAULT_VERSION="v1.2.4"
 
 # Text styling
 if [ -t 1 ]; then
