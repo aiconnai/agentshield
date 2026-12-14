@@ -5,11 +5,11 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.4] - 2026-12-13
 
 ### Added
 
-- `DsseEnvelope::verify_with_keys` verifies a certification envelope against trusted Ed25519 public keys. It ignores signatures from other keys, rejects unsigned envelopes and treats `keyid` as an unauthenticated hint, as DSSE specifies.
+- `DsseEnvelope::verify_with_keys` verifies a certification envelope against trusted Ed25519 public keys. It ignores well-formed signatures from other keys, rejects unsigned envelopes and malformed signature entries (fail-closed), and treats `keyid` as an unauthenticated hint, as DSSE specifies.
 
 ### Fixed
 

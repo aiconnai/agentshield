@@ -984,6 +984,19 @@ mod tests {
     }
 
     #[test]
+    fn verify_with_keys_rejects_malformed_signature_from_untrusted_key() {
+        let mut envelope = signed_envelope(&TRUSTED_KEY);
+        envelope.signatures.push(DsseSignature {
+            keyid: hex::encode(public_key(&OTHER_KEY)),
+            sig: "not-valid-base64!!!".to_string(),
+        });
+        let error = envelope
+            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .expect_err("malformed signature must fail closed");
+        assert!(error.to_string().contains("Invalid signature"), "{error}");
+    }
+
+    #[test]
     fn verify_with_keys_treats_the_keyid_as_an_unauthenticated_hint() {
         let mut envelope = signed_envelope(&TRUSTED_KEY);
         envelope.signatures[0].keyid = String::new();
