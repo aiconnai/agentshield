@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.2.3"
+__version__ = "1.2.4"
 
 
 class AgentShieldError(Exception):

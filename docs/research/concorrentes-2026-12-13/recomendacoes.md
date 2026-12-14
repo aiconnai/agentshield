@@ -15,7 +15,7 @@ Escala: valor de 1 a 5; esforço S (dias), M (uma a duas semanas), L (mais que i
 
 São correções, não funcionalidades novas, e quase todas são pequenas.
 
-Situação: as oito foram corrigidas logo depois deste levantamento, com testes que falhavam antes da correção (ver `CHANGELOG.md`, seção Unreleased). Os dois casos do item 8 se confirmaram. Continua aberta só a decisão sobre `verify_with_keys` descrita abaixo da tabela.
+Situação: as oito foram corrigidas logo depois deste levantamento, com testes que falhavam antes da correção (ver `CHANGELOG.md`, seção Unreleased). Os dois casos do item 8 se confirmaram. As três pendências de parser/adapter abaixo foram fechadas no PR #121, e a decisão sobre `verify_with_keys` foi fechada para manter fail-closed na v1.2.4.
 
 | # | Falha | Evidência | Esforço |
 |---|---|---|---|
@@ -28,13 +28,13 @@ Situação: as oito foram corrigidas logo depois deste levantamento, com testes 
 | 7 | SARIF: o `defaultConfiguration.level` de cada regra vem do primeiro achado, não do registro de regras (`src/output/sarif.rs:72-89`). | Conferido no código. | S |
 | 8 | A confirmar (relatado pelo verificador A, não reproduzido aqui): `open(os.path.expanduser(...), "a")` classificado como leitura; detecção do Vercel AI aceita `"keywords": ["ai"]` no `package.json`. | — | S |
 
-Pendências encontradas durante as correções, ainda abertas:
+Pendências encontradas durante as correções (fechadas no PR #121):
 
 - Uma chamada perigosa aninhada em outra na mesma linha não é detectada: `str(subprocess.run(user, shell=True))` dá 0 achados, porque a expressão regular de chamadas do parser Python consome a chamada externa inteira.
 - Um decorador de tool Python em várias linhas (`@mcp.tool(\n name=..., description=...\n)`) não é reconhecido pelo extrator, então nem a descrição nem a docstring são lidas.
 - A expressão regular do GitPython ainda para no primeiro `)` dos argumentos, como fazia a de chamadas antes da correção.
 
-Decisão pendente: `DsseEnvelope::verify_with_keys` recusa o envelope inteiro se qualquer assinatura estiver malformada, mesmo de uma chave não confiável, mas ignora assinaturas válidas de chaves desconhecidas. Falhar fechado é seguro; ignorar assinaturas malformadas de chaves desconhecidas seria mais coerente com a especificação DSSE.
+Decisão fechada (v1.2.4): manter `DsseEnvelope::verify_with_keys` fail-closed (recusa o envelope inteiro se qualquer assinatura estiver malformada, mesmo de chave não confiável, mantendo o descarte de assinaturas bem-formadas de chaves desconhecidas).
 
 ## 2. Fazer na v1.3.0
 

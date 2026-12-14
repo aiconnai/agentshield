@@ -73,7 +73,7 @@ An unsigned envelope has no signatures. It can be archived, inspected, and passe
 
 A signed envelope includes one or more Ed25519 signatures. Each signature's `keyid` names the signer's public key, but it travels inside the envelope, so it proves nothing about who signed. To authenticate the signer and detect payload tampering, verify against a public key you obtained separately, such as one published with your releases:
 
-- In Rust, call `DsseEnvelope::verify_with_keys(&[expected_public_key])` with raw 32-byte Ed25519 public keys. A signature counts only if it verifies under one of them; signatures from other keys are ignored. It fails if the envelope is unsigned, if no signature verifies under a trusted key, or if a signature whose `keyid` names a trusted key does not verify. As the DSSE protocol specifies, `keyid` is only a hint: every signature is tried against every trusted key.
+- In Rust, call `DsseEnvelope::verify_with_keys(&[expected_public_key])` with raw 32-byte Ed25519 public keys. A signature counts only if it verifies under one of them; signatures from other keys are ignored. It fails if the envelope is unsigned, if any signature entry is malformed, if no signature verifies under a trusted key, or if a signature whose `keyid` names a trusted key does not verify. As the DSSE protocol specifies, `keyid` is only a hint: every signature is tried against every trusted key.
 - With a standard DSSE verifier, pin the expected public key in the same way.
 
 `DsseEnvelope::verify` and `DsseEnvelope::verify_detailed` only check that each signature matches the key named by its own `keyid`. Anyone can edit the payload, re-sign it with another key and pass those checks, so do not use them to decide whether to trust an attestation.

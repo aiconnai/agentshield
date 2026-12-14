@@ -3,13 +3,13 @@
 **Find risky behavior in MCP and AI agent extensions before they ship.**
 
 [![CI](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml/badge.svg)](https://github.com/aiconnai/agentshield/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.2.3%20GA-success.svg)](https://github.com/aiconnai/agentshield/releases/tag/v1.2.3)
+[![Release](https://img.shields.io/github/v/release/aiconnai/agentshield?label=Release&color=brightgreen)](https://github.com/aiconnai/agentshield/releases/latest)
 [![Website](https://img.shields.io/badge/Website-aiconnai.github.io%2Fagentshield-emerald.svg)](https://aiconnai.github.io/agentshield/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Crates.io](https://img.shields.io/crates/v/agent-shield.svg)](https://crates.io/crates/agent-shield)
 [![PyPI](https://img.shields.io/pypi/v/aiconnai-agentshield.svg)](https://pypi.org/project/aiconnai-agentshield/)
-[![VS Code](https://img.shields.io/badge/VS%20Code-v1.2.3-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
-[![Open VSX](https://img.shields.io/badge/Open%20VSX-v1.2.3-purple?logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
+[![VS Code](https://img.shields.io/visual-studio-marketplace/v/aiconnai-vs.agentshield?label=VS%20Code&color=blue&logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=aiconnai-vs.agentshield)
+[![Open VSX](https://img.shields.io/open-vsx/v/aiconnai-vs/agentshield?label=Open%20VSX&color=purple&logo=eclipseide)](https://open-vsx.org/extension/aiconnai-vs/agentshield)
 [![docs.rs](https://img.shields.io/docsrs/agent-shield)](https://docs.rs/agent-shield)
 
 - [Website & Interactive Playground](https://aiconnai.github.io/agentshield/)
@@ -22,7 +22,7 @@ AgentShield is an offline, high-performance Rust security engine for teams shipp
 
 It catches command injection, credential exfiltration, SSRF, unsafe file access, runtime package installs, prompt-injection surfaces, and dependency hygiene issues before an agent can call those tools.
 
-AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. The current stable release is [1.2.3](docs/releases/1.2.3.md).
+AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It operates 100% offline, keeping source code on your machine, and emits console, JSON, SARIF for GitHub Code Scanning, and standalone HTML reports. See the [latest stable release](https://github.com/aiconnai/agentshield/releases/latest) and [changelog](CHANGELOG.md).
 
 ## At a glance
 
@@ -638,6 +638,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
+The [1.2.4 candidate notes](docs/releases/1.2.4.md) cover trusted-key DSSE verification, Python parser and adapter coverage fixes, HTTP Guard audit logging, and SARIF rule defaults.
 The [1.2.3 release notes](docs/releases/1.2.3.md) describe the new Guard counters and CLI changes.
 The [1.2.2 release notes](docs/releases/1.2.2.md) cover Guard response masking and client compatibility.
 For release-specific notes, see `docs/releases/1.2.1.md`, `docs/releases/1.2.0.md`, `docs/releases/1.1.1.md`, `docs/releases/1.1.0.md`, `docs/releases/1.0.3.md`,
