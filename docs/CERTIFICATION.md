@@ -24,7 +24,7 @@ Run:
 agentshield certify . --sign-key ./ed25519.key --output agentshield-attestation.dsse.json
 ```
 
-`--sign-key` expects a raw 32-byte Ed25519 private key file. AgentShield signs the DSSE pre-authentication encoding (PAE) of the raw payload bytes, as the [DSSE protocol](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) defines it, and stores the signature plus the public-key-derived key ID (hex of the Ed25519 public key) in the envelope:
+`--sign-key` accepts a 32-byte raw binary Ed25519 private key file, a 64-character hex file, or `-` to read from stdin. AgentShield signs the DSSE pre-authentication encoding (PAE) of the raw payload bytes, as the [DSSE protocol](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md) defines it, stores the signature plus the public-key-derived key ID (hex of the Ed25519 public key) in the envelope, and prints `Public key (hex): <64-hex>` to `stderr` (leaving `stdout` as clean JSON when `--output` is omitted):
 
 ```text
 PAE = "DSSEv1" SP LEN(payloadType) SP payloadType SP LEN(body) SP body
@@ -77,6 +77,41 @@ A signed envelope includes one or more Ed25519 signatures. Each signature's `key
 - With a standard DSSE verifier, pin the expected public key in the same way.
 
 `DsseEnvelope::verify` and `DsseEnvelope::verify_detailed` only check that each signature matches the key named by its own `keyid`. Anyone can edit the payload, re-sign it with another key and pass those checks, so do not use them to decide whether to trust an attestation.
+
+## Verify an attestation
+
+Use `agentshield verify` to authenticate a DSSE attestation envelope against one or more Ed25519 public keys obtained separately (for example from a release page or pinned CI secret):
+
+```bash
+# Signature verification (envelope file or '-' for stdin)
+agentshield verify agentshield-attestation.dsse.json --trusted-key ./ed25519.pub
+cat agentshield-attestation.dsse.json | agentshield verify - --trusted-key <64-hex-public-key>
+
+# Key rotation: repeat --trusted-key to accept any trusted signer
+agentshield verify agentshield-attestation.dsse.json \
+  --trusted-key ./old.pub \
+  --trusted-key ./new.pub
+
+# Verify signature AND re-scan source directory to confirm content binding (v2 only)
+agentshield verify agentshield-attestation.dsse.json \
+  --trusted-key ./ed25519.pub \
+  --source . \
+  --ignore-tests
+```
+
+Each `--trusted-key` value accepts a path to a 32-byte raw binary public key file, a 64-character hex public key file (optional trailing `\n`/`\r\n`), or an inline 64-character hex string. Public keys do not trigger private-key permission warnings.
+
+When `--source <DIR>` is provided, `agentshield verify` re-scans `<DIR>` with the same policy resolution and fail-closed coverage enforcement as `certify`, then compares the recomputed `agentshield-source-manifest-v1` SHA-256 digest against the attested subject digest. Pass the same `--config`, `--ignore-tests`, and `--trust-target-config` flags used when creating the attestation; mismatched flags change the scanned file set and fail verification with exit code `1`. Moving or renaming `<DIR>` without changing scanned files still matches.
+
+Legacy `v1` attestations (`predicateType: https://agentshield.dev/attestation/v1`) are accepted for **signature verification only** with a warning on `stderr`, and are rejected with exit code `1` when `--source` is supplied.
+
+All malformed signature entries inside an envelope fail closed (exit code `1`), even if another signature verifies under a trusted key.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Verified (`v2` signature and optional `--source` match, or legacy `v1` signature-only with warning on `stderr`). |
+| `1` | Verification failed (unsigned, untrusted signer, tampered payload, malformed signature entry, unexpected `payloadType`/`predicateType`/subject, legacy `v1` with `--source`, or `--source` digest mismatch). |
+| `2` | Input, configuration, IO, JSON, or scan coverage error (missing/invalid `--trusted-key`, invalid Ed25519 point, unreadable envelope, invalid JSON, usage error, or incomplete `--source` scan coverage). |
 
 ## CI usage pattern
 
