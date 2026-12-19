@@ -1,10 +1,10 @@
 # AgentShield roadmap
 
-The current stable release is [v1.2.3](releases/1.2.3.md). Track follow-ups in [GitHub Issues](https://github.com/aiconnai/agentshield/issues).
+The current stable release is [v1.2.4](releases/1.2.4.md). Track follow-ups in [GitHub Issues](https://github.com/aiconnai/agentshield/issues).
 
-## v1.2.4 — release candidate
+## v1.2.4 — trusted-key DSSE verification and parser accuracy
 
-The [candidate notes](releases/1.2.4.md) cover trusted-key DSSE verification, Python parser and adapter coverage fixes, HTTP Guard audit logging and SARIF rule defaults. Review the [release checklist](RELEASE_CHECKLIST.md) before tagging. Keep installer defaults and Homebrew checksums on v1.2.3 until the new artifacts are available and verified.
+The [release notes](releases/1.2.4.md) cover trusted-key DSSE verification, Python parser and adapter coverage fixes, HTTP Guard audit logging and SARIF rule defaults. The [distribution list](releases/1.2.4.md#distribution) links to the published packages and checksums. Both installers fall back to v1.2.4 if the GitHub release lookup fails.
 
 ## v1.2.3 — Guard metrics and CLI filters
 
@@ -33,7 +33,7 @@ The [release notes](releases/1.2.2.md#distribution) link to the platform artifac
 Install the published version in an active virtual environment and check the CLI:
 
 ```bash
-python -m pip install aiconnai-agentshield==1.2.3
+python -m pip install aiconnai-agentshield==1.2.4
 agentshield --version
 ```
 
