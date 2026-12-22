@@ -13,6 +13,13 @@
 //! let report = scan(Path::new("./my-mcp-server"), &options).unwrap();
 //! println!("Pass: {}, Findings: {}", report.verdict.pass, report.findings.len());
 //! ```
+//!
+//! # Stable Facade
+//!
+//! New integrations should start from [`ScanRequest`], which can gain inputs
+//! without breaking callers and returns a [`ScanOutcome`]. The `scan*` and
+//! `render_report*` functions remain supported. See `docs/RUST_API.md` for the
+//! scope of the stable facade and the migration guidance.
 
 pub mod adapter;
 pub mod analysis;
@@ -152,6 +159,115 @@ impl ScanReport {
     }
 }
 
+/// Extensible description of one scan, and the entry point of the stable facade.
+///
+/// Fields are private and set through builder methods, so new inputs can be
+/// added without breaking callers. Every `scan*` function runs through
+/// [`ScanRequest::run`].
+///
+/// ```no_run
+/// use agentshield::{ScanOptions, ScanRequest};
+/// use std::path::Path;
+///
+/// # fn main() -> Result<(), agentshield::error::ShieldError> {
+/// let outcome = ScanRequest::new(Path::new("./my-mcp-server"))
+///     .options(ScanOptions {
+///         ignore_tests: true,
+///         ..ScanOptions::default()
+///     })
+///     .run()?;
+/// println!("Pass: {}", outcome.report.verdict.pass);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone)]
+#[must_use = "a ScanRequest does nothing until `run` is called"]
+pub struct ScanRequest<'a> {
+    path: &'a Path,
+    options: ScanOptions,
+    policy: Option<ResolvedPolicy>,
+    include_patterns: &'a [String],
+    exclude_patterns: &'a [String],
+}
+
+impl<'a> ScanRequest<'a> {
+    /// Scan `path` with default [`ScanOptions`] and no extra path filters.
+    pub fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            options: ScanOptions::default(),
+            policy: None,
+            include_patterns: &[],
+            exclude_patterns: &[],
+        }
+    }
+
+    /// Replace the scan options.
+    pub fn options(mut self, options: ScanOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Layer include and exclude patterns on top of the scan configuration.
+    /// A later call replaces the patterns from an earlier one.
+    pub fn path_filters(mut self, include: &'a [String], exclude: &'a [String]) -> Self {
+        self.include_patterns = include;
+        self.exclude_patterns = exclude;
+        self
+    }
+
+    /// Use a policy already returned by [`resolve_scan_policy`] instead of
+    /// resolving it during [`run`](Self::run).
+    ///
+    /// The supplied policy replaces [`ScanOptions::config_path`],
+    /// [`ScanOptions::custom_rules_dir`] and
+    /// [`ScanOptions::trust_target_config`], which only drive resolution.
+    pub fn resolved_policy(mut self, policy: ResolvedPolicy) -> Self {
+        self.policy = Some(policy);
+        self
+    }
+
+    /// Run the scan: detect framework, parse, analyze, evaluate policy.
+    ///
+    /// Target policy files follow the trust rule documented on [`scan`].
+    pub fn run(self) -> Result<ScanOutcome> {
+        let policy = match self.policy {
+            Some(policy) => policy,
+            None => {
+                let policy = resolve_scan_policy(self.path, &self.options)?;
+                if let Some(notice) = policy.ignored_notice() {
+                    tracing::info!("{notice}");
+                }
+                policy
+            }
+        };
+        execute_scan(
+            self.path,
+            &self.options,
+            policy,
+            self.include_patterns,
+            self.exclude_patterns,
+        )
+    }
+}
+
+/// Result of [`ScanRequest::run`]. New fields may be added in later releases.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ScanOutcome {
+    /// Findings, verdict and scanned targets.
+    pub report: ScanReport,
+    /// Filesystem gaps, parser outcomes, and artifact reads.
+    pub coverage: coverage::ScanCoverageDetails,
+}
+
+impl ScanOutcome {
+    /// Split into the tuple shape returned by [`scan_with_coverage_details`].
+    pub fn into_parts(self) -> (ScanReport, coverage::ScanCoverageDetails) {
+        (self.report, self.coverage)
+    }
+}
+
 /// Run a complete scan: detect framework, parse, analyze, evaluate policy.
 ///
 /// # Target policy trust
@@ -211,11 +327,11 @@ pub fn scan_with_coverage_details(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<(ScanReport, coverage::ScanCoverageDetails)> {
-    let policy = resolve_scan_policy(path, options)?;
-    if let Some(notice) = policy.ignored_notice() {
-        tracing::info!("{notice}");
-    }
-    scan_with_resolved_policy_details(path, options, policy, include_patterns, exclude_patterns)
+    ScanRequest::new(path)
+        .options(options.clone())
+        .path_filters(include_patterns, exclude_patterns)
+        .run()
+        .map(ScanOutcome::into_parts)
 }
 
 /// Like [`scan_with_coverage`], using an already-resolved [`ResolvedPolicy`] so
@@ -239,6 +355,22 @@ pub fn scan_with_resolved_policy_details(
     include_patterns: &[String],
     exclude_patterns: &[String],
 ) -> Result<(ScanReport, coverage::ScanCoverageDetails)> {
+    ScanRequest::new(path)
+        .options(options.clone())
+        .resolved_policy(policy)
+        .path_filters(include_patterns, exclude_patterns)
+        .run()
+        .map(ScanOutcome::into_parts)
+}
+
+/// Single scan pipeline behind [`ScanRequest::run`].
+fn execute_scan(
+    path: &Path,
+    options: &ScanOptions,
+    policy: ResolvedPolicy,
+    include_patterns: &[String],
+    exclude_patterns: &[String],
+) -> Result<ScanOutcome> {
     let rules_dir = policy.rules_dir;
     let rules_dir_explicit = policy.rules_dir_explicit;
     let mut config = policy.config;
@@ -341,7 +473,7 @@ pub fn scan_with_resolved_policy_details(
         path_filter_summary,
         fingerprints,
     };
-    Ok((report, coverage))
+    Ok(ScanOutcome { report, coverage })
 }
 
 /// Decide which config file and custom rules directory a scan of `path` uses.

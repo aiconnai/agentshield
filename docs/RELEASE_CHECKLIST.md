@@ -17,15 +17,16 @@ Use this checklist for public AgentShield releases.
 - [ ] Run `.github/scripts/check-release-invariants.sh v<version>` before pushing the tag. This must confirm the canonical Docker image is `ghcr.io/aiconnai/agentshield:<version>`.
 - [ ] Run the automated release checklist before tagging:
   ```bash
-  bash docs/harness/bin/release-checklist.sh 0.8.7 --allow-untagged
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  bash docs/harness/bin/release-checklist.sh "$version" --allow-untagged
   ```
 - [ ] Confirm no `.env` files, private keys, tokens, or local secrets are staged.
 
 ## Validation
 
-- [ ] Run `cargo test`.
-- [ ] Run `cargo clippy -- -D warnings`.
-- [ ] Run `cargo fmt --check`.
+- [ ] Run `bash scripts/check.sh` for formatting, Clippy and all-feature tests.
+- [ ] Confirm the CI API comparison uses the previous release tag and update the baseline after publication.
+- [ ] Verify published benchmark samples with `python3 scripts/benchmark.py --check`.
 - [ ] Run a CLI smoke scan against a known vulnerable fixture.
 - [ ] Run `agentshield list-rules` and check the rule list for release drift.
 - [ ] If `runtime` is part of the release, build with `--features full` and smoke test `agentshield wrap`.
@@ -52,11 +53,11 @@ Use this checklist for public AgentShield releases.
 
 - [ ] Tag the release with `v<version>`.
   ```bash
-  git tag -a v0.8.7 -m "Release v0.8.7"
+  git tag -a "v${version:?set the release version}" -m "Release v$version"
   ```
 - [ ] Run the final release checklist after tagging:
   ```bash
-  bash docs/harness/bin/release-checklist.sh 0.8.7
+  bash docs/harness/bin/release-checklist.sh "${version:?set the release version}"
   ```
 - [ ] Publish the GitHub release with release notes and artifacts.
 - [ ] Publish the crate if this is a crates.io release. `cargo publish` is the human-approved final action, and it must not run from a dirty worktree.

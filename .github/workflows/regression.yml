@@ -1,0 +1,28 @@
+name: Weekly regression checks
+
+on:
+  schedule:
+    - cron: "27 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+      - name: Exercise fixed integration cases
+        run: cargo test --all-features --locked --test scan_api --test installer_quickstart
+      - name: Build the benchmark executable
+        run: cargo bench --locked --bench scan --no-run
+      - name: Regenerate sample results on the runner
+        run: |
+          python3 scripts/benchmark.py
+          python3 scripts/benchmark.py --check
+          cat docs/benchmarks.md >> "$GITHUB_STEP_SUMMARY"

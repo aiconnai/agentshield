@@ -117,10 +117,41 @@ def linked_tests(controls):
     return targets
 
 
+def cargo_sections(output):
+    """Keep libtest output isolated by target, including identically named tests."""
+    sections = {}
+    current = None
+    for line in output.splitlines():
+        if line.startswith("     Running ") or line.lstrip().startswith("Doc-tests "):
+            current = None
+            header = re.fullmatch(r"     Running (?:unittests )?(\S+) \(.+\)", line)
+            if not header:
+                continue
+            path = header[1]
+            if path == "src/lib.rs":
+                target = ("--lib",)
+            elif path == "src/bin/cli.rs":
+                target = ("--bin", "agentshield")
+            elif re.fullmatch(r"tests/\w+\.rs", path):
+                target = ("--test", Path(path).stem)
+            else:
+                continue
+            if target in sections:
+                raise ValueError(f"duplicate Cargo target: {path}")
+            current = sections[target] = []
+        elif current is not None:
+            current.append(line)
+    return {target: "\n".join(lines) for target, lines in sections.items()}
+
+
 def verify_logs(targets, directory):
     errors = []
+    sections = cargo_sections(directory.read_text(encoding="utf-8")) if directory.is_file() else None
     for target, tests in targets.items():
-        output = (directory / ("_".join(target) + ".log")).read_text(encoding="utf-8")
+        if sections is None:
+            output = (directory / ("_".join(target) + ".log")).read_text(encoding="utf-8")
+        else:
+            output = sections.get(target, "")
         for name, ids in tests.items():
             for error in verify_results([name], output):
                 errors.append(f"{', '.join(ids)} ({' '.join(target)}): {error}")
@@ -198,7 +229,7 @@ def main():
     parser.add_argument("matrix", help="repository-relative path to the traceability matrix")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="emit the linked test plan as TSV")
-    mode.add_argument("--results", type=Path, help="verify per-target libtest logs")
+    mode.add_argument("--results", type=Path, help="verify a full Cargo log or a directory of per-target libtest logs")
     args = parser.parse_args()
     try:
         matrix_path = repository_file(ROOT, args.matrix)

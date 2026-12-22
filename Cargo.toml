@@ -2,6 +2,7 @@
 name = "agent-shield"
 version = "1.2.4"
 edition = "2024"
+rust-version = "1.96"
 resolver = "3"
 authors = ["Ronaldo Lima", "AgentShield Contributors"]
 description = "Security scanner for AI agent extensions - offline-first, multi-framework, SARIF output"

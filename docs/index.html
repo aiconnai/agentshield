@@ -33,35 +33,17 @@
     }
   }
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
-  <!-- Meta Pixel Code (Pixel ConnectAD) -->
-  <script>
-    !function(f,b,e,v,n,t,s)
-    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-    n.queue=[];t=b.createElement(e);t.async=!0;
-    t.src=v;s=b.getElementsByTagName(e)[0];
-    s.parentNode.insertBefore(t,s)}(window, document,'script',
-    'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '3053812864921317');
-    fbq('track', 'PageView');
-  </script>
-  <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=3053812864921317&ev=PageView&noscript=1"
-  /></noscript>
-  <!-- End Meta Pixel Code -->
+  <script defer src="site.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <div class="ambient-glow"></div>
 
   <!-- Navigation -->
   <header class="navbar">
     <div class="container nav-container">
-      <a href="#" class="brand" aria-label="AgentShield Home">
+      <a href="#" class="brand">
         <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
           <path d="m9 12 2 2 4-4"/>
@@ -69,15 +51,17 @@
         <span>AgentShield</span>
         <span class="badge-version">v1.2.4 GA</span>
       </a>
-      <nav aria-label="Main Navigation">
-        <ul class="nav-links">
+      <nav aria-label="Main">
+        <button class="menu-toggle btn btn-secondary" aria-expanded="false" aria-controls="navigation">Menu</button>
+        <ul class="nav-links" id="navigation">
+          <li class="mobile-only"><a href="https://github.com/aiconnai/agentshield">GitHub</a></li>
           <li><a href="#features">Features</a></li>
-          <li><a href="#playground">Explorer</a></li>
+          <li><a href="#playground">Detection Examples</a></li>
           <li><a href="rules.html">Rules</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="runtime-guard.html">Runtime Guard</a></li>
           <li><a href="release-notes.html">Releases</a></li>
-          <li><a href="#quickstart">Quick Start</a></li>
+          <li class="mobile-only"><a href="#quickstart">Quick Start</a></li>
         </ul>
       </nav>
       <div class="nav-actions">
@@ -92,65 +76,43 @@
     </div>
   </header>
 
-  <!-- Hero Section -->
+  <main id="main" tabindex="-1">
   <section class="hero">
     <div class="container">
-      <div class="hero-tag">
-        <span>🔥 UNIVERSAL AGENT SECURITY FIREWALL</span> v1.2.4 GA
-      </div>
-      <h1>Don't Let AI Agents Execute Rogue Tools.</h1>
-      <p>
-        One unvetted tool can read your AWS secrets, execute arbitrary shell scripts, or pivot through your private VPC. <strong>AgentShield provides model-agnostic, zero-trust security for agents powered by Gemini, DeepSeek, Grok, Claude, GPT, Qwen, GLM, OpenAI Codex, and Google Antigravity, scanning a typical MCP server in &lt;50ms - 100% offline.</strong>
-      </p>
+      <div class="hero-tag"><span>Open-source security scanner for MCP servers and AI agent tools</span></div>
+      <h1>Find dangerous agent tools before your agent runs them.</h1>
+      <p>AgentShield traces tool parameters through your code to catch command injection, SSRF, and unsafe deserialization. Scans run locally or in CI. Your code stays on your machine or runner.</p>
       <div class="hero-cta">
-        <a href="#quickstart" class="btn btn-primary">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="4 17 10 11 4 5"/>
-            <line x1="12" y1="19" x2="20" y2="19"/>
-          </svg>
-          Scan Your Agents (cargo install)
-        </a>
-        <a href="https://github.com/aiconnai/agentshield/tree/main/vscode" class="btn btn-secondary" target="_blank" rel="noopener">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M17.58 2.05L7.02 11.2l3.43 3.02 7.13-6.23v-5.94zm-11.16 9.15L2 14.54l4.42 3.34 3.43-3.02-3.43-3.66zm11.16 4.61l-7.13-6.23-3.43 3.02 10.56 9.15v-5.94z"/>
-          </svg>
-          VS Code Extension (1-Click Fix)
-        </a>
+        <a href="#quickstart" class="btn btn-primary">Run your first scan</a>
+        <a href="#playground" class="btn btn-secondary">See an example finding</a>
       </div>
-
-      <!-- Live Terminal Simulation -->
+      <div class="hero-meta">Free · MIT or Apache-2.0 · SARIF for GitHub</div>
       <div class="terminal-window">
         <div class="terminal-header">
-          <div class="terminal-controls">
+          <div class="terminal-controls" aria-hidden="true">
             <div class="terminal-dot dot-red"></div>
             <div class="terminal-dot dot-yellow"></div>
             <div class="terminal-dot dot-green"></div>
           </div>
-          <div class="terminal-title">bash: agentshield scan . --explain</div>
+          <div class="terminal-title">Example workflow · abridged</div>
         </div>
-        <div class="terminal-body" id="hero-terminal">
-          <div><span class="t-prompt">$</span> <span class="t-cmd">agentshield scan ./agent-tools --fail-on high --explain</span></div>
-          <div class="t-banner">  AgentShield v1.2.4 (offline agent security engine)</div>
-          <div class="t-dim">  Target: ./agent-tools [Adapters: MCP, OpenAI Codex, Google Antigravity]</div>
-          <div class="t-dim">  Parsed 18 files (AST + Interprocedural Call Graph) in 24ms</div>
-          <br>
-          <div><span class="t-crit">[BLOCKED]</span> <span class="t-target">tools/executor.py:18</span> <span class="t-crit">SHIELD-001 (Critical)</span>: Interprocedural Command Injection</div>
-          <div class="t-dim">  Flow: Tool 'exec_task' param 'query' -> helper_format() -> subprocess.run(shell=True)</div>
-          <br>
-          <div><span class="t-warn">[FIXABLE]</span> <span class="t-target">config/settings.py:42</span> <span class="t-warn">SHIELD-016 (High)</span>: Insecure yaml.load() deserializer</div>
-          <div class="t-dim">  Remediation: Auto-fixable in 1 click</div>
-          <br>
-          <div><span class="t-prompt">$</span> <span class="t-cmd">agentshield fix .</span></div>
-          <div class="t-pass">[PASS] Fixed SHIELD-016 in settings.py: replaced 'yaml.load' -> 'yaml.safe_load'</div>
-          <div><span class="t-pass">✔ 1 patch applied cleanly. Zero vulnerabilities remaining.</span></div>
+        <div class="terminal-body">
+          <div><span class="t-prompt">$</span> agentshield scan . --fail-on high --explain</div>
+          <div><span class="t-crit">Critical · SHIELD-001</span> Command Injection</div>
+          <div><span class="t-crit">Critical · SHIELD-016</span> Unsafe Deserialization</div>
+          <div><span class="t-prompt">$</span> agentshield fix . --rules SHIELD-016 --dry-run</div>
+          <div class="t-dim">Review the proposed change · yaml.load → yaml.safe_load</div>
+          <div><span class="t-prompt">$</span> agentshield fix . --rules SHIELD-016</div>
+          <div class="t-pass">Successfully applied 1 fix(es). Run <code>agentshield scan</code> to verify.</div>
+          <div><span class="t-prompt">$</span> agentshield scan . --fail-on high --explain</div>
+          <div class="t-warn">1 critical finding remains · SHIELD-001</div>
         </div>
       </div>
 
-      <!-- Proof / Metrics Bar -->
       <div class="metrics-bar">
         <div class="metric-item">
-          <div class="metric-number">&lt; 50ms</div>
-          <div class="metric-label">Scan Latency</div>
+          <div class="metric-number">CLI</div>
+          <div class="metric-label"><a href="benchmarks.html">View benchmarks</a></div>
         </div>
         <div class="metric-item">
           <div class="metric-number">100%</div>
@@ -158,11 +120,11 @@
         </div>
         <div class="metric-item">
           <div class="metric-number">11</div>
-          <div class="metric-label">Agent Frameworks</div>
+          <div class="metric-label">Framework &amp; client families</div>
         </div>
         <div class="metric-item">
           <div class="metric-number">37</div>
-          <div class="metric-label">OWASP & CWE Rules</div>
+          <div class="metric-label">Built-in rules</div>
         </div>
         <div class="metric-item">
           <div class="metric-number">1-Click</div>
@@ -199,42 +161,42 @@
 
       <div class="pain-grid">
         <div class="pain-card">
-          <h4>
+          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
               <line x1="12" y1="8" x2="12" y2="12"/>
               <line x1="12" y1="16" x2="12.01" y2="16"/>
             </svg>
             Stealth Secret Exfiltration
-          </h4>
+          </h3>
           <p>An innocent-looking tool reads local <code>.env</code> credentials or SSH keys and silently POSTs them to an external endpoint during prompt execution.</p>
         </div>
 
         <div class="pain-card">
-          <h4>
+          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="4 17 10 11 4 5"/>
               <line x1="12" y1="19" x2="20" y2="19"/>
             </svg>
             Indirect Command Injection
-          </h4>
+          </h3>
           <p>Prompt injection tricks the LLM into passing <code>; rm -rf /</code> into a nested utility helper that invokes <code>subprocess.run(shell=True)</code>.</p>
         </div>
 
         <div class="pain-card">
-          <h4>
+          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"/>
               <line x1="2" y1="12" x2="22" y2="12"/>
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
             </svg>
             Internal Cloud SSRF
-          </h4>
+          </h3>
           <p>A web retrieval tool gets tricked into querying <code>http://169.254.169.254/latest/meta-data/</code> to dump cloud IAM roles and private VPC services.</p>
         </div>
 
         <div class="pain-card">
-          <h4>
+          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
               <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
@@ -242,7 +204,7 @@
               <line x1="6" y1="18" x2="6.01" y2="18"/>
             </svg>
             Runtime Backdoors
-          </h4>
+          </h3>
           <p>Skills and extensions executing dynamic code (<code>eval()</code>, <code>pip install</code>) pull unvetted remote payloads into your agent context at runtime.</p>
         </div>
       </div>
@@ -278,7 +240,7 @@
             </svg>
           </div>
           <h3>Interprocedural Taint Engine</h3>
-          <p>Tracks tainted tool parameters through helper functions, utility wrappers, and class methods to downstream sinks (`subprocess`, `fetch`, arbitrary file access).</p>
+          <p>Tracks tainted tool parameters through helper functions, utility wrappers, and class methods to downstream sinks (<code>subprocess</code>, <code>fetch</code>, arbitrary file access).</p>
         </div>
 
         <div class="feature-card">
@@ -288,7 +250,7 @@
             </svg>
           </div>
           <h3>Automated 1-Click Remediation</h3>
-          <p>`agentshield fix` automatically rewrites insecure deserializers (`yaml.load` &rarr; `safe_load`, `pickle` &rarr; `json`) and pins unpinned dependencies with full unified diff previews.</p>
+          <p><code>agentshield fix</code> automatically rewrites insecure deserializers (<code>yaml.load</code> &rarr; <code>safe_load</code>, <code>pickle</code> &rarr; <code>json</code>) and pins unpinned dependencies with full unified diff previews.</p>
         </div>
 
         <div class="feature-card">
@@ -298,7 +260,7 @@
             </svg>
           </div>
           <h3>Runtime Guard Reverse Proxy</h3>
-          <p>Real-time MCP proxy (`agentshield guard`) for stdio and HTTP/SSE streams. Inspects `tools/call` JSON-RPC payloads, enforces policies, and redacts leaked credentials on outgoing streams.</p>
+          <p>Real-time MCP proxy (<code>agentshield guard</code>) for stdio and HTTP/SSE streams. Inspects <code>tools/call</code> JSON-RPC payloads, enforces policies, and redacts leaked credentials on outgoing streams.</p>
         </div>
 
         <div class="feature-card">
@@ -311,7 +273,7 @@
             </svg>
           </div>
           <h3>Custom Declarative Rules</h3>
-          <p>Author organization-specific rules in `.agentshield/rules/*.yaml`. Supports source code regex with file globs, banned dependency rules, and prohibited tool name matchers.</p>
+          <p>Author organization-specific rules in <code>.agentshield/rules/*.yaml</code>. Supports source code regex with file globs, banned dependency rules, and prohibited tool name matchers.</p>
         </div>
 
         <div class="feature-card">
@@ -328,61 +290,39 @@
     </div>
   </section>
 
-  <!-- Interactive Rule Explorer & Playground -->
+  <!-- Detection Examples -->
   <section class="section" id="playground">
     <div class="container">
       <div class="section-header">
-        <h2>Interactive Detection Playground</h2>
-        <p>Explore real-world vulnerability patterns and see how AgentShield's AST and dataflow engines catch them.</p>
+        <h2>Detection Examples</h2>
+        <p>These illustrations show how each rule works. The snippets are incomplete and the rule details come from the catalog. Run the command below in your own project to get actual findings.</p>
       </div>
-
       <div class="playground-container">
-        <div class="playground-nav">
-          <button class="tab-btn active" data-rule="ssrf">SHIELD-003: SSRF</button>
-          <button class="tab-btn" data-rule="cmd">SHIELD-001: Command Injection</button>
-          <button class="tab-btn" data-rule="deserial">SHIELD-016: Unsafe Deserializer</button>
-          <button class="tab-btn" data-rule="toxic">SHIELD-020: Toxic Flow</button>
-          <button class="tab-btn" data-rule="hermes">Hermes Agent</button>
+        <div class="playground-nav" role="tablist" aria-label="Detection Examples">
+          <button class="tab-btn active" data-rule="ssrf" role="tab" id="tab-ssrf" aria-controls="example-panel" aria-selected="true">SHIELD-003: SSRF</button>
+          <button class="tab-btn" data-rule="cmd" role="tab" id="tab-cmd" aria-controls="example-panel" aria-selected="false" tabindex="-1">SHIELD-001: Command Injection</button>
+          <button class="tab-btn" data-rule="deserial" role="tab" id="tab-deserial" aria-controls="example-panel" aria-selected="false" tabindex="-1">SHIELD-016: Unsafe Deserializer</button>
+          <button class="tab-btn" data-rule="toxic" role="tab" id="tab-toxic" aria-controls="example-panel" aria-selected="false" tabindex="-1">SHIELD-020: Toxic Flow</button>
+          <button class="tab-btn" data-rule="hermes" role="tab" id="tab-hermes" aria-controls="example-panel" aria-selected="false" tabindex="-1">SHIELD-027: Hermes Agent</button>
         </div>
-        <div class="playground-content">
+        <div class="playground-content" role="tabpanel" id="example-panel" tabindex="0" aria-labelledby="tab-ssrf">
           <div class="code-panel">
-            <div class="panel-header">
-              <span class="panel-title">Source Code (Vulnerable Tool Handler)</span>
-            </div>
-            <pre><code id="playground-code">// server.ts (MCP Server)
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
-
-const server = new McpServer({ name: "api-fetcher", version: "1.0.0" });
-
-// ❌ Vulnerable: Tool accepts arbitrary URL and fetches without allowlist
-server.tool(
-  "fetch_api_docs",
-  { target_url: z.string().url() },
-  async ({ target_url }) => {
-    const res = await fetch(target_url); // Reaches 169.254.169.254 or localhost
-    return { content: [{ type: "text", text: await res.text() }] };
-  }
-);</code></pre>
+            <h3 class="panel-title">Before</h3>
+            <pre><code id="before"></code></pre>
+            <h3 class="panel-title">After</h3>
+            <pre><code id="after"></code></pre>
           </div>
-
           <div class="analysis-panel">
-            <div>
-              <div class="panel-header">
-                <span class="panel-title">AgentShield Finding Analysis</span>
-                <span id="finding-pill" class="severity-pill pill-crit">CRITICAL</span>
-              </div>
-              <div class="finding-card">
-                <div class="finding-title" id="finding-title">SHIELD-003: Unvalidated URL Parameter to Network Sink</div>
-                <div class="finding-desc" id="finding-desc">Tool parameter 'target_url' flows directly into 'fetch()' without allowlist validation or metadata endpoint filtering.</div>
-              </div>
-            </div>
-
-            <div class="remediation-box">
-              <h5>Recommended Remediation</h5>
-              <p id="remediation-text">Validate 'target_url' against an explicit domain allowlist and block access to cloud metadata IP (169.254.169.254) and private networks.</p>
-            </div>
+            <h3 class="panel-title">Data path</h3>
+            <p id="flow"></p>
+            <h3 class="panel-title">Rule details · default severity</h3>
+            <pre><code id="finding"></code></pre>
+            <a id="rule-link" href="rules.html">Read the rule</a>
           </div>
+        </div>
+        <div class="example-command">
+          <code id="example-command">agentshield scan . --format json</code>
+          <button class="btn btn-secondary" data-copy="example-command">Copy command</button>
         </div>
       </div>
     </div>
@@ -398,35 +338,35 @@ server.tool(
 
       <div class="ecosystem-grid">
         <div class="ecosystem-card">
-          <h4>ChatGPT & OpenAI Codex</h4>
+          <h3>ChatGPT & OpenAI Codex</h3>
           <p>Audits Custom GPT Actions, OpenAPI schemas, OpenAI Agents SDK tool definitions, and Codex code execution surfaces.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>Google Antigravity & Gemini</h4>
+          <h3>Google Antigravity & Gemini</h3>
           <p>Hardens Google Antigravity (AGY) agent tools, subagents, and Gemini tool-calling workflows against command injection and SSRF.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>Claude Desktop & Claude Code</h4>
+          <h3>Claude Desktop & Claude Code</h3>
           <p>Validates MCP configurations, server manifests, and terminal capabilities before agents execute tools on your machine.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>Model Context Protocol (MCP)</h4>
+          <h3>Model Context Protocol (MCP)</h3>
           <p>Deep AST and interprocedural taint analysis for TypeScript and Python MCP servers, tool schemas, and stdio/SSE endpoints.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>Cursor & Cursor Rules</h4>
+          <h3>Cursor & Cursor Rules</h3>
           <p>Analyzes <code>.cursorrules</code> and AI IDE guidance files for toxic prompt injection, unauthorized network egress, and shell execution.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>Hermes Agent</h4>
+          <h3>Hermes Agent</h3>
           <p>Audits Hermes config/profiles (<code>config.yaml</code>, <code>~/.hermes/</code>), <code>mcp_servers</code> definitions, <code>.hermes.md</code> context surfaces, and skill trees.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>LangChain & LangGraph</h4>
+          <h3>LangChain & LangGraph</h3>
           <p>Audits Python and TypeScript multi-agent graphs, tool nodes, and dependency supply chain hygiene.</p>
         </div>
         <div class="ecosystem-card">
-          <h4>CrewAI, OpenClaw & Browser Use</h4>
+          <h3>CrewAI, OpenClaw & Browser Use</h3>
           <p>Protects autonomous role-playing agents, OpenClaw <code>SKILL.md</code> skills, and browser automation workflows (Playwright MCP, Browser Use).</p>
         </div>
       </div>
@@ -437,69 +377,16 @@ server.tool(
   <section class="section" id="comparison">
     <div class="container">
       <div class="section-header">
-        <h2>How AgentShield Compares</h2>
-        <p>Built for teams that need deep, offline, deterministic security without sending code to a cloud service.</p>
+        <h2>Where to use AgentShield</h2>
+        <p>Compare workflows in <a href="https://github.com/aiconnai/agentshield/tree/v1.2.4">AgentShield v1.2.4</a>, released December 13, 2026.</p>
       </div>
-
-      <div class="comparison-table-wrapper">
+      <div class="comparison-table-wrapper" role="region" aria-label="Workflow comparison" tabindex="0">
         <table class="comparison-table">
-          <thead>
-            <tr>
-              <th>Feature</th>
-              <th class="table-highlight">AgentShield v1.0</th>
-              <th>mcp-scan</th>
-              <th>Invariant Labs</th>
-            </tr>
-          </thead>
+          <thead><tr><th>Workflow</th><th>When to use it</th><th>Reference</th></tr></thead>
           <tbody>
-            <tr>
-              <td>Engine</td>
-              <td class="table-highlight">Native Rust (&lt;50ms)</td>
-              <td>Python</td>
-              <td>Cloud / Hosted</td>
-            </tr>
-            <tr>
-              <td>Offline / Air-Gapped</td>
-              <td class="table-highlight">100% Offline</td>
-              <td>Partial</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <td>Framework Adapters</td>
-              <td class="table-highlight">7 Frameworks</td>
-              <td>MCP Only</td>
-              <td>MCP Only</td>
-            </tr>
-            <tr>
-              <td>Interprocedural Taint</td>
-              <td class="table-highlight">Yes (Cross-Function)</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <td>Automated Remediation (Fix)</td>
-              <td class="table-highlight">Yes (CLI + VS Code)</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <td>Declarative Custom Rules</td>
-              <td class="table-highlight">Yes (.yaml / .json)</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <td>Runtime Guard Proxy</td>
-              <td class="table-highlight">Yes (stdio + SSE/HTTP)</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <td>SARIF / GitHub Action</td>
-              <td class="table-highlight">Native Support</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
+            <tr><th scope="row">Local scan</th><td>Review findings before committing.</td><td><a href="#quickstart">CLI setup</a></td></tr>
+            <tr><th scope="row">GitHub Actions</th><td>Report findings on pull requests with SARIF.</td><td><a href="https://github.com/aiconnai/agentshield/blob/v1.2.4/action.yml">Action inputs</a></td></tr>
+            <tr><th scope="row">Runtime guard</th><td>Apply policy while tools are running.</td><td><a href="runtime-guard.html">Guard guide</a></td></tr>
           </tbody>
         </table>
       </div>
@@ -510,30 +397,29 @@ server.tool(
   <section class="section" id="quickstart">
     <div class="container">
       <div class="section-header">
-        <h2>Get Started in Seconds</h2>
-        <p>Choose your preferred installation method to start securing your agent extensions today.</p>
+        <h2>Run your first scan</h2>
+        <p>Choose a setup. For a local scan, open a supported project in your terminal. <a href="install.sh">Inspect install.sh</a> before running it.</p>
       </div>
 
-      <div class="install-tabs">
-        <button class="install-tab-btn active" data-install="curl">curl (Linux / macOS)</button>
-        <button class="install-tab-btn" data-install="brew">Homebrew</button>
-        <button class="install-tab-btn" data-install="pypi">Python (PyPI)</button>
-        <button class="install-tab-btn" data-install="cli">Cargo (Rust)</button>
-        <button class="install-tab-btn" data-install="vscode">VS Code Extension</button>
-        <button class="install-tab-btn" data-install="action">GitHub Action</button>
-        <button class="install-tab-btn" data-install="docker">Docker</button>
+      <div class="install-tabs" role="tablist" aria-label="Setup method">
+        <button class="install-tab-btn active" data-install="curl" role="tab" id="tab-curl" aria-controls="install-panel" aria-selected="true">curl (Linux / macOS)</button>
+        <button class="install-tab-btn" data-install="brew" role="tab" id="tab-brew" aria-controls="install-panel" aria-selected="false" tabindex="-1">Homebrew</button>
+        <button class="install-tab-btn" data-install="pypi" role="tab" id="tab-pypi" aria-controls="install-panel" aria-selected="false" tabindex="-1">Python (PyPI)</button>
+        <button class="install-tab-btn" data-install="cli" role="tab" id="tab-cli" aria-controls="install-panel" aria-selected="false" tabindex="-1">Cargo (Rust)</button>
+        <button class="install-tab-btn" data-install="vscode" role="tab" id="tab-vscode" aria-controls="install-panel" aria-selected="false" tabindex="-1">VS Code Extension</button>
+        <button class="install-tab-btn" data-install="action" role="tab" id="tab-action" aria-controls="install-panel" aria-selected="false" tabindex="-1">GitHub Action</button>
+        <button class="install-tab-btn" data-install="docker" role="tab" id="tab-docker" aria-controls="install-panel" aria-selected="false" tabindex="-1">Docker</button>
       </div>
 
-      <div class="install-content-box">
-        <button class="copy-btn" id="copy-install-btn">Copy</button>
-        <pre><code id="install-code"># ⚡ Fast 1-line installation for macOS & Linux (Apple Silicon, Intel, ARM64, x86_64)
-curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh
-
-# Verify installation:
-agentshield --version</code></pre>
+      <div class="install-content-box" role="tabpanel" id="install-panel" tabindex="0" aria-labelledby="tab-curl">
+        <button class="copy-btn" data-copy="install-code">Copy</button>
+        <pre><code id="install-code">curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh</code></pre>
       </div>
+      <p id="next-step">Run the scanner in your project root.</p>
     </div>
   </section>
+  </main>
+  <div id="copy-status" role="status" aria-live="polite"></div>
 
   <!-- Footer -->
   <footer class="footer">
@@ -544,16 +430,16 @@ agentshield --version</code></pre>
           <p>Security scanner and runtime guard for AI agent extensions. Open source, offline-first, and community driven.</p>
         </div>
         <div class="footer-col">
-          <h4>Product</h4>
+          <h3>Product</h3>
           <ul>
             <li><a href="#features">Features</a></li>
-            <li><a href="#playground">Rule Explorer</a></li>
-            <li><a href="#comparison">Comparison</a></li>
-            <li><a href="https://github.com/aiconnai/agentshield/tree/main/vscode" target="_blank" rel="noopener">VS Code Extension</a></li>
+            <li><a href="#playground">Detection Examples</a></li>
+            <li><a href="#comparison">Workflows</a></li>
+            <li><a href="https://github.com/aiconnai/agentshield/tree/main/vscode" target="_blank" rel="noopener">VS Code source</a></li>
           </ul>
         </div>
         <div class="footer-col">
-          <h4>Documentation</h4>
+          <h3>Documentation</h3>
           <ul>
             <li><a href="https://docs.rs/agent-shield" target="_blank" rel="noopener">docs.rs API</a></li>
             <li><a href="rules.html">Detection Rules</a></li>
@@ -563,7 +449,7 @@ agentshield --version</code></pre>
           </ul>
         </div>
         <div class="footer-col">
-          <h4>Community</h4>
+          <h3>Community</h3>
           <ul>
             <li><a href="https://crates.io/crates/agent-shield" target="_blank" rel="noopener">Crates.io</a></li>
             <li><a href="https://github.com/aiconnai/agentshield" target="_blank" rel="noopener">GitHub</a></li>
@@ -579,6 +465,5 @@ agentshield --version</code></pre>
     </div>
   </footer>
 
-  <script src="site.js"></script>
 </body>
 </html>

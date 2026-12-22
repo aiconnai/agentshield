@@ -106,9 +106,7 @@ if [ -f "$RELEASE_INVARIANTS" ]; then
   run "release invariants" bash "$RELEASE_INVARIANTS" "v$VERSION"
 fi
 
-run "cargo fmt" cargo fmt --check
-run "cargo clippy" cargo clippy -- -D warnings
-run "cargo test" cargo test
+run "Rust checks" bash scripts/check.sh
 run "cargo publish dry-run" cargo publish --dry-run
 
 echo "PASS: release checklist completed for $VERSION"

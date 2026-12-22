@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Release Notes: AgentShield</title>
   <meta name="description" content="Release notes and version history for AgentShield security scanner.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
   <style>
     .rel-hero { padding: 60px 0 40px; text-align: center; }
@@ -16,25 +13,10 @@
     .rel-card ul { margin-left: 20px; color: var(--text-secondary); margin-bottom: 16px; }
     .rel-card li { margin-bottom: 8px; }
   </style>
-  <!-- Meta Pixel Code (Pixel ConnectAD) -->
-  <script>
-    !function(f,b,e,v,n,t,s)
-    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-    n.queue=[];t=b.createElement(e);t.async=!0;
-    t.src=v;s=b.getElementsByTagName(e)[0];
-    s.parentNode.insertBefore(t,s)}(window, document,'script',
-    'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '3053812864921317');
-    fbq('track', 'PageView');
-  </script>
-  <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=3053812864921317&ev=PageView&noscript=1"
-  /></noscript>
-  <!-- End Meta Pixel Code -->
+  <script defer src="site.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <div class="ambient-glow"></div>
 
   <!-- Navigation -->
@@ -48,8 +30,11 @@
         <span>AgentShield</span>
         <span class="badge-version">v1.2.4 GA</span>
       </a>
-      <nav>
-        <ul class="nav-links">
+      <nav aria-label="Main">
+        <button class="menu-toggle btn btn-secondary" aria-expanded="false" aria-controls="navigation">Menu</button>
+        <ul class="nav-links" id="navigation">
+          <li class="mobile-only"><a href="index.html#quickstart">Quick Start</a></li>
+          <li class="mobile-only"><a href="https://github.com/aiconnai/agentshield">GitHub</a></li>
           <li><a href="index.html#features">Features</a></li>
           <li><a href="rules.html">Rules</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
@@ -64,7 +49,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main" tabindex="-1" class="container">
     <div class="rel-hero">
       <h1>Release Notes & Roadmap</h1>
       <p style="color: var(--text-secondary);">Track stable releases and major architecture milestones.</p>

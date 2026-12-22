@@ -8,11 +8,11 @@ use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::coverage::{CoverageRecorder, DetailedCoverageReason};
 use crate::ir::data_surface::{TaintPath, TaintSink, TaintSinkType, TaintSource, TaintSourceType};
 use crate::ir::{Language, ScanTarget, SourceFile, SourceLocation};
-use crate::parser::python::defs::mask_strings_and_comments;
 
-use super::bindings::{
-    Call, Origin, Parameter, Scope, Value, mask_js_non_code, may_declare_tool, scopes_for_file,
-};
+mod imports;
+use imports::{imports_from_source, python_import_targets};
+
+use super::bindings::{Call, Origin, Parameter, Scope, Value, may_declare_tool, scopes_for_file};
 use super::types::CallGraph;
 
 pub const MAX_PROPAGATION_DEPTH: usize = 16;
@@ -517,90 +517,6 @@ fn modeled_call_name(name: &str, kind: TaintSinkType) -> bool {
     }
 }
 
-fn imports_from_source(language: Language, source: &str) -> Vec<Import> {
-    if language == Language::Python {
-        let masked = mask_strings_and_comments(source);
-        return masked
-            .lines()
-            .filter_map(|line| line.strip_prefix("from ")?.split_once(" import "))
-            .flat_map(|(module, names)| {
-                names
-                    .trim()
-                    .trim_start_matches('(')
-                    .trim_end_matches(')')
-                    .split(',')
-                    .filter_map(move |item| {
-                        let mut words = item.split_whitespace();
-                        let exported = words.next()?;
-                        let local = match (words.next(), words.next()) {
-                            (Some("as"), Some(alias)) => alias,
-                            _ => exported,
-                        };
-                        Some(Import {
-                            local: local.to_owned(),
-                            exported: exported.to_owned(),
-                            module: module.to_owned(),
-                        })
-                    })
-            })
-            .collect();
-    }
-    if matches!(language, Language::TypeScript | Language::JavaScript) && source.contains("import ")
-    {
-        let code = mask_js_non_code(source, true);
-        return source
-            .lines()
-            .zip(code.lines())
-            .filter_map(|(line, masked)| masked.starts_with("import ").then_some(line))
-            .filter_map(|line| {
-                let (clause, expression) = line.strip_prefix("import ")?.rsplit_once(" from ")?;
-                let module = expression
-                    .trim()
-                    .trim_end_matches(';')
-                    .trim_matches(['\'', '"']);
-                let names = clause.trim().strip_prefix('{')?.strip_suffix('}')?;
-                module.starts_with('.').then_some((module, names))
-            })
-            .flat_map(|(module, names)| {
-                names.split(',').filter_map(move |item| {
-                    let mut words = item.split_whitespace();
-                    let exported = words.next()?;
-                    let local = match (words.next(), words.next()) {
-                        (Some("as"), Some(alias)) => alias,
-                        _ => exported,
-                    };
-                    Some(Import {
-                        local: local.to_owned(),
-                        exported: exported.to_owned(),
-                        module: module.to_owned(),
-                    })
-                })
-            })
-            .collect();
-    }
-    Vec::new()
-}
-
-fn python_import_targets(caller: &Path, module: &str, path: &Path, root: &Path) -> bool {
-    let relative_depth = module.bytes().take_while(|byte| *byte == b'.').count();
-    let module = module.trim_start_matches('.');
-    if module.is_empty() || !module.split('.').all(super::bindings::identifier) {
-        return false;
-    }
-    let module: PathBuf = module.split('.').collect();
-    if relative_depth > 0 {
-        return caller
-            .ancestors()
-            .nth(relative_depth)
-            .is_some_and(|parent| {
-                let module = parent.join(module);
-                path == module.with_extension("py") || path == module.join("__init__.py")
-            });
-    }
-    let module = root.join(module);
-    path == module.with_extension("py") || path == module.join("__init__.py")
-}
-
 struct Traversal<'a, 'b> {
     program: &'b Program<'a>,
     graph: Option<&'b CallGraph>,
@@ -888,58 +804,4 @@ pub(crate) fn analyze_and_enrich_targets(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scope_cache_reuses_only_identical_source_bytes() {
-        let original = SourceFile {
-            path: PathBuf::from("catalog.py"),
-            language: Language::Python,
-            content: "def first():\n    return 'label'\n".into(),
-            size_bytes: 32,
-            content_hash: "reported-hash".into(),
-        };
-        let repeated = original.clone();
-        let changed = SourceFile {
-            content: "def other():\n    return 'label'\n".into(),
-            ..original.clone()
-        };
-        let mut cache = ScopeCache::new([&original, &changed, &repeated]);
-
-        let first = cache.scopes(&original);
-        let near = cache.scopes(&changed);
-        let same = cache.scopes(&repeated);
-        assert_eq!(first[1].name.as_deref(), Some("first"));
-        assert_eq!(near[1].name.as_deref(), Some("other"));
-        assert!(Arc::ptr_eq(&first[1], &same[1]));
-        assert!(!Arc::ptr_eq(&first[1], &near[1]));
-    }
-
-    #[test]
-    fn node_request_operands_keep_scalar_urls_and_project_only_transmitted_fields() {
-        let code = "function requestStatus(target) { return https.request(target); }";
-        let source = SourceFile {
-            path: PathBuf::from("health.js"),
-            language: Language::JavaScript,
-            content: code.into(),
-            size_bytes: code.len() as u64,
-            content_hash: "test-only".into(),
-        };
-        let scopes = scopes_for_file(&source);
-        let call = scopes
-            .iter()
-            .flat_map(|scope| &scope.calls)
-            .find(|call| call.name == "https.request")
-            .expect("modeled request");
-        let consumed = network_operands(call, &call.name, false);
-        let projected = |field: &str| Origin::Parameter {
-            name: "target".into(),
-            fields: vec![field.into()],
-        };
-        assert!(consumed.carries(&Origin::parameter("target"), false));
-        assert!(consumed.carries(&projected("headers"), false));
-        assert!(consumed.carries(&projected("path"), false));
-        assert!(!consumed.carries(&projected("localLabel"), false));
-    }
-}
+mod tests;

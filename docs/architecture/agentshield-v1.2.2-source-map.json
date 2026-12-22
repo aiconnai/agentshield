@@ -336,11 +336,11 @@
         "tests/runtime_mcp_proxy.rs#bridge_masks_multiline_json_without_changing_the_response_envelope",
         "src/runtime/mcp_proxy_http/sse.rs#sse_masks_multiline_json_and_preserves_framing_across_chunks",
         "src/runtime/mcp_proxy_http/sse.rs#sse_masks_initial_bom_and_cr_fields_in_all_framings",
-        "src/runtime/mcp_proxy_http/mod.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
-        "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
-        "src/runtime/mcp_proxy_http/mod.rs#blocked_notification_only_batch_is_accepted_without_body",
+        "src/runtime/mcp_proxy_http/tests.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
+        "src/runtime/mcp_proxy_http/tests.rs#blocked_notification_only_batch_is_accepted_without_body",
         "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects",
-        "src/runtime/mcp_proxy_http/mod.rs#streamable_http_post_relays_non_sse_body_and_content_length"
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_relays_non_sse_body_and_content_length"
       ],
       "scope_note": "A regressão de stdio executa a CLI com um processo filho. A de SSE usa fluxos em memória e divide um escape JSON entre dois chunks HTTP."
     },
@@ -360,8 +360,8 @@
       ],
       "expected": "Após a política, o plano HTTP rejeita roteamento ambíguo e lote com ferramenta selecionada antes de enviar ao servidor. A chamada selecionada exige ID string ou inteiro.",
       "tests": [
-        "src/runtime/mcp_proxy_http/mod.rs#batches_with_a_selected_tool_are_rejected_as_a_unit",
-        "src/runtime/mcp_proxy_http/mod.rs#opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding"
+        "src/runtime/mcp_proxy_http/tests.rs#batches_with_a_selected_tool_are_rejected_as_a_unit",
+        "src/runtime/mcp_proxy_http/tests.rs#opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding"
       ]
     },
     {
@@ -389,10 +389,10 @@
       ],
       "expected": "Com seleção por nome exato, SSE mantém o tratamento de eventos. Para HTTP sem SSE o Guard valida o resultado antes da entrega, preserva os bytes sem alteração, recalcula o tamanho após mascarar ou retém o corpo com -32003. A segunda chamada recebe o texto entregue na mesma sessão.",
       "tests": [
-        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length",
-        "src/runtime/mcp_proxy_http/mod.rs#http_redaction_preserves_original_bytes_outside_its_scope",
-        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_withholds_unsupported_http_and_json_without_leaking_body",
-        "src/runtime/mcp_proxy_http/mod.rs#selected_tool_keeps_existing_sse_redaction",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length",
+        "src/runtime/mcp_proxy_http/tests.rs#http_redaction_preserves_original_bytes_outside_its_scope",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_withholds_unsupported_http_and_json_without_leaking_body",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_keeps_existing_sse_redaction",
         "tests/guard_http_chaining.rs#streamable_http_chains_original_text_by_default",
         "tests/guard_http_chaining.rs#streamable_http_isolates_selected_and_unselected_chains"
       ]

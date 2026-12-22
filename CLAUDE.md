@@ -20,7 +20,6 @@ agentshield/
 │   ├── lib.rs                    # Public API: scan(), render_report()
 │   ├── error.rs                  # ShieldError (thiserror)
 │   ├── bin/cli.rs                # Clap CLI: discover, scan, setup, reporting, runtime
-│   ├── discovery/                # CLI-private registry, parsers, and safe filesystem reads
 │   ├── ir/                       # Intermediate Representation (ScanTarget)
 │   │   ├── mod.rs                # ScanTarget, Framework, SourceFile, ArgumentSource
 │   │   ├── tool_surface.rs       # Tool definitions, permissions
@@ -127,7 +126,7 @@ agentshield/
 │   │   │   ├── sanitizer.rs      # SanitizerCategory, pattern tables, categorization
 │   │   │   └── sink_policy.rs    # Sink safety logic, sanitizer_allows_sink
 │   │   └── sensitivity.rs        # Sensitive-name heuristics (pub(crate))
-│   ├── discovery/                # Local client discovery & config parsing (modularized)
+│   ├── discovery/                # CLI-private client discovery & config parsing (modularized)
 │   │   ├── mod.rs                # Module re-exports, test suite
 │   │   ├── types.rs              # ClientId, DiscoveryEnvelope, DiscoveryEntry, limits
 │   │   ├── registry.rs           # Descriptor registry & path prefix validation
@@ -148,7 +147,7 @@ agentshield/
 │   │   ├── mod.rs                # RuleEngine, Detector trait
 │   │   ├── finding.rs            # Finding, Severity, Evidence structs
 │   │   ├── fingerprint.rs        # Scheme-v2 finding fingerprints (scan-root-relative path + snippet)
-│   │   ├── registry.rs           # Rule metadata registry
+│   │   ├── custom.rs             # Declarative YAML custom rules
 │   │   ├── policy.rs             # Policy evaluation (.agentshield.toml)
 │   │   └── builtin/              # 37 built-in detectors (SHIELD-001..037)
 │   │       ├── test_helpers.rs   # Shared detector unit test target builders
@@ -198,15 +197,15 @@ agentshield/
 │   ├── runtime_mcp_proxy.rs      # Stdio MCP proxy loop, batch & exit-code propagation tests
 │   ├── runtime_guard_config.rs   # Runtime guard fail-closed config loading tests
 │   └── fixtures/                 # Fixture projects (MCP, CrewAI, LangChain, Hermes, safe baselines)
-│   ├── mcp_servers/
-│   │   ├── safe_calculator/      # Zero-finding baseline
-│   │   ├── safe_filesystem/      # Cross-file validation test (v0.2.2)
-│   │   ├── vuln_cmd_inject/      # SHIELD-001 true positive
-│   │   ├── vuln_ssrf/            # SHIELD-003 true positive
-│   │   └── vuln_cred_exfil/      # SHIELD-002 true positive
-│   ├── crewai_project/           # CrewAI adapter test (v0.2.4)
-│   ├── langchain_project/        # LangChain adapter test (v0.2.4)
-│   └── hermes_agent/             # Hermes Agent adapter fixtures
+│       ├── mcp_servers/
+│       │   ├── safe_calculator/  # Zero-finding baseline
+│       │   ├── safe_filesystem/  # Cross-file validation test (v0.2.2)
+│       │   ├── vuln_cmd_inject/  # SHIELD-001 true positive
+│       │   ├── vuln_ssrf/        # SHIELD-003 true positive
+│       │   └── vuln_cred_exfil/  # SHIELD-002 true positive
+│       ├── crewai_project/       # CrewAI adapter test (v0.2.4)
+│       ├── langchain_project/    # LangChain adapter test (v0.2.4)
+│       └── hermes_agent/         # Hermes Agent adapter fixtures
 ├── benches/                      # Criterion benchmarks
 │   └── scan.rs                   # Parser, rules, composite flow, and taint benchmarks
 ├── fuzz/                         # Continuous fuzzing targets (libfuzzer-sys / cargo-fuzz)
@@ -236,6 +235,10 @@ agentshield/
 
 ## Common Commands
 
+Use Rust 1.96 or newer. Run `bash scripts/check.sh` for the same Rust checks
+as CI. New integrations should use [ScanRequest](docs/RUST_API.md).
+Run `python3 scripts/benchmark.py` to refresh the CLI benchmark tables.
+
 ```bash
 # Build
 cargo build --release
@@ -248,7 +251,7 @@ cargo bench --no-run
 cargo bench --bench scan
 
 # Lint
-cargo clippy -- -D warnings
+cargo clippy --all-features --all-targets --locked -- -D warnings
 cargo fmt --check
 
 # Run CLI
@@ -275,7 +278,6 @@ echo -n "$KEY" | cargo run -- certify . --sign-key - --output attestation.json
 # VS Code extension
 cd vscode
 npm ci
-npm run compile
 npm test
 npm audit --audit-level=moderate
 npm run package
@@ -395,7 +397,7 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 3. Register in `src/rules/builtin/mod.rs` → `all_detectors()`
 4. Add tests in the same file
 5. Add fixture in `tests/fixtures/` if applicable
-6. Run `cargo test && cargo clippy -- -D warnings`
+6. Run `bash scripts/check.sh`
 
 ## Adding a New Adapter
 

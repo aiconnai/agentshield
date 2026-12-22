@@ -12,6 +12,24 @@ ROOT = checker["ROOT"]
 MATRIX = ROOT / "docs/architecture/agentshield-v1.2.2-source-map.json"
 
 
+class CargoLogTests(unittest.TestCase):
+    def test_namesakes_and_doctests_stay_separate(self):
+        sections = checker["cargo_sections"](
+            "     Running unittests src/lib.rs (target/debug/deps/lib-1)\n"
+            "test same ... ok\n"
+            "     Running tests/other.rs (target/debug/deps/other-2)\n"
+            "test same ... ignored\n"
+            "   Doc-tests agentshield\n"
+            "test same ... ok\n"
+        )
+        self.assertFalse(checker["verify_results"](["same"], sections[("--lib",)]))
+        self.assertTrue(checker["verify_results"](["same"], sections[("--test", "other")]))
+
+    def test_repeated_target_fails(self):
+        with self.assertRaises(ValueError):
+            checker["cargo_sections"]("     Running tests/a.rs (target/a)\n" * 2)
+
+
 class MatrixTests(unittest.TestCase):
     def setUp(self):
         self.matrix = json.loads(MATRIX.read_text(encoding="utf-8"))

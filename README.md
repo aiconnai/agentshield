@@ -18,7 +18,7 @@
 - [Security Policy](SECURITY.md)
 - [License](LICENSE)
 
-AgentShield is an offline, high-performance Rust security engine for teams shipping tool-enabled AI agents across the modern AI stack. Native adapters cover MCP servers, OpenClaw skills, Hermes Agent configs, CrewAI, LangChain/LangGraph, GPT Actions, and Cursor Rules; the same checks help harden repositories built around OpenAI Agents SDK, Claude Code, Claude Desktop MCP setups, Browser Use, FastMCP, GitHub MCP Server, Playwright MCP, and other tool-heavy workflows.
+AgentShield is an offline Rust security engine for teams shipping tool-enabled AI agents across the modern AI stack. Native adapters cover MCP servers, OpenClaw skills, Hermes Agent configs, CrewAI, LangChain/LangGraph, GPT Actions, Cursor Rules, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel; the same checks help harden repositories built around OpenAI Agents SDK, Claude Code, Claude Desktop MCP setups, Browser Use, FastMCP, GitHub MCP Server, Playwright MCP, and other tool-heavy workflows.
 
 It catches command injection, credential exfiltration, SSRF, unsafe file access, runtime package installs, prompt-injection surfaces, and dependency hygiene issues before an agent can call those tools.
 
@@ -31,8 +31,8 @@ AgentShield runs as a CLI, GitHub Action, VS Code extension, or Rust library. It
 | Scanner surface | Normalizes 11 framework/client families into one IR: MCP, OpenClaw, Hermes Agent, CrewAI, LangChain/LangGraph, GPT Actions, Cursor Rules, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel. |
 | Interprocedural Taint | Deep cross-function & cross-method call-graph analysis tracking untrusted inputs through utility wrappers to execution sinks in Python and TypeScript. |
 | Detection | 37 built-in contextual rules plus a declarative YAML custom rule engine (`.agentshield/rules/*.yaml`). |
-| Automated Remediation | Instant auto-fixing (`agentshield fix`) and VS Code lightbulb code actions (`Cmd + .`) for unsafe deserializers and unpinned dependencies. |
-| Runtime Guard | Reverse proxy for MCP stdio and HTTP/SSE streams inspecting tool calls in real time and redacting leaked secrets. |
+| Automated Remediation | Auto-fixing (`agentshield fix`) and VS Code lightbulb code actions (`Cmd + .`) for unsafe deserializers and unpinned dependencies. |
+| Runtime Guard | Reverse proxy for MCP stdio and HTTP/SSE streams inspecting tool calls and redacting leaked secrets. |
 | Workflow fit | Works locally, in CI, in VS Code, and in GitHub Code Scanning without sending source code to a hosted service. |
 
 For runtime guard scope and roadmap, see [docs/RUNTIME_GUARD.md](docs/RUNTIME_GUARD.md).
@@ -93,7 +93,7 @@ workflow that runs CodeQL, Gitleaks, Semgrep CE, and AgentShield together.
 |---------|:-----------:|:--------:|:--------------:|
 | Rust single binary | Yes | No | No |
 | Offline / local-first | Yes | Partial | No |
-| Multi-framework adapters | Yes (7 frameworks) | MCP-focused | MCP-focused |
+| Multi-framework adapters | Yes (11 families) | MCP-focused | MCP-focused |
 | Interprocedural Call-Graph Taint | Yes | No | No |
 | Declarative Custom Rules (`.yaml`) | Yes | No | No |
 | Automated Remediation (`fix`) | Yes | No | No |
@@ -111,12 +111,12 @@ workflow that runs CodeQL, Gitleaks, Semgrep CE, and AgentShield together.
 Install the [AgentShield VS Code Extension](vscode/) for inline security findings and lightbulb quick-fixes:
 
 - **Inline Diagnostics**: Findings are highlighted as you type and on file save.
-- **Lightbulb Quick-Fixes (`Cmd + .` / `Alt + Enter`)**: Instant 1-click remediation for unsafe deserializers (`yaml.load` $\to$ `safe_load`) and unpinned dependencies.
+- **Lightbulb Quick-Fixes (`Cmd + .` / `Alt + Enter`)**: 1-click remediation for unsafe deserializers (`yaml.load` $\to$ `safe_load`) and unpinned dependencies.
 - **Interactive Suppressions**: Suppress false positives with a rationale saved directly to `.agentshield.toml`.
 
 ### GitHub Action
 
-Add to `.github/workflows/security.yml`:
+Create a workflow in your project, for example `./.github/workflows/security.yml`:
 
 ```yaml
 name: Agent Security
@@ -153,7 +153,7 @@ Set `require-complete-coverage: true` to fail on unexpected scan coverage gaps. 
 
 > [!IMPORTANT]
 > **Shipping fast without a security team?**  
-> Give us a ⭐ **star** to bookmark AgentShield. Run a 50ms scan before your next deploy so you never push rogue tools or leaked credentials to production.
+> Give us a ⭐ **star** to bookmark AgentShield. Run a scan before your next deploy to catch risky tools and leaked credentials. Measured results and their conditions are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ### CLI
 
@@ -291,6 +291,9 @@ gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-
 
 ### From source
 
+Use Rust 1.96 or newer. For library integrations see the [Rust API guide](docs/RUST_API.md).
+The [contribution guide](CONTRIBUTING.md) describes the shared checks.
+
 ```bash
 git clone https://github.com/aiconnai/agentshield.git
 cd agentshield
@@ -339,6 +342,10 @@ AgentShield runs all matching adapters in a repository instead of stopping at th
 | LangChain / LangGraph | Supported | LangChain/LangGraph dependency metadata, imports, and `langgraph.json` |
 | GPT Actions | Supported | Action/OpenAPI-style surfaces for custom GPT integrations |
 | Cursor Rules | Supported | Cursor rule files and related agent guidance surfaces |
+| Vercel AI SDK | Supported | TypeScript/JavaScript projects using `ai` or `@ai-sdk/*` |
+| AutoGen | Supported | Python projects detected from `autogen`/`pyautogen` dependencies or imports |
+| LlamaIndex | Supported | Python projects detected from `llama-index` dependencies or imports |
+| Semantic Kernel | Supported | Python projects detected from `semantic-kernel` dependencies or imports |
 
 ---
 

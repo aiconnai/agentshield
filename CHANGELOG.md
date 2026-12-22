@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.3] - 2026-12-12
 
+Completed roadmap issues [#105](https://github.com/aiconnai/agentshield/issues/105),
+[#106](https://github.com/aiconnai/agentshield/issues/106),
+[#107](https://github.com/aiconnai/agentshield/issues/107),
+[#108](https://github.com/aiconnai/agentshield/issues/108) and
+[#109](https://github.com/aiconnai/agentshield/issues/109). The
+[expanded traceability matrix](docs/architecture/agentshield-v1.2.2-source-map.json)
+records the linked tests. Structured rewriting was not enabled.
+
 ### Added
 
 - Guard reports three counters at `GET /metrics` for selected HTTP results that it leaves unchanged, masks or withholds. Selection remains opt-in.
@@ -577,6 +585,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
+[1.2.4]: https://github.com/aiconnai/agentshield/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/aiconnai/agentshield/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/aiconnai/agentshield/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/aiconnai/agentshield/compare/v1.2.0...v1.2.1

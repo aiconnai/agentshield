@@ -1,6 +1,6 @@
 # AgentShield for VS Code
 
-**Inline security findings for AI agent extensions — MCP, OpenClaw, CrewAI, LangChain/LangGraph, GPT Actions, and Cursor Rules.**
+**Inline security findings for AI agent extensions.**
 
 AgentShield scans your AI agent tools for command injection, SSRF, credential exfiltration, and additional vulnerability patterns. Findings appear as inline squiggles and in the Problems panel.
 
@@ -9,8 +9,8 @@ AgentShield scans your AI agent tools for command injection, SSRF, credential ex
 - **Inline diagnostics** — security findings shown directly in the editor with severity-colored underlines
 - **Automatic scanning** — rescans on file save (debounced, configurable)
 - **Status bar** — shows scan status, finding count, and the installed CLI version
-- **20 detectors** — SHIELD-001 through SHIELD-020 covering command injection, capability mismatch, SSRF, credential leaks, arbitrary file access, archive traversal, secret leakage, and more
-- **Current framework coverage** — MCP servers, OpenClaw skills, CrewAI agents, LangChain/LangGraph tools, GPT Actions, and Cursor Rules
+- **37 built-in rules** — SHIELD-001 through SHIELD-037, provided by the installed CLI
+- **Framework coverage** — 11 adapter families, listed under [Supported Frameworks](#supported-frameworks)
 
 ## Requirements
 
@@ -36,7 +36,7 @@ cargo install agent-shield
 
 ## Usage
 
-1. Open a project containing AI agent tools (MCP server, OpenClaw skill, CrewAI agent, LangChain/LangGraph tool, GPT Action, Cursor Rule, etc.)
+1. Open a project containing AI agent tools
 2. The extension auto-scans on open and shows findings inline
 3. Use `Cmd+Shift+P` > **AgentShield: Scan Workspace** to trigger a manual scan
 4. Click the status bar item to rescan
@@ -44,14 +44,19 @@ cargo install agent-shield
 
 ## Supported Frameworks
 
-The VS Code extension displays findings produced by the installed AgentShield CLI. Current AgentShield scans cover:
+The VS Code extension displays findings produced by the installed AgentShield CLI, so coverage depends on the CLI version. Current AgentShield scans cover:
 
 - MCP servers
 - OpenClaw skills
+- Hermes Agent projects
 - CrewAI agents and tools
 - LangChain tools and LangGraph projects
 - GPT Actions
 - Cursor Rules
+- Vercel AI SDK projects
+- AutoGen projects
+- LlamaIndex projects
+- Semantic Kernel projects
 
 ## CLI Compatibility
 
@@ -81,6 +86,8 @@ Suppressions are managed by the AgentShield CLI using each finding's stable fing
 
 ## Detection Rules
 
+Severities are rule defaults. A finding or your policy may use a different one.
+
 | ID | Name | Severity |
 |----|------|----------|
 | SHIELD-001 | Command Injection | Critical |
@@ -95,14 +102,31 @@ Suppressions are managed by the AgentShield CLI using each finding's stable fing
 | SHIELD-010 | Typosquat Detection | Medium |
 | SHIELD-011 | Dynamic Code Execution | Critical |
 | SHIELD-012 | No Lockfile | Low |
-| SHIELD-013 | Metadata SSRF | High |
-| SHIELD-014 | Download-Write-Execute Chain | High |
+| SHIELD-013 | Metadata SSRF | Critical |
+| SHIELD-014 | Download-Write-Execute Chain | Critical |
 | SHIELD-015 | Overbroad Filesystem Scope | High |
-| SHIELD-016 | Unsafe Deserialization | High |
-| SHIELD-017 | Archive Traversal | High |
-| SHIELD-018 | Secret Leakage | Critical |
+| SHIELD-016 | Unsafe Deserialization | Critical |
+| SHIELD-017 | Archive Traversal (Zip Slip) | High |
+| SHIELD-018 | Secret Leakage | High |
 | SHIELD-019 | Capability / Description Mismatch | High |
 | SHIELD-020 | Arbitrary Read Exfiltration Chain | High |
+| SHIELD-021 | SQL Injection | Critical |
+| SHIELD-022 | Local File Exfiltration via Webhook | Critical |
+| SHIELD-023 | System Prompt Injection Surface | High |
+| SHIELD-024 | Insecure Network Bind | High |
+| SHIELD-025 | Insecure Temporary File Creation | Medium |
+| SHIELD-026 | Insecure Prompt Template Concatenation | High |
+| SHIELD-027 | Hardcoded AI & Cloud Provider Secrets | Critical |
+| SHIELD-028 | Untrusted Dynamic Tool Registration / Hot-Loading | High |
+| SHIELD-029 | Cross-Session State Bleed in Multi-Tenant Agents | Medium |
+| SHIELD-030 | Tool Description Prompt Injection / Shadow Descriptions | High |
+| SHIELD-031 | Insecure Inter-Agent Delegation / Unauthenticated Subagent Spawn | High |
+| SHIELD-032 | Insecure MCP Resource URI Path Traversal / Resource Tampering | High |
+| SHIELD-033 | Unrestricted Tool Schema Reflection / Sensitive Introspection | Medium |
+| SHIELD-034 | Insecure Agent Checkpoint / Unsigned State Deserialization | High |
+| SHIELD-035 | Unauthenticated MCP SSE Transport / Missing Origin Validation | High |
+| SHIELD-036 | Tool Response Prompt Injection / Unsanitized Parameter Reflection | High |
+| SHIELD-037 | Agent Memory Poisoning / Unsanitized Vector Store Write | High |
 
 ## Links
 

@@ -23,10 +23,13 @@ cargo build --release
 Before opening a PR, run:
 
 ```bash
-cargo test
-cargo fmt --check
-cargo clippy -- -D warnings
+bash scripts/check.sh
 ```
+
+The minimum supported Rust version is 1.96. The script runs the same format,
+Clippy (all targets and features) and locked all-feature tests as CI.
+For a single stage use `bash scripts/check.sh fmt`, `bash scripts/check.sh lint`
+or `bash scripts/check.sh test`. See [the Rust API guide](docs/RUST_API.md).
 
 Run the CLI smoke checks you changed before/after your edits when relevant:
 

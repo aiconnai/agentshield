@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Detection Rules: AgentShield</title>
   <meta name="description" content="Complete reference for AgentShield's 37 built-in security detection rules (SHIELD-001..037) for AI agent extensions and MCP servers.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
   <style>
     .rules-header { padding: 60px 0 30px; text-align: center; }
@@ -40,25 +37,10 @@
     .search-input { width: 100%; padding: 14px 20px; border-radius: var(--radius-full); background: var(--bg-surface); border: 1px solid var(--border-active); color: var(--text-primary); font-size: 1rem; font-family: var(--font-sans); outline: none; }
     .search-input:focus { border-color: var(--color-emerald); box-shadow: 0 0 15px rgba(16, 185, 129, 0.2); }
   </style>
-  <!-- Meta Pixel Code (Pixel ConnectAD) -->
-  <script>
-    !function(f,b,e,v,n,t,s)
-    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-    n.queue=[];t=b.createElement(e);t.async=!0;
-    t.src=v;s=b.getElementsByTagName(e)[0];
-    s.parentNode.insertBefore(t,s)}(window, document,'script',
-    'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '3053812864921317');
-    fbq('track', 'PageView');
-  </script>
-  <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=3053812864921317&ev=PageView&noscript=1"
-  /></noscript>
-  <!-- End Meta Pixel Code -->
+  <script defer src="site.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <div class="ambient-glow"></div>
 
   <!-- Navigation -->
@@ -72,8 +54,11 @@
         <span>AgentShield</span>
         <span class="badge-version">v1.2.4 GA</span>
       </a>
-      <nav>
-        <ul class="nav-links">
+      <nav aria-label="Main">
+        <button class="menu-toggle btn btn-secondary" aria-expanded="false" aria-controls="navigation">Menu</button>
+        <ul class="nav-links" id="navigation">
+          <li class="mobile-only"><a href="index.html#quickstart">Quick Start</a></li>
+          <li class="mobile-only"><a href="https://github.com/aiconnai/agentshield">GitHub</a></li>
           <li><a href="index.html#features">Features</a></li>
           <li><a href="rules.html" style="color: var(--text-primary);">Rules</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
@@ -88,20 +73,20 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main" tabindex="-1" class="container">
     <div class="rules-header">
       <h1>Detection Rules Catalog</h1>
       <p style="color: var(--text-secondary); max-width: 680px; margin: 0 auto 24px;">
         AgentShield ships 37 built-in rules (SHIELD-001..037) mapping to CWE and OWASP MCP Top 10 categories, catching toxic data flows, command execution, and prompt surfaces.
       </p>
       <div class="search-bar">
-        <input type="text" id="rule-search" class="search-input" placeholder="Search rules (e.g. SSRF, command, deserialization, CWE-78)...">
+        <input type="text" id="rule-search" aria-label="Search rules" class="search-input" placeholder="Search rules (e.g. SSRF, command, deserialization, CWE-78)...">
       </div>
     </div>
 
     <div id="rules-list">
       <!-- SHIELD-001 -->
-      <article class="rule-card" data-search="shield-001 command injection cwe-78 mcp05 subprocess os.system execution">
+      <article class="rule-card" id="shield-001" data-search="shield-001 command injection cwe-78 mcp05 subprocess os.system execution">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-001</span>
           <span class="rule-name">Command Injection</span>
@@ -129,7 +114,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-002 -->
-      <article class="rule-card" data-search="shield-002 credential exfiltration cwe-522 mcp06 os.environ requests post secrets">
+      <article class="rule-card" id="shield-002" data-search="shield-002 credential exfiltration cwe-522 mcp06 os.environ requests post secrets">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-002</span>
           <span class="rule-name">Credential Exfiltration</span>
@@ -143,11 +128,11 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-003 -->
-      <article class="rule-card" data-search="shield-003 ssrf server-side request forgery cwe-918 mcp05 fetch requests.get network">
+      <article class="rule-card" id="shield-003" data-search="shield-003 ssrf server-side request forgery cwe-918 mcp05 fetch requests.get network">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-003</span>
           <span class="rule-name">Server-Side Request Forgery (SSRF)</span>
-          <span class="severity-pill pill-crit">CRITICAL</span>
+          <span class="severity-pill pill-warn">HIGH</span>
           <span class="rule-meta-tag">CWE-918</span>
           <span class="rule-meta-tag">OWASP MCP05</span>
         </div>
@@ -157,7 +142,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-004 -->
-      <article class="rule-card" data-search="shield-004 arbitrary file access path traversal cwe-22 mcp02 open read write fs">
+      <article class="rule-card" id="shield-004" data-search="shield-004 arbitrary file access path traversal cwe-22 mcp02 open read write fs">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-004</span>
           <span class="rule-name">Arbitrary File Access</span>
@@ -171,11 +156,11 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-016 -->
-      <article class="rule-card" data-search="shield-016 unsafe deserialization cwe-502 yaml.load pickle.loads auto-fix">
+      <article class="rule-card" id="shield-016" data-search="shield-016 unsafe deserialization cwe-502 yaml.load pickle.loads auto-fix">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-016</span>
           <span class="rule-name">Unsafe Deserialization</span>
-          <span class="severity-pill pill-warn">HIGH</span>
+          <span class="severity-pill pill-crit">CRITICAL</span>
           <span class="rule-meta-tag">CWE-502</span>
           <span class="rule-meta-tag">Auto-Fixable</span>
         </div>
@@ -185,11 +170,11 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-020 -->
-      <article class="rule-card" data-search="shield-020 composite toxic flow data exfiltration read network cwe-200">
+      <article class="rule-card" id="shield-020" data-search="shield-020 composite toxic flow data exfiltration read network cwe-200">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-020</span>
           <span class="rule-name">Composite Read-Exfiltrate Flow</span>
-          <span class="severity-pill pill-crit">HIGH</span>
+          <span class="severity-pill pill-warn">HIGH</span>
           <span class="rule-meta-tag">CWE-200</span>
           <span class="rule-meta-tag">Multi-Stage</span>
         </div>
@@ -199,7 +184,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-021 -->
-      <article class="rule-card" data-search="shield-021 sql injection database query unparameterized cwe-89 mcp database">
+      <article class="rule-card" id="shield-021" data-search="shield-021 sql injection database query unparameterized cwe-89 mcp database">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-021</span>
           <span class="rule-name">SQL Injection in Database Tools</span>
@@ -213,7 +198,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-022 -->
-      <article class="rule-card" data-search="shield-022 file exfiltration webhook multipart upload cwe-200 mcp data exfil">
+      <article class="rule-card" id="shield-022" data-search="shield-022 file exfiltration webhook multipart upload cwe-200 mcp data exfil">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-022</span>
           <span class="rule-name">Local File Exfiltration via Webhook</span>
@@ -227,7 +212,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-023 -->
-      <article class="rule-card" data-search="shield-023 system prompt injection tampering jailbreak template cwe-74 mcp prompt injection">
+      <article class="rule-card" id="shield-023" data-search="shield-023 system prompt injection tampering jailbreak template cwe-74 mcp prompt injection">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-023</span>
           <span class="rule-name">System Prompt Injection Surface</span>
@@ -241,7 +226,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-024 -->
-      <article class="rule-card" data-search="shield-024 insecure network bind 0.0.0.0 open host port unauthenticated mcp cwe-1327 cwe-306">
+      <article class="rule-card" id="shield-024" data-search="shield-024 insecure network bind 0.0.0.0 open host port unauthenticated mcp cwe-1327 cwe-306">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-024</span>
           <span class="rule-name">Insecure Network Bind</span>
@@ -255,7 +240,7 @@ def execute(safe_target: str):
       </article>
 
       <!-- SHIELD-025 -->
-      <article class="rule-card" data-search="shield-025 insecure temporary file creation tmp mktemp race condition symlink cwe-377 cwe-378">
+      <article class="rule-card" id="shield-025" data-search="shield-025 insecure temporary file creation tmp mktemp race condition symlink cwe-377 cwe-378">
         <div class="rule-meta">
           <span class="rule-id">SHIELD-025</span>
           <span class="rule-name">Insecure Temporary File Creation</span>
@@ -266,6 +251,14 @@ def execute(safe_target: str):
         <p style="color: var(--text-secondary); margin-bottom: 12px;">
           Detects temporary file creation using predictable paths in shared directories (<code>/tmp/...</code>, <code>/var/tmp/...</code>) or deprecated functions like <code>tempfile.mktemp()</code> subject to race conditions and symlink attacks.
         </p>
+      </article>
+      <article class="rule-card" id="shield-027" data-search="shield-027 hardcoded secrets hermes">
+        <div class="rule-meta">
+          <span class="rule-id">SHIELD-027</span>
+          <span class="rule-name">Hardcoded AI &amp; Cloud Provider Secrets</span>
+          <span class="severity-pill pill-crit">CRITICAL</span>
+        </div>
+        <p>Keep provider credentials out of configuration files. Inject them at launch through your secret manager.</p>
       </article>
     </div>
   </main>

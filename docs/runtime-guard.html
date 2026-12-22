@@ -5,36 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Runtime Guard: AgentShield</title>
   <meta name="description" content="AgentShield Runtime Guard: Real-time MCP proxy for stdio and HTTP/SSE streams inspecting tool calls and redacting leaked credentials.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css">
   <style>
     .guard-hero { padding: 60px 0 40px; text-align: center; }
     .guard-hero h1 { font-size: 2.8rem; margin-bottom: 14px; }
     .guard-section { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 32px; margin-bottom: 30px; }
-    .guard-section h3 { font-size: 1.4rem; margin-bottom: 14px; color: var(--text-primary); }
+    .guard-section h2 { font-size: 1.4rem; margin-bottom: 14px; color: var(--text-primary); }
     .guard-code { background: #0d1117; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 18px; font-family: var(--font-mono); font-size: 0.9rem; overflow-x: auto; margin-top: 12px; }
   </style>
-  <!-- Meta Pixel Code (Pixel ConnectAD) -->
-  <script>
-    !function(f,b,e,v,n,t,s)
-    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-    n.queue=[];t=b.createElement(e);t.async=!0;
-    t.src=v;s=b.getElementsByTagName(e)[0];
-    s.parentNode.insertBefore(t,s)}(window, document,'script',
-    'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '3053812864921317');
-    fbq('track', 'PageView');
-  </script>
-  <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=3053812864921317&ev=PageView&noscript=1"
-  /></noscript>
-  <!-- End Meta Pixel Code -->
+  <script defer src="site.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <div class="ambient-glow"></div>
 
   <!-- Navigation -->
@@ -48,8 +30,11 @@
         <span>AgentShield</span>
         <span class="badge-version">v1.2.4 GA</span>
       </a>
-      <nav>
-        <ul class="nav-links">
+      <nav aria-label="Main">
+        <button class="menu-toggle btn btn-secondary" aria-expanded="false" aria-controls="navigation">Menu</button>
+        <ul class="nav-links" id="navigation">
+          <li class="mobile-only"><a href="index.html#quickstart">Quick Start</a></li>
+          <li class="mobile-only"><a href="https://github.com/aiconnai/agentshield">GitHub</a></li>
           <li><a href="index.html#features">Features</a></li>
           <li><a href="rules.html">Rules</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
@@ -64,7 +49,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="main" tabindex="-1" class="container">
     <div class="guard-hero">
       <h1>Runtime Guard & MCP Proxy</h1>
       <p style="color: var(--text-secondary); max-width: 720px; margin: 0 auto;">
@@ -73,11 +58,11 @@
     </div>
 
     <div class="guard-section">
-      <h3>1. Remote HTTP / SSE &amp; Streamable HTTP MCP Proxy</h3>
+      <h2>1. Remote HTTP / SSE &amp; Streamable HTTP MCP Proxy</h2>
       <p style="color: var(--text-secondary);">
         Place AgentShield in front of remote or containerized MCP Streamable HTTP (<code>/mcp</code>) and legacy HTTP/SSE (<code>/sse</code>, <code>/message</code>) endpoints. It inspects JSON-RPC <code>tools/call</code> payloads, enforces DNS-rebinding <code>Origin</code> checks (<code>--allowed-origin</code>), tracks <code>Mcp-Session-Id</code> lifecycles, writes JSONL audit logs (<code>--audit-log</code>), and redacts leaked credentials from streaming responses.
       </p>
-      <pre class="guard-code"><code># Start reverse-proxy listening on localhost:8080 forwarding to remote server
+      <pre class="guard-code" tabindex="0"><code># Start reverse-proxy listening on localhost:8080 forwarding to remote server
 agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000
 
 # With policy config, audit log, and custom Origin allowlist:
@@ -87,20 +72,20 @@ agentshield guard --listen 127.0.0.1:8080 --target http://127.0.0.1:3000 \
     </div>
 
     <div class="guard-section">
-      <h3>2. Stdio MCP Process Wrapper</h3>
+      <h2>2. Stdio MCP Process Wrapper</h2>
       <p style="color: var(--text-secondary);">
         Bridge local stdio MCP processes directly into Claude Desktop or coding agents while enforcing runtime guard invariants:
       </p>
-      <pre class="guard-code"><code># Bridge stdio process
+      <pre class="guard-code" tabindex="0"><code># Bridge stdio process
 agentshield guard --mcp-proxy -- npx -y @modelcontextprotocol/server-postgres "postgresql://..."</code></pre>
     </div>
 
     <div class="guard-section">
-      <h3>3. Egress Policy Enforcement</h3>
+      <h2>3. Egress Policy Enforcement</h2>
       <p style="color: var(--text-secondary);">
         Automatically generate network egress allowlists based on static tool scans, then lock outbound traffic with <code>agentshield wrap</code>:
       </p>
-      <pre class="guard-code"><code># 1. Generate egress policy from static scan
+      <pre class="guard-code" tabindex="0"><code># 1. Generate egress policy from static scan
 agentshield scan . --emit-egress-policy agentshield.egress.toml
 
 # 2. Run agent execution wrapped by local egress proxy

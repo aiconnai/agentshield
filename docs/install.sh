@@ -201,4 +201,4 @@ esac
 printf "\n${BOLD}🚀 Quick Start:${RESET}\n"
 printf "  Scan your workspace:    ${GREEN}agentshield scan .${RESET}\n"
 printf "  Interactive explorer:   ${GREEN}agentshield scan . --explain${RESET}\n"
-printf "  1-Click security fix:   ${GREEN}agentshield fix --all${RESET}\n\n"
+printf "  Preview proposed fixes: ${GREEN}agentshield fix . --dry-run${RESET}\n\n"
