@@ -630,14 +630,9 @@ impl Traversal<'_, '_> {
 }
 
 fn keyword_parameter<'a>(parameters: &'a [Parameter], keyword: &str) -> Option<&'a Parameter> {
-    parameters.iter().find(|parameter| {
-        parameter.keyword
-            && parameter
-                .names
-                .as_slice()
-                .iter()
-                .any(|name| name == keyword)
-    })
+    parameters
+        .iter()
+        .find(|parameter| parameter.keyword && parameter.names.iter().any(|name| name == keyword))
 }
 
 fn tool_parameter(source: &TaintSource) -> Option<&str> {
