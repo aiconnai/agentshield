@@ -186,6 +186,7 @@ pub struct ScanRequest<'a> {
     path: &'a Path,
     options: ScanOptions,
     policy: Option<ResolvedPolicy>,
+    collect_inventory: bool,
     include_patterns: &'a [String],
     exclude_patterns: &'a [String],
 }
@@ -197,6 +198,7 @@ impl<'a> ScanRequest<'a> {
             path,
             options: ScanOptions::default(),
             policy: None,
+            collect_inventory: false,
             include_patterns: &[],
             exclude_patterns: &[],
         }
@@ -227,6 +229,12 @@ impl<'a> ScanRequest<'a> {
         self
     }
 
+    /// Retain per-path parser observations for a full coverage report.
+    pub fn collect_inventory(mut self, enabled: bool) -> Self {
+        self.collect_inventory = enabled;
+        self
+    }
+
     /// Run the scan: detect framework, parse, analyze, evaluate policy.
     ///
     /// Target policy files follow the trust rule documented on [`scan`].
@@ -247,6 +255,7 @@ impl<'a> ScanRequest<'a> {
             policy,
             self.include_patterns,
             self.exclude_patterns,
+            self.collect_inventory,
         )
     }
 }
@@ -259,6 +268,8 @@ pub struct ScanOutcome {
     pub report: ScanReport,
     /// Filesystem gaps, parser outcomes, and artifact reads.
     pub coverage: coverage::ScanCoverageDetails,
+    /// Present when requested with [`ScanRequest::collect_inventory`].
+    pub inventory: Option<Vec<coverage::ParserEntry>>,
 }
 
 impl ScanOutcome {
@@ -370,6 +381,7 @@ fn execute_scan(
     policy: ResolvedPolicy,
     include_patterns: &[String],
     exclude_patterns: &[String],
+    collect_inventory: bool,
 ) -> Result<ScanOutcome> {
     let rules_dir = policy.rules_dir;
     let rules_dir_explicit = policy.rules_dir_explicit;
@@ -399,7 +411,10 @@ fn execute_scan(
         &mut bundles,
         path_filter.coverage(),
     );
-    let mut coverage = path_filter.coverage().snapshot_details(path);
+    let mut inventory = collect_inventory.then(Vec::new);
+    let mut coverage = path_filter
+        .coverage()
+        .snapshot_with_inventory(path, inventory.as_mut());
 
     // Run detectors on all targets (built-in + custom)
     let mut engine = RuleEngine::new();
@@ -473,7 +488,11 @@ fn execute_scan(
         path_filter_summary,
         fingerprints,
     };
-    Ok(ScanOutcome { report, coverage })
+    Ok(ScanOutcome {
+        report,
+        coverage,
+        inventory,
+    })
 }
 
 /// Decide which config file and custom rules directory a scan of `path` uses.

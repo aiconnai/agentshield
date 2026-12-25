@@ -127,7 +127,7 @@ As referências de implementação, os nós BPMN e os testes correspondentes est
 
 ## Como verificar esta revisão
 
-Os [testes do modelo](../../.github/scripts/test_bpmn_traceability.py) conferem o despacho direto das oito chamadas da CLI, as saídas do fluxo Python e o ciclo de avaliação dos lotes. O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida 21 controles, incluindo consultas, preparação e política de rede. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 63 testes únicos em 17 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O job de testes Linux reaproveita o log da suíte completa e exige uma aprovação por nome exato no alvo correspondente. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
+Os [testes do modelo](../../.github/scripts/test_bpmn_traceability.py) conferem o despacho direto das oito chamadas da CLI, as saídas do fluxo Python e o ciclo de avaliação dos lotes. O job [BPMN Traceability](../../.github/workflows/ci.yml) testa o verificador e valida 21 controles, incluindo consultas, preparação e política de rede. Os controles `AS-MCP-004` e `AS-MCP-005` cobrem a seleção antes do envio e a entrega após o envio. A matriz contém 64 testes únicos em 17 alvos Cargo. Um teste compartilhado roda uma vez por alvo. O job de testes Linux reaproveita o log da suíte completa e exige uma aprovação por nome exato no alvo correspondente. A conferência de que as asserções representam todo o contrato continua sendo uma revisão humana.
 
 Para repetir o job a partir da raiz do repositório, execute em Bash com Python 3 e Rust estável.
 

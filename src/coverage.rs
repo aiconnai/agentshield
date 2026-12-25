@@ -221,12 +221,22 @@ impl From<ScanCoverageDetails> for ScanCoverage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ParserOutcome {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ParserOutcome {
     Parsed,
     Partial,
     Failed,
     Unsupported,
+}
+
+/// One normalized parser observation per path in a full coverage report.
+#[derive(Debug, Serialize)]
+pub struct ParserEntry {
+    pub path: String,
+    pub language: &'static str,
+    pub outcome: ParserOutcome,
 }
 
 #[derive(Debug, Default)]
@@ -338,6 +348,14 @@ impl CoverageRecorder {
 
     /// Snapshot filesystem and parser coverage with paths relative to `root`.
     pub fn snapshot_details(&self, root: &Path) -> ScanCoverageDetails {
+        self.snapshot_with_inventory(root, None)
+    }
+
+    pub(crate) fn snapshot_with_inventory(
+        &self,
+        root: &Path,
+        mut inventory: Option<&mut Vec<ParserEntry>>,
+    ) -> ScanCoverageDetails {
         let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         let mut skipped: Vec<_> = events
@@ -363,7 +381,14 @@ impl CoverageRecorder {
         }
         skipped.sort_by(|a, b| (&a.path, a.reason).cmp(&(&b.path, b.reason)));
         let mut parser = ParserCoverage::default();
-        for &(outcome, language) in parser_outcomes.values() {
+        for (path, &(outcome, language)) in &parser_outcomes {
+            if let Some(entries) = inventory.as_mut() {
+                entries.push(ParserEntry {
+                    path: relative_display(&canonical_root, root, path),
+                    language,
+                    outcome,
+                });
+            }
             match outcome {
                 ParserOutcome::Parsed => parser.parsed += 1,
                 ParserOutcome::Partial => parser.partial += 1,

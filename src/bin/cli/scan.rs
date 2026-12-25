@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,7 @@ pub(super) struct ScanArgs {
     pub(super) write_baseline_path: Option<PathBuf>,
     pub(super) emit_egress_policy_path: Option<PathBuf>,
     pub(super) explain: bool,
+    pub(super) coverage_report: Option<PathBuf>,
     pub(super) require_complete_coverage: bool,
     pub(super) experimental_risk: bool,
     pub(super) rules_dir: Option<PathBuf>,
@@ -71,29 +73,66 @@ impl ScanStatus {
         };
         Self::new(outcome, 0)
     }
+}
 
-    fn write_new(&self, path: &Path) -> Result<()> {
-        let mut json = serde_json::to_vec(self)?;
-        json.push(b'\n');
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        tempfile::NamedTempFile::new_in(parent)
-            .and_then(|mut file| {
-                file.write_all(&json)?;
-                file.as_file().sync_all()?;
-                file.persist_noclobber(path)
-                    .map(|_| ())
-                    .map_err(|error| error.error)
-            })
-            .map_err(|err| {
-                ShieldError::Output(format!(
-                    "could not write scan status {}: {err}",
-                    path.display()
-                ))
-            })
+#[derive(Serialize)]
+struct CoverageReport<'a> {
+    schema_version: &'static str,
+    coverage: &'a agentshield::coverage::ScanCoverageDetails,
+    inventory: &'a [agentshield::coverage::ParserEntry],
+    by_language: BTreeMap<&'static str, usize>,
+    gaps_by_reason: BTreeMap<&'static str, usize>,
+    gaps_by_directory: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> CoverageReport<'a> {
+    fn new(
+        coverage: &'a agentshield::coverage::ScanCoverageDetails,
+        inventory: &'a [agentshield::coverage::ParserEntry],
+    ) -> Self {
+        let mut report = Self {
+            schema_version: "scan-coverage-v1",
+            coverage,
+            inventory,
+            by_language: BTreeMap::new(),
+            gaps_by_reason: BTreeMap::new(),
+            gaps_by_directory: BTreeMap::new(),
+        };
+        for entry in inventory {
+            *report.by_language.entry(entry.language).or_default() += 1;
+        }
+        for gap in coverage.gaps() {
+            *report
+                .gaps_by_reason
+                .entry(gap.reason.as_str())
+                .or_default() += 1;
+            let dir = gap.path.split_once('/').map_or(".", |(dir, _)| dir);
+            *report.gaps_by_directory.entry(dir).or_default() += 1;
+        }
+        report
     }
+}
+
+fn write_new(path: &Path, kind: &str, value: &impl Serialize) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    tempfile::NamedTempFile::new_in(parent)
+        .and_then(|mut file| {
+            let mut writer = std::io::BufWriter::new(file.as_file_mut());
+            serde_json::to_writer(&mut writer, value)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            drop(writer);
+            file.as_file().sync_all()?;
+            file.persist_noclobber(path)
+                .map(|_| ())
+                .map_err(|error| error.error)
+        })
+        .map_err(|err| {
+            ShieldError::Output(format!("could not write {kind} {}: {err}", path.display()))
+        })
 }
 
 pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
@@ -104,7 +143,7 @@ pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
             Ok(status) => *status,
             Err(error) => ScanStatus::from_error(error),
         };
-        if let Err(error) = status.write_new(&path) {
+        if let Err(error) = write_new(&path, "scan status", &status) {
             if result.is_ok() {
                 return Err(error);
             }
@@ -128,6 +167,7 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
         write_baseline_path,
         emit_egress_policy_path,
         explain,
+        coverage_report,
         require_complete_coverage,
         experimental_risk,
         rules_dir,
@@ -173,14 +213,14 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
 
     let effective_ignore_tests = ignore_tests || cfg.scan.ignore_tests;
 
-    let (mut report, coverage) = match agentshield::scan_with_resolved_policy_details(
-        &path,
-        &options,
-        policy,
-        &include_patterns,
-        &exclude_patterns,
-    ) {
-        Ok(report) => report,
+    let outcome = match agentshield::ScanRequest::new(&path)
+        .options(options)
+        .resolved_policy(policy)
+        .path_filters(&include_patterns, &exclude_patterns)
+        .collect_inventory(coverage_report.is_some())
+        .run()
+    {
+        Ok(result) => result,
         Err(err) if explain && agentshield::ux::is_no_adapter(&err) => {
             // The scanner already validated the merged patterns. Keep their original
             // spelling and order for the explanation without compiling them again.
@@ -201,6 +241,27 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
         Err(err) => return Err(err),
     };
 
+    if let (Some(file), Some(entries)) = (coverage_report, outcome.inventory.as_ref()) {
+        let full = CoverageReport::new(&outcome.coverage, entries);
+        write_new(&file, "coverage report", &full)?;
+        // The primary renderers can overwrite files. Reject aliases too.
+        let destination = file.canonicalize()?;
+        for other in [
+            output_path.as_ref(),
+            write_baseline_path.as_ref(),
+            emit_egress_policy_path.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if other.canonicalize().is_ok_and(|path| path == destination) {
+                return Err(ShieldError::Output(
+                    "coverage report must have a distinct destination".into(),
+                ));
+            }
+        }
+    }
+    let (mut report, coverage) = outcome.into_parts();
     warn_about_coverage_gaps(&coverage);
 
     if require_complete_coverage && coverage.gaps().next().is_some() {
@@ -339,7 +400,7 @@ fn warn_about_coverage_gaps(coverage: &agentshield::coverage::ScanCoverageDetail
     }
     if gaps.len() > MAX_WARNED_COVERAGE_PATHS {
         eprintln!(
-            "  ... and {} more (use --format json for the full coverage list)",
+            "  ... and {} more (use --coverage-report PATH for the full coverage list)",
             gaps.len() - MAX_WARNED_COVERAGE_PATHS
         );
     }

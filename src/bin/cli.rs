@@ -125,6 +125,10 @@ enum Commands {
         #[arg(long)]
         explain: bool,
 
+        /// Write full parser inventory and coverage gaps to a new JSON file
+        #[arg(long, value_name = "PATH")]
+        coverage_report: Option<PathBuf>,
+
         /// Fail the scan when unexpected gaps prevent complete coverage
         #[arg(long)]
         require_complete_coverage: bool,
@@ -432,6 +436,7 @@ fn main() {
             write_baseline,
             emit_egress_policy,
             explain,
+            coverage_report,
             require_complete_coverage,
             experimental_risk,
             rules_dir,
@@ -450,6 +455,7 @@ fn main() {
             write_baseline_path: write_baseline,
             emit_egress_policy_path: emit_egress_policy,
             explain,
+            coverage_report,
             require_complete_coverage,
             experimental_risk,
             rules_dir,

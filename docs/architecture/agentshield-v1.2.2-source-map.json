@@ -47,7 +47,7 @@
         "ScanCore_RulesError"
       ],
       "source": [
-        "src/lib.rs#scan_with_resolved_policy_details"
+        "src/lib.rs#execute_scan"
       ],
       "expected": "Uma falha ao carregar regras explícitas encerra o scan.",
       "tests": [
@@ -68,6 +68,7 @@
       "expected": "Lacunas bloqueiam o scan quando a cobertura completa é exigida e bloqueiam a certificação.",
       "tests": [
         "tests/coverage_gate_cli.rs#complete_coverage_gate_rejects_truncated_input",
+        "tests/coverage_gate_cli.rs#full_coverage_report_preserves_every_gap_and_strict_failure",
         "tests/certify_dsse_interop.rs#certify_refuses_truncated_input_before_signing_or_writing"
       ]
     },
@@ -80,7 +81,7 @@
       "source": [
         "src/rules/mod.rs#run_with_context",
         "src/rules/mod.rs#apply_overlapping_rule_suppression",
-        "src/lib.rs#scan_with_resolved_policy_details",
+        "src/lib.rs#execute_scan",
         "src/rules/fingerprint.rs#compute_fingerprints",
         "src/rules/policy.rs#apply_with_fingerprints"
       ],
@@ -154,7 +155,7 @@
         "src/bin/cli/scan.rs#run_scan",
         "src/bin/cli/scan.rs#cmd_scan",
         "src/bin/cli/scan.rs#ScanStatus::from_error",
-        "src/lib.rs#scan_with_resolved_policy_details"
+        "src/lib.rs#execute_scan"
       ],
       "expected": "A biblioteca rejeita filtros inválidos antes de detectar o adaptador e a CLI registra scan_error. Ok carrega o status de passed, failed_policy ou no_adapter com explicação emitida. Err preserva o erro original para derivar no_adapter ou scan_error. no_adapter indica análise inconclusiva. A falha de persistência substitui Ok por erro de saída e mantém Err com aviso.",
       "tests": [
@@ -181,7 +182,7 @@
       ],
       "source": [
         "src/bin/cli/scan.rs#cmd_scan",
-        "src/bin/cli/scan.rs#ScanStatus::write_new"
+        "src/bin/cli/scan.rs#write_new"
       ],
       "expected": "O status distingue os quatro resultados da CLI. A persistência protege arquivos existentes e sua atomicidade depende da plataforma. Uma falha ao gravá-lo preserva um erro anterior ou produz erro de saída após retorno bem-sucedido de run_scan.",
       "tests": [

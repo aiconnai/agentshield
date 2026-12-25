@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::ScanPathFilter;
-use crate::coverage::ParserOutcome;
 use crate::ir::{Language, SourceFile};
 
 use super::walk::{
-    CheckedDir, read_optional_text, read_source_file, record_io_error, source_walker_for,
+    CheckedDir, read_optional_text, read_source_file, record_io_error, record_unanalyzed_code,
+    source_walker_for,
 };
 
 /// Shared text reader abstraction so manifest/dependency parsers can read from
@@ -109,14 +109,7 @@ impl FileInventory {
                 continue;
             }
             if lang == Language::Unknown {
-                if let Some(language) = unsupported_code_language(&ext) {
-                    coverage.record_parser(
-                        path,
-                        language,
-                        ParserOutcome::Unsupported,
-                        Some("no code parser is available".into()),
-                    );
-                }
+                record_unanalyzed_code(coverage, path, "inventory");
                 continue;
             }
 
@@ -169,22 +162,5 @@ impl FileInventory {
     #[cfg(test)]
     pub(crate) fn stats(&self) -> InventoryStats {
         self.stats
-    }
-}
-
-fn unsupported_code_language(extension: &str) -> Option<&'static str> {
-    match extension.to_ascii_lowercase().as_str() {
-        "c" | "h" => Some("C"),
-        "cc" | "cpp" | "cxx" | "hpp" => Some("C++"),
-        "cs" => Some("C#"),
-        "go" => Some("Go"),
-        "java" => Some("Java"),
-        "kt" | "kts" => Some("Kotlin"),
-        "lua" => Some("Lua"),
-        "php" => Some("PHP"),
-        "rb" => Some("Ruby"),
-        "rs" => Some("Rust"),
-        "swift" => Some("Swift"),
-        _ => None,
     }
 }

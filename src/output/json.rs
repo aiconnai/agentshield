@@ -74,6 +74,8 @@ struct JsonReport<'a> {
 struct JsonCoverage<'a> {
     /// Number of coverage records before limiting the list.
     skipped_total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped_truncated: Option<bool>,
     skipped: CoverageEntries<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parser: Option<&'a ParserCoverage>,
@@ -102,6 +104,7 @@ impl<'a> From<CoverageView<'a>> for JsonCoverage<'a> {
         match view {
             CoverageView::Legacy(coverage) => Self {
                 skipped_total: coverage.skipped.len(),
+                skipped_truncated: None,
                 skipped: CoverageEntries::Legacy(coverage_head(&coverage.skipped)),
                 parser: None,
                 artifacts_read: None,
@@ -110,6 +113,7 @@ impl<'a> From<CoverageView<'a>> for JsonCoverage<'a> {
             },
             CoverageView::Detailed(coverage) => Self {
                 skipped_total: coverage.skipped.len(),
+                skipped_truncated: Some(coverage.skipped.len() > MAX_REPORTED_COVERAGE_ENTRIES),
                 skipped: CoverageEntries::Detailed(coverage_head(&coverage.skipped)),
                 parser: Some(&coverage.parser),
                 artifacts_read: Some(coverage.artifacts_read),

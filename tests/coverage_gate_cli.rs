@@ -137,3 +137,43 @@ fn ignored_test_subtrees_do_not_block_complete_coverage_or_certification() {
         serde_json::from_slice(&fs::read(attestation).unwrap()).unwrap();
     assert!(envelope["payload"].is_string());
 }
+
+#[test]
+fn full_coverage_report_preserves_every_gap_and_strict_failure() {
+    let target = tempdir().unwrap();
+    let output = tempdir().unwrap();
+    fs::write(target.path().join("SKILL.md"), SKILL_HEADER).unwrap();
+    for i in 0..101 {
+        fs::write(target.path().join(format!("module{i}.rs")), "").unwrap();
+    }
+    fs::write(target.path().join("formula.RB"), "").unwrap();
+    let path = output.path().join("coverage.json");
+    let scan = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agentshield"));
+        command
+            .arg("scan")
+            .arg(target.path())
+            .args(["--format", "json", "--coverage-report"])
+            .arg(&path);
+        command
+    };
+    let normal = scan().output().unwrap();
+    assert!(normal.status.success(), "{normal:?}");
+    let json: serde_json::Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(json["coverage"]["skipped_truncated"], true);
+    assert_eq!(json["coverage"]["skipped"].as_array().unwrap().len(), 100);
+    let original = fs::read(&path).unwrap();
+    let full: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(full["coverage"]["skipped"].as_array().unwrap().len(), 102);
+    assert_eq!(full["inventory"].as_array().unwrap().len(), 102);
+    assert_eq!(full["by_language"]["Rust"], 101);
+    assert_eq!(full["by_language"]["Ruby"], 1);
+    assert_eq!(full["gaps_by_reason"]["parser_unsupported"], 102);
+    assert_eq!(full["gaps_by_directory"]["."], 102);
+    assert_eq!(scan().output().unwrap().status.code(), Some(2));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::remove_file(&path).unwrap();
+    let strict = scan().arg("--require-complete-coverage").output().unwrap();
+    assert_eq!(strict.status.code(), Some(2));
+    assert_eq!(fs::read(path).unwrap(), original);
+}

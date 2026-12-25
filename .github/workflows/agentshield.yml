@@ -40,3 +40,35 @@ jobs:
           ignore-tests: true
           format: sarif
           upload-sarif: true
+
+  coverage-regression:
+    name: Coverage Regression
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "build"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test coverage policy
+        run: python3 -B .github/scripts/test_coverage.py
+      - name: Scan with the repository policy
+        run: |
+          cargo build --release --locked
+          target/release/agentshield scan . --config .agentshield.toml --trust-target-config \
+            --fail-on high --ignore-tests --coverage-report "$RUNNER_TEMP/coverage.json"
+      - name: Check coverage against reviewed paths
+        if: ${{ !cancelled() }}
+        run: python3 -B .github/scripts/check_coverage.py "$RUNNER_TEMP/coverage.json"
+      - name: Upload full coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage.json
+          if-no-files-found: error

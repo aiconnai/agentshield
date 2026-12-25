@@ -261,6 +261,7 @@ cargo run -- scan . --experimental-risk
 cargo run -- scan . --format json --experimental-risk
 cargo run -- scan . --require-complete-coverage
 cargo run -- scan . --status-file scan-status.json
+cargo run -- scan . --coverage-report coverage.json  # new file, all parser paths and gaps
 cargo run -- scan . --write-baseline baseline.json
 cargo run -- scan . --baseline baseline.json
 cargo run -- discover --no-default-paths --root .

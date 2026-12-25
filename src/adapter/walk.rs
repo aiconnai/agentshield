@@ -587,8 +587,7 @@ pub(super) fn code_language(language: Language) -> Option<&'static str> {
     }
 }
 
-/// Languages that are code but have no parser. Mirrors the list the MCP
-/// inventory uses in `inventory.rs`; keep the two in step.
+/// Languages that are code but have no parser. Shared by inventory and adapter walks.
 fn unsupported_code_language(extension: &str) -> Option<&'static str> {
     match extension.to_ascii_lowercase().as_str() {
         "c" | "h" => Some("C"),

@@ -399,6 +399,26 @@ read, and parser runs. Use `--require-complete-coverage` in CI to turn
 unexpected gaps into scan errors. Rust callers can obtain this detail with
 `scan_with_coverage_details`.
 
+The regular JSON report lists at most 100 entries. Check
+`coverage.skipped_truncated` and `coverage.skipped_total`. Add
+`--coverage-report PATH` to any scan format to write a separate, uncapped
+`scan-coverage-v1` JSON file. Choose a new path outside the scan root.
+The report includes the full skipped list, parser inventory by path, counts
+by language and gap counts by reason and top-level directory. Pruning is
+informational. The report is written before the strict coverage check, even
+when that check returns exit code 2. A scan that fails before analysis may
+produce no report.
+
+The repository's **Coverage Regression** job compares that inventory with
+[reviewed paths](.github/coverage-baseline.json). Only known
+`parser_unsupported` gaps are accepted. New gaps and previously observed
+files still present but missing from the scan fail CI. This check is separate
+from finding severity, suppression and the SARIF upload. From a clean checkout
+with the same scan flags as CI, run
+`python3 .github/scripts/check_coverage.py REPORT --refresh` to record
+improvements. Review and commit the resulting diff. The command refuses to
+approve new gaps. Any new unsupported path needs explicit review.
+
 A code file that no adapter analyzes is reported as a `parser_unsupported` gap,
 for example a script in a language without a parser, or a `.js` file next to an
 OpenClaw `SKILL.md` or in a Cursor project, where the adapter does not parse
