@@ -187,6 +187,8 @@ pub(crate) async fn handle_connection(
 
     let raw_content_length = parsed_content_length.unwrap_or(0);
     if raw_content_length > MAX_HTTP_BODY_BYTES as u64 {
+        metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+        audit.log("rejected_payload_too_large");
         let res = send_http_response(
             &mut client_write,
             413,
@@ -292,6 +294,8 @@ pub(crate) async fn handle_connection(
     }
 
     let Ok(expect_continue) = wants_continue(headers) else {
+        metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+        audit.log("rejected_expectation_failed");
         let result = send_http_response(
             &mut client_write,
             417,
@@ -321,12 +325,18 @@ pub(crate) async fn handle_connection(
             let body_result = with_timeout(BODY_TIMEOUT, body_reader.read_to_end(&mut body)).await;
             if !matches!(body_result, Ok(bytes) if bytes == content_length) {
                 metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-                let (status, reason, response): (_, _, &[u8]) =
-                    if body_result.is_err_and(|err| err.kind() == std::io::ErrorKind::TimedOut) {
-                        (408, "Request Timeout", b"HTTP request body timed out\n")
-                    } else {
-                        (400, "Bad Request", b"Incomplete HTTP request body\n")
-                    };
+                let timed_out =
+                    body_result.is_err_and(|err| err.kind() == std::io::ErrorKind::TimedOut);
+                audit.log(if timed_out {
+                    "rejected_body_timeout"
+                } else {
+                    "rejected_incomplete_body"
+                });
+                let (status, reason, response): (_, _, &[u8]) = if timed_out {
+                    (408, "Request Timeout", b"HTTP request body timed out\n")
+                } else {
+                    (400, "Bad Request", b"Incomplete HTTP request body\n")
+                };
                 return send_http_response(
                     &mut client_write,
                     status,
