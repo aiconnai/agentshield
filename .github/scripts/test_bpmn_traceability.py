@@ -9,7 +9,7 @@ from pathlib import Path
 
 checker = runpy.run_path(str(Path(__file__).with_name("check-bpmn-traceability.py")))
 ROOT = checker["ROOT"]
-MATRIX = ROOT / "docs/architecture/agentshield-v1.2.2-source-map.json"
+MATRIX = ROOT / "docs/architecture/agentshield-v1.2.4-source-map.json"
 
 
 class CargoLogTests(unittest.TestCase):
@@ -64,6 +64,7 @@ class MatrixTests(unittest.TestCase):
             "CLI_Setup": ("as:P_Setup", "Projeto · Preparar"),
             "CLI_Scan": ("as:P_Scan", "Código · scan"),
             "CLI_Certify": ("as:P_Certify", "Código · certify"),
+            "CLI_Verify": ("as:P_Verify", "Código · verify"),
             "CLI_Fix": ("as:P_Fix", "Código · fix"),
             "CLI_Suppress": ("as:P_Suppress", "Código · suppress"),
             "CLI_Guard": ("as:P_Guard", "Execução · guard"),
@@ -149,6 +150,24 @@ class MatrixTests(unittest.TestCase):
         self.matrix["controls"].append(self.control)
         self.assertIn(self.control["id"], self.errors())
 
+    def test_rule_engine_returns_after_policy(self):
+        nodes, edges = self.bpmn_graph("P_RuleEngine")
+        self.assertEqual(nodes["Rules_End"], ("endEvent", None))
+        self.assertEqual([e for e in edges if e[0] == "Rules_Policy"],
+                         [("Rules_Policy", "Rules_End", "")])
+
+    def test_workflows_have_independent_results(self):
+        nodes, edges = self.bpmn_graph("P_CI")
+        expected = []
+        for workflow in ("ci", "feature_matrix", "agentshield", "action_e2e",
+                         "regression", "codeql", "gitleaks", "semgrep", "pages"):
+            prefix = "CI_" + workflow
+            start, run, end = (prefix + suffix for suffix in ("Start", "Run", "End"))
+            self.assertEqual(nodes[start], ("startEvent", None))
+            self.assertEqual(nodes[end], ("endEvent", None))
+            expected.extend([(start, run, ""), (run, end, "")])
+        self.assertCountEqual(edges, expected)
+
     def test_snapshot_retains_its_controls(self):
         # An empty test list is detectable by the checker, a deleted row is not.
         ids = {control["id"] for control in self.matrix["controls"]}
@@ -159,6 +178,11 @@ class MatrixTests(unittest.TestCase):
             "AS-GUARD-001", "AS-MCP-001", "AS-MCP-002", "AS-MCP-003",
             "AS-MCP-004", "AS-MCP-005",
             "AS-CONSULT-001", "AS-SETUP-001", "AS-WRAP-001",
+            "AS-DISCOVER-001", "AS-VERIFY-001", "AS-COV-002",
+            "AS-WALK-001", "AS-ADAPTER-001", "AS-ENTRY-001",
+            "AS-PARSER-001", "AS-ANALYSIS-001", "AS-OUTPUT-001",
+            "AS-METRICS-001", "AS-AUDIT-001", "AS-REDACT-001",
+            "AS-EGRESS-001", "AS-EGRESS-002", "AS-SDK-001",
         }
         self.assertEqual(required - ids, set())
 

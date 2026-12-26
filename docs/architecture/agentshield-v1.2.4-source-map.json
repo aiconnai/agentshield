@@ -1,0 +1,1220 @@
+{
+  "source_commit": "fd7612bd2a20cc4cfa05e732eec3da54c8282c0e",
+  "bpmn": "agentshield-v1.2.4-processes.bpmn",
+  "regression_scope": "AgentShield main fd7612b após a tag v1.2.4 (f1b9f6d) e o PR #126. Modelo BPMN 2.0.2 completo com 31 diagramas cobrindo CLI (9 rotas incluindo verify), descoberta local segura, adaptadores/parsers/cobertura, análise estática, motor de regras, risco e saídas nos chamadores, Runtime Guard (métricas /metrics, audit log HTTP, mascaramento de segredos), Egress Wrap/Proxy, integrações (Rust ScanRequest, SDK Python, extensão VS Code, GitHub Action) e workflows de CI/CD e distribuição. O verificador valida as referências e exige exatamente um resultado aprovado por teste único no checkout atual.",
+  "controls": [
+    {
+      "id": "AS-CONSULT-001",
+      "nodes": [
+        "CLI_Route",
+        "CLI_Consult",
+        "Consult_Command",
+        "Consult_Discover",
+        "Consult_Doctor",
+        "Consult_Rules",
+        "Consult_Suppressions",
+        "Consult_Done",
+        "Consult_Error"
+      ],
+      "source": [
+        "src/bin/cli.rs#main",
+        "src/bin/cli/setup.rs#cmd_doctor",
+        "src/doctor.rs#run_doctor",
+        "src/bin/cli/rules.rs#cmd_list_rules",
+        "src/bin/cli/reporting.rs#cmd_list_suppressions"
+      ],
+      "expected": "As consultas de projeto (doctor, list-rules, list-suppressions e despacho para discover) inspecionam ambiente, situação de confiança da configuração, regras e supressões sem executar varredura de achados, preservam caracteres multibyte na listagem de supressões e falham com código 2 quando a configuração explícita está ausente ou inválida.",
+      "tests": [
+        "src/doctor.rs#reports_missing_config_and_enabled_features",
+        "src/doctor.rs#reports_trust_warning_when_external_target_has_config",
+        "src/doctor.rs#ignore_tests_cli_override_enables_effective_setting",
+        "tests/policy_hardening.rs#list_suppressions_handles_multibyte_fingerprints",
+        "tests/policy_hardening.rs#explicit_missing_config_fails_before_producing_a_report"
+      ]
+    },
+    {
+      "id": "AS-DISCOVER-001",
+      "nodes": [
+        "Consult_Discover",
+        "Discovery_ParseFormat",
+        "Discovery_EmitExplain",
+        "Discovery_Platform",
+        "Discovery_NonUnixCheck",
+        "Discovery_Profile",
+        "Discovery_ExplicitRoots",
+        "Discovery_Inspect",
+        "Discovery_Deduplicate",
+        "Discovery_Envelope",
+        "Discovery_Render",
+        "Discovery_Done",
+        "Discovery_Error"
+      ],
+      "source": [
+        "src/bin/cli/discover.rs#cmd_discover",
+        "src/discovery/filesystem/mod.rs#discover",
+        "src/discovery/filesystem/safe_open.rs#open_root",
+        "src/discovery/filesystem/safe_open.rs#inspect_descriptors",
+        "src/discovery/filesystem/candidate.rs#open_candidate",
+        "src/discovery/filesystem/candidate.rs#merge_opened",
+        "src/discovery/parser.rs#parse_source",
+        "src/discovery/envelope.rs#build_envelope"
+      ],
+      "expected": "discover emite envelope JSON versionado (agentshield.discovery/v1, registry_version=1) sem vazar valores de configuração nem caminhos reais (falhando fechado em plataformas não-Unix com unsupported_filesystem_safety), respeita --no-default-paths sem ler HOME, emite plano saneado em stderr com --explain ($ROOT[i]) mantendo stdout JSON limpo e rejeita formato inválido ou raízes com '..' retornando código 2 com índice saneado root[i].",
+      "tests": [
+        "tests/discovery_cli.rs#discover_json_is_versioned_and_does_not_leak_config_values",
+        "tests/discovery_cli.rs#discover_no_default_paths_with_no_roots_is_empty",
+        "tests/discovery_cli.rs#discover_explain_redacts_root_and_keeps_json_clean",
+        "tests/discovery_cli.rs#discover_rejects_invalid_format_and_parent_root",
+        "src/bin/cli/discover.rs#invalid_format_is_an_invocation_error",
+        "src/bin/cli/discover.rs#explanation_redacts_explicit_roots"
+      ],
+      "scope_note": "Os testes unitários de travessia handle-relative via rustix openat(NOFOLLOW|CLOEXEC), limites de leitura (1 MiB/arquivo, 8 MiB total, 1024 entradas), verificação TOCTOU por fstat de 7 campos (write_during_read_is_reported_as_changed) e deduplicação por (device, inode) residem em módulos privados do binário (src/discovery/mod.rs e src/discovery/filesystem/mod.rs), que não são roteáveis por rust_test() (suporta apenas módulos sob src/bin/cli/ para --bin agentshield)."
+    },
+    {
+      "id": "AS-SETUP-001",
+      "nodes": [
+        "CLI_Setup",
+        "Setup_Init",
+        "Setup_CI",
+        "Setup_Valid",
+        "Setup_Invalid",
+        "Setup_Exists",
+        "Setup_Refuse",
+        "Setup_Write",
+        "Setup_Done",
+        "Setup_Quickstart",
+        "Quickstart_Severity",
+        "Quickstart_Invalid",
+        "Quickstart_ConfigExists",
+        "Quickstart_Keep",
+        "Quickstart_Write",
+        "Quickstart_Scan",
+        "Quickstart_Explain",
+        "Quickstart_NoAdapter"
+      ],
+      "source": [
+        "src/bin/cli/setup.rs#cmd_init",
+        "src/bin/cli/setup.rs#cmd_ci_install",
+        "src/ux/ci.rs#github_actions_workflow",
+        "src/ux/ci.rs#github_actions_security_suite_workflow",
+        "src/bin/cli/setup.rs#cmd_quickstart",
+        "src/ux/explain.rs#quickstart_config_toml",
+        "src/ux/explain.rs#render_no_adapter_explain"
+      ],
+      "expected": "init e ci install recusam sobrescrever arquivo existente sem --force (código 1); ci install valida severidade antes de gravar, fixa a Action em aiconnai/agentshield@v1.2.4 e suporta --suite. quickstart cria ou preserva .agentshield.toml, executa análise pela biblioteca e retorna 0 com explicação INCONCLUSIVE quando nenhum adaptador se aplica.",
+      "tests": [
+        "src/ux/ci.rs#ci_workflow_uses_expected_action_inputs",
+        "src/ux/ci.rs#ci_workflow_can_use_baseline_file",
+        "src/ux/ci.rs#ci_workflow_security_suite_includes_complementary_scanners",
+        "src/ux/explain/tests.rs#quickstart_config_enables_project_defaults",
+        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
+        "tests/scan_status_cli.rs#no_adapter_explanation_keeps_config_and_cli_filters_in_order",
+        "tests/setup_cli.rs#ci_install_validates_severity_before_writing_the_workflow",
+        "tests/setup_cli.rs#quickstart_writes_config_before_an_inconclusive_first_scan"
+      ],
+      "scope_note": "Sem adaptador aplicável, quickstart retorna 0 e scan --explain retorna 2; ambos exibem Gate: INCONCLUSIVE e os filtros efetivos."
+    },
+    {
+      "id": "AS-FIX-001",
+      "nodes": [
+        "CLI_Fix",
+        "Fix_Validate",
+        "Fix_Scan",
+        "Fix_Build",
+        "Fix_HasPatches",
+        "Fix_DryRun",
+        "Fix_PreviewEnd",
+        "Fix_Write",
+        "Fix_ApplyEnd",
+        "Fix_Error"
+      ],
+      "source": [
+        "src/bin/cli/fix.rs#parse_fingerprint",
+        "src/bin/cli/fix.rs#cmd_fix",
+        "src/bin/cli/fix.rs#scan_path",
+        "src/bin/cli/fix.rs#selected_patch",
+        "src/fix/mod.rs#FixEngine::generate_finding_patch",
+        "src/fix/mod.rs#FilePatch::write_if_unchanged",
+        "src/fix/mod.rs#FilePatch::write_to_disk"
+      ],
+      "expected": "fix valida fingerprint hexadecimal de 64 caracteres e contenção em --scan-root, revalida o achado (SHIELD-016/SHIELD-009) em scan ao vivo com baseline opcional, mantém arquivos intactos em --dry-run e aplica patches escopados via write_if_unchanged para recusar edições concorrentes.",
+      "tests": [
+        "tests/fix_scope_cli.rs#bare_file_argument_previews_and_applies_only_that_file",
+        "tests/fix_scope_cli.rs#fingerprint_changes_one_finding_and_rejects_stale_or_cross_file_selection",
+        "tests/fix_scope_cli.rs#fingerprint_revalidation_uses_the_explicit_workspace_scan_policy",
+        "tests/fix_scope_cli.rs#fingerprint_revalidation_honors_changes_to_the_active_baseline",
+        "tests/fix_scope_cli.rs#expected_line_rejects_a_fingerprint_reassigned_to_an_identical_finding",
+        "tests/fix_scope_cli.rs#explicit_workspace_root_matches_a_nested_file_fingerprint",
+        "tests/fix_scope_cli.rs#scoped_patch_refuses_to_overwrite_an_intervening_edit"
+      ]
+    },
+    {
+      "id": "AS-SUPPRESS-001",
+      "nodes": [
+        "CLI_Suppress",
+        "Suppress_Validate",
+        "Suppress_DupCheck",
+        "Suppress_Rescan",
+        "Suppress_Write",
+        "Suppress_Done",
+        "Suppress_SaveError"
+      ],
+      "source": [
+        "src/bin/cli/reporting.rs#cmd_suppress",
+        "src/bin/cli/reporting.rs#save_suppression_config"
+      ],
+      "expected": "suppress valida justificativa não vazia e data YYYY-MM-DD, trata duplicatas de forma idempotente (código 0), confirma o fingerprint em scan ao vivo antes de editar o TOML com toml_edit e grava sob lock consultivo com verificação do conteúdo original ou persist_noclobber.",
+      "tests": [
+        "tests/policy_hardening.rs#suppress_creates_the_implicit_config_and_lists_unicode_reasons",
+        "src/bin/cli/reporting.rs#concurrent_suppression_saves_preserve_the_first_update",
+        "src/bin/cli/reporting.rs#default_config_path_scans_current_workspace",
+        "src/bin/cli/reporting.rs#explicit_config_path_scans_its_parent_workspace"
+      ]
+    },
+    {
+      "id": "AS-CERT-001",
+      "nodes": [
+        "CLI_Certify",
+        "Certify_Scan",
+        "Certify_CoverageGate",
+        "Certify_Refused",
+        "Certify_Envelope",
+        "Certify_SignOpt",
+        "Certify_Signature",
+        "Certify_Output",
+        "Certify_End"
+      ],
+      "source": [
+        "src/bin/cli/reporting.rs#scan_for_attestation",
+        "src/bin/cli/reporting.rs#cmd_certify",
+        "src/bin/cli/reporting.rs#read_and_parse_signing_key",
+        "src/certify/envelope.rs#build_attestation_with_fingerprints",
+        "src/certify/envelope.rs#pae",
+        "src/certify/envelope.rs#DsseEnvelope::sign",
+        "src/certify/subject.rs#source_manifest_digest"
+      ],
+      "expected": "certify recusa cobertura incompleta com código 2 antes de assinar ou gravar, emite Statement in-toto v1 com predicado AgentShield v2, rules_version alinhado à versão da release (1.2.4) e subject sha256 vinculado ao source_manifest_digest, assinando o PAE DSSE v1.0 sobre os bytes brutos e imprimindo a chave pública em stderr.",
+      "tests": [
+        "tests/certify_dsse_interop.rs#certify_refuses_truncated_input_before_signing_or_writing",
+        "tests/certify_dsse_interop.rs#certify_accepts_deliberately_pruned_directories",
+        "tests/certify_dsse_interop.rs#dsse_v1_pae_and_rfc8032_known_answer_vector",
+        "tests/certify_dsse_interop.rs#cli_certify_keyfile_interoperates_with_independent_dsse_and_manifest_verifier",
+        "tests/certify_dsse_interop.rs#cli_certify_stdin_hex_key_verifies_and_ignores_untrusted_target_config",
+        "src/certify/envelope.rs#rules_version_names_the_built_in_rule_set_of_this_release",
+        "src/certify/subject.rs#digest_tracks_content_not_root_name"
+      ]
+    },
+    {
+      "id": "AS-VERIFY-001",
+      "nodes": [
+        "CLI_Verify",
+        "CLI_Return",
+        "Verify_ParseInputs",
+        "Verify_InputOK",
+        "Verify_Crypto",
+        "Verify_SigOK",
+        "Verify_Statement",
+        "Verify_StmtOK",
+        "Verify_HasSource",
+        "Verify_LegacyGate",
+        "Verify_Rescan",
+        "Verify_RescanOK",
+        "Verify_DigestMatch",
+        "Verify_Emit",
+        "Verify_End",
+        "Verify_FailEnd",
+        "Verify_ConfigError"
+      ],
+      "source": [
+        "src/bin/cli/reporting.rs#cmd_verify",
+        "src/bin/cli/reporting.rs#verify_attestation",
+        "src/bin/cli/reporting.rs#parse_trusted_key_arg",
+        "src/bin/cli/reporting.rs#scan_for_attestation",
+        "src/certify/envelope.rs#DsseEnvelope::verify_with_keys_detailed",
+        "src/certify/subject.rs#source_manifest_digest",
+        "src/error.rs#VerificationError::exit_code"
+      ],
+      "expected": "verify autentica o envelope DSSE contra --trusted-key (arquivo ou hex, tratando keyid como dica não autenticada e falhando fechado em assinatura malformada), valida Statement v1 e subject sha256, compara o source_manifest_digest ao reescanear --source (rejeitando legado v1) e separa falhas criptográficas ou de integridade (VerificationError::Failed -> código 1) de erros de entrada, curva Ed25519 ou cobertura incompleta (VerificationError::Input -> código 2).",
+      "tests": [
+        "tests/verify_cli.rs#certify_prints_public_key_to_stderr_and_roundtrips_with_verify",
+        "tests/verify_cli.rs#verify_accepts_raw_and_hex_key_files_multiple_keys_and_stdin",
+        "tests/verify_cli.rs#verify_source_handles_renamed_root_and_rejects_mutated_content",
+        "tests/verify_cli.rs#verify_source_enforces_ignore_tests_and_trust_target_config_parity",
+        "tests/verify_cli.rs#verify_source_fails_closed_on_incomplete_coverage_with_exit_2",
+        "tests/verify_cli.rs#verify_rejects_unverified_envelopes_with_exit_1",
+        "tests/verify_cli.rs#verify_handles_legacy_v1_signature_only_and_rejects_source",
+        "tests/verify_cli.rs#verify_returns_exit_2_on_input_and_config_errors",
+        "src/certify/envelope.rs#verify_with_keys_classifies_envelope_failures_as_verification_failed",
+        "src/certify/envelope.rs#verify_with_keys_rejects_invalid_trusted_point_as_config_error",
+        "src/certify/envelope.rs#verify_with_keys_treats_the_keyid_as_an_unauthenticated_hint",
+        "src/error.rs#exit_code_distinguishes_verification_failure_from_other_errors",
+        "src/bin/cli/reporting.rs#test_parse_trusted_key_arg_rejects_invalid_sources_as_config_errors"
+      ]
+    },
+    {
+      "id": "AS-ROOT-001",
+      "nodes": [
+        "ScanCore_ValidateRoot",
+        "ScanCore_RootOK",
+        "ScanCore_RootError",
+        "ScanCore_Eligible",
+        "Adapters_CheckedRoot"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/lib.rs#resolve_scan_policy",
+        "src/adapter/mod.rs#validate_scan_root",
+        "src/adapter/mod.rs#checked_scan_root",
+        "src/adapter/walk/rooted.rs#CheckedDir::open"
+      ],
+      "expected": "A raiz é aberta de forma verificada (CheckedDir) após validar opções da CLI e antes de resolver a política. Uma falha de abertura ou arquivo regular produz scan_error com código 2.",
+      "tests": [
+        "tests/scanner_coverage.rs#regular_file_is_rejected_as_a_scan_directory",
+        "tests/scan_status_cli.rs#invalid_scan_root_takes_precedence_over_invalid_explicit_config",
+        "tests/scanner_coverage.rs#scan_accepts_a_directory_under_a_search_only_ancestor"
+      ]
+    },
+    {
+      "id": "AS-TRUST-001",
+      "nodes": [
+        "ScanCore_Eligible",
+        "ScanCore_ConfigOK",
+        "ScanCore_ConfigError"
+      ],
+      "source": [
+        "src/config/trust.rs#ResolvedPolicy::resolve",
+        "src/config/trust.rs#scan_root_is_current_dir",
+        "src/bin/cli/scan.rs#run_scan"
+      ],
+      "expected": "A política implícita do alvo (.agentshield.toml e .agentshield/rules) requer scan_root == cwd ou --trust-target-config; arquivos ignorados emitem aviso no stderr sem contaminar o relatório. --config explícito é carregado estritamente e chaves desconhecidas são rejeitadas.",
+      "tests": [
+        "tests/target_config_trust.rs#library_ignores_untrusted_target_config_by_default",
+        "tests/target_config_trust.rs#cli_scan_with_cwd_equal_to_target_applies_config",
+        "tests/target_config_trust.rs#cli_trust_flag_applies_target_config",
+        "tests/target_config_trust.rs#cli_notice_never_reaches_sarif_or_html_files",
+        "tests/policy_hardening.rs#explicit_missing_config_fails_before_producing_a_report",
+        "tests/policy_hardening.rs#unknown_config_keys_are_rejected_at_their_enforcement_boundary"
+      ]
+    },
+    {
+      "id": "AS-RULE-001",
+      "nodes": [
+        "ScanCore_Rules",
+        "ScanCore_RulesOK",
+        "ScanCore_RulesError",
+        "Rules_CustomGate",
+        "Rules_LoadStrict",
+        "Rules_StrictOK",
+        "Rules_CustomError",
+        "Rules_LoadBestEffort"
+      ],
+      "source": [
+        "src/lib.rs#execute_scan",
+        "src/rules/mod.rs#RuleEngine::load_custom_rules_from_strict",
+        "src/rules/mod.rs#RuleEngine::load_custom_rules_from",
+        "src/rules/custom.rs#load_custom_rules_from_dir_strict",
+        "src/rules/custom.rs#load_custom_rules_from_dir"
+      ],
+      "expected": "Uma falha ao carregar regras personalizadas explícitas (--rules-dir ou [rules].custom_dir) encerra o scan de modo fail-closed; o diretório implícito .agentshield/rules pula regras malformadas com aviso e carrega as regras irmãs válidas.",
+      "tests": [
+        "tests/target_config_trust.rs#library_and_cli_reject_missing_explicit_rules_dir",
+        "tests/target_config_trust.rs#library_and_cli_reject_malformed_explicit_custom_rule",
+        "tests/target_config_trust.rs#trusted_config_missing_custom_dir_returns_config_error",
+        "tests/target_config_trust.rs#implicit_default_rules_dir_skips_malformed_rule_and_loads_valid_sibling",
+        "src/rules/custom.rs#strict_loader_rejects_missing_non_dir_malformed_and_bad_regex",
+        "src/rules/custom.rs#best_effort_loader_returns_empty_on_missing_and_skips_malformed_sibling"
+      ]
+    },
+    {
+      "id": "AS-COV-001",
+      "nodes": [
+        "ScanCore_CovReport",
+        "ScanCore_CovGate",
+        "ScanCore_CoverageError",
+        "Certify_Refused"
+      ],
+      "source": [
+        "src/coverage.rs#CoverageRecorder::snapshot_with_inventory",
+        "src/bin/cli/scan.rs#run_scan",
+        "src/bin/cli/scan.rs#write_new",
+        "src/bin/cli/scan.rs#warn_about_coverage_gaps",
+        "src/bin/cli/reporting.rs#cmd_certify"
+      ],
+      "expected": "Lacunas reais bloqueiam o scan quando --require-complete-coverage está ativo (código 2) e bloqueiam a certificação; diretórios podados deliberadamente (pruned) e subárvores de teste ignoradas não bloqueiam. --coverage-report grava scan-coverage-v1 completo via persist_noclobber e rejeita caminhos em alias.",
+      "tests": [
+        "tests/coverage_gate_cli.rs#complete_coverage_gate_rejects_truncated_input",
+        "tests/coverage_gate_cli.rs#complete_coverage_gate_accepts_deliberate_pruning",
+        "tests/coverage_gate_cli.rs#ignored_test_subtrees_do_not_block_complete_coverage_or_certification",
+        "tests/coverage_gate_cli.rs#full_coverage_report_preserves_every_gap_and_strict_failure",
+        "tests/certify_dsse_interop.rs#certify_refuses_truncated_input_before_signing_or_writing"
+      ]
+    },
+    {
+      "id": "AS-COV-002",
+      "nodes": [
+        "Adapters_ConfigSkillGroup",
+        "Adapters_DeferredCov",
+        "ScanCore_CovGate",
+        "ScanCore_CoverageError"
+      ],
+      "source": [
+        "src/coverage.rs#CoverageRecorder::record_unanalyzed",
+        "src/coverage.rs#CoverageRecorder::record_parser",
+        "src/coverage.rs#CoverageRecorder::snapshot_with_inventory",
+        "src/adapter/walk.rs#record_unanalyzed_code",
+        "src/adapter/openclaw.rs#collect_skill_source_files",
+        "src/adapter/hermes/discovery.rs#collect_artifact_tree",
+        "src/adapter/cursor_rules.rs#load_with_filter"
+      ],
+      "expected": "Em v1.2.4, OpenClaw, Hermes Agent e Cursor Rules registram arquivos de código não analisados como observações diferidas que viram lacuna parser_unsupported apenas se nenhum outro adaptador analisar o mesmo caminho (arquivos de dados não viram lacuna); .cursor/mcp.json malformado registra parser_failed; ambos bloqueiam --require-complete-coverage.",
+      "tests": [
+        "src/coverage.rs#unanalyzed_file_becomes_a_parser_unsupported_gap",
+        "src/coverage.rs#unanalyzed_file_that_another_adapter_parsed_is_not_a_gap",
+        "src/coverage.rs#unanalyzed_file_that_another_adapter_failed_to_parse_keeps_the_failure",
+        "tests/adapter_coverage_gaps.rs#openclaw_script_the_adapter_does_not_analyze_is_a_coverage_gap",
+        "tests/adapter_coverage_gaps.rs#openclaw_follows_the_mcp_policy_for_non_code_files",
+        "tests/adapter_coverage_gaps.rs#openclaw_script_parsed_by_another_adapter_is_not_a_gap",
+        "tests/adapter_coverage_gaps.rs#require_complete_coverage_fails_for_unanalyzed_openclaw_script",
+        "tests/adapter_coverage_gaps.rs#hermes_skill_tree_script_without_a_parser_is_a_coverage_gap",
+        "tests/adapter_coverage_gaps.rs#require_complete_coverage_fails_for_unanalyzed_hermes_script",
+        "tests/adapter_coverage_gaps.rs#cursor_project_code_the_adapter_does_not_analyze_is_a_coverage_gap",
+        "tests/adapter_coverage_gaps.rs#cursor_project_code_parsed_by_another_adapter_is_not_a_gap",
+        "tests/adapter_coverage_gaps.rs#cursor_mcp_json_that_fails_to_parse_is_a_coverage_gap",
+        "tests/adapter_coverage_gaps.rs#require_complete_coverage_fails_for_unparsable_cursor_mcp_json"
+      ]
+    },
+    {
+      "id": "AS-WALK-001",
+      "nodes": [
+        "Adapters_CheckedRoot",
+        "Adapters_WalkFilter"
+      ],
+      "source": [
+        "src/adapter/walk.rs#source_walker_for",
+        "src/adapter/walk.rs#pruned_dir",
+        "src/adapter/walk.rs#is_linked_git_worktree",
+        "src/adapter/walk.rs#read_capped_bytes",
+        "src/adapter/walk.rs#metadata_changed",
+        "src/adapter/walk/rooted.rs#CheckedDir::open_file"
+      ],
+      "expected": "A caminhada em árvore não confiável ignora .gitignore, percorre diretórios ocultos, profundamente aninhados e dist/build, aplica teto de 8 MiB registrando truncamento e reporta symlinks/arquivos especiais como unsafe_path sem lê-los, poda diretórios conhecidos apenas com marcadores reais ou worktree Git com backlink verificado, e respeita --ignore-tests e semântica de globs.",
+      "tests": [
+        "tests/walker_hiding_places.rs#gitignore_in_a_fake_git_repo_cannot_hide_a_payload",
+        "tests/walker_hiding_places.rs#fake_venv_without_pyvenv_cfg_cannot_hide_a_payload",
+        "tests/walker_hiding_places.rs#build_and_dist_directories_are_scanned",
+        "tests/walker_hiding_places.rs#forged_gitfile_in_subdirectory_cannot_hide_a_payload",
+        "tests/walker_hiding_places.rs#linked_git_worktree_is_pruned_and_reported_while_claude_files_stay_scanned",
+        "tests/walker_hiding_places.rs#payload_past_the_hard_cap_is_reported_not_silently_dropped",
+        "tests/walker_hiding_places.rs#deeply_nested_payload_is_scanned",
+        "tests/walker_hiding_places.rs#openclaw_skill_sees_hidden_and_deep_files",
+        "tests/scanner_coverage.rs#scan_coverage_reports_links_and_special_entries_without_reading_them",
+        "tests/scanner_coverage.rs#explicit_tests_root_and_directory_with_test_file_suffix_stay_in_scope",
+        "tests/path_filter_glob_semantics.rs#wildcard_segment_does_not_cross_directories_when_excluding"
+      ],
+      "scope_note": "O limite máximo de profundidade de 512 níveis (DepthLimit), a tabela completa de 14 diretórios podáveis (PRUNED_DIRS) e a rechecagem de metadados TOCTOU em read_capped_bytes (metadata_changed) estão implementados em src/adapter/walk.rs fora dos casos de fronteira vinculados."
+    },
+    {
+      "id": "AS-ADAPTER-001",
+      "nodes": [
+        "Adapters_Split",
+        "Adapters_McpGroup",
+        "Adapters_PythonGroup",
+        "Adapters_ConfigSkillGroup",
+        "Adapters_Join",
+        "Adapters_FoundAny",
+        "Adapters_GapCheck",
+        "Adapters_GapError",
+        "Adapters_NoAdapterEnd"
+      ],
+      "source": [
+        "src/adapter/mod.rs#auto_detect_analysis_with_filter",
+        "src/adapter/mod.rs#detection_error",
+        "src/adapter/inventory.rs#FileInventory::collect_checked",
+        "src/adapter/mcp_metadata.rs#ancestor_metadata_root",
+        "src/adapter/python_probe.rs#has_import",
+        "src/adapter/vercel_ai.rs#declares_ai_sdk_dependency",
+        "src/adapter/openclaw.rs#find_openclaw_skill_roots"
+      ],
+      "expected": "Os 11 adaptadores permanecem sincronizados com PythonImportProbe compartilhado e resumível; MCP encerra a busca de metadados ancestrais na fronteira .git; em v1.2.4, Vercel AI exige dependência ai ou @ai-sdk/* nas seções de dependências do package.json; OpenClaw isola cada skill em ordem estável; lockfiles são verificados por ecossistema no MCP e demais adaptadores; ausência de alvos com lacuna real de leitura (sondagem truncada) produz erro Io em vez de NoAdapter.",
+      "tests": [
+        "src/adapter/mod.rs#adapter_registries_stay_in_sync",
+        "src/adapter/python_probe.rs#shared_python_probe_remembers_imports_seen_for_another_framework",
+        "src/adapter/vercel_ai.rs#detects_ai_sdk_in_every_dependency_section",
+        "src/adapter/vercel_ai.rs#ai_keyword_alone_does_not_detect_vercel_ai",
+        "src/adapter/vercel_ai.rs#ai_name_script_or_unrelated_dependency_does_not_detect_vercel_ai",
+        "src/adapter/openclaw.rs#loads_each_skill_as_an_isolated_target_in_stable_order",
+        "tests/mcp_subdirectory.rs#subdirectory_scan_uses_ancestor_mcp_metadata_without_expanding_source_boundary",
+        "tests/scanner_coverage.rs#an_unresolved_git_marker_ends_the_ancestor_metadata_search",
+        "tests/scanner_coverage.rs#missing_optional_probes_are_allowed_and_truncated_probes_are_reported",
+        "tests/dependency_coverage.rs#checks_each_ecosystem_in_mcp_and_other_adapters"
+      ]
+    },
+    {
+      "id": "AS-ENTRY-001",
+      "nodes": [
+        "Adapters_EntryPoints",
+        "Analysis_CrossFile"
+      ],
+      "source": [
+        "src/adapter/entry_points/mod.rs#mark_framework_entry_points",
+        "src/adapter/entry_points/mod.rs#mark_referenced_functions",
+        "src/adapter/mcp/tools/handlers.rs#extract_mcp_handler_references"
+      ],
+      "expected": "Handlers registrados em MCP (coletados antes da deduplicação), subclasses BaseTool, chamadas de registro Python e referências execute do Vercel AI são marcados como entry points para impedir rebaixamento por chamadas internas literais; exaustão do scanner marca todas as funções do arquivo (fail-safe).",
+      "tests": [
+        "tests/framework_entry_points.rs#langchain_base_tool_run_is_an_entry_point",
+        "tests/framework_entry_points.rs#tool_class_inherited_through_another_file_is_an_entry_point",
+        "tests/framework_entry_points.rs#llama_index_function_tool_keyword_reference",
+        "tests/framework_entry_points.rs#autogen_register_function_keyword",
+        "tests/framework_entry_points.rs#fastmcp_add_tool_reference",
+        "tests/framework_entry_points.rs#vercel_execute_named_reference",
+        "src/adapter/entry_points/mod.rs#exhausted_files_mark_every_function",
+        "src/adapter/entry_points/typescript.rs#nested_tool_calls_do_not_stall",
+        "src/adapter/mcp/tools/handlers.rs#collects_every_registration_before_dedupe"
+      ]
+    },
+    {
+      "id": "AS-PARSER-001",
+      "nodes": [
+        "Adapters_Parse"
+      ],
+      "source": [
+        "src/parser/mod.rs#parser_for_language",
+        "src/parser/python/scanner.rs#scan_python_source",
+        "src/parser/python/scanner.rs#record_nested_calls",
+        "src/parser/python/calls.rs#join_closed_call_arguments",
+        "src/parser/python/classify.rs#literal_sequence",
+        "src/adapter/mcp/tools/python.rs#extract_mcp_python_decorators",
+        "src/adapter/mcp/tools/docstring.rs#python_docstring_after_def",
+        "src/parser/typescript/mod.rs#parse_file_with_status",
+        "src/parser/typescript/fallback.rs#parse_file_fallback",
+        "src/parser/typescript/scoped.rs#collect_scoped_sanitizers",
+        "src/parser/shell/mod.rs#parse_file",
+        "src/parser/shell/position.rs#is_command_position",
+        "src/parser/shell/quote.rs#is_active_backtick",
+        "src/parser/json_schema.rs#parse_tools_from_json"
+      ],
+      "expected": "Os 4 parsers mantêm precisão semântica: Python (v1.2.4: argumentos balanceados, chamadas aninhadas na mesma linha, listas literais de comando, decoradores @mcp.tool multilinhas e fallback de docstring), TypeScript (cobertura Partial em rascunho com retenção de fatos, imports child_process/fs e guardas assíncronos escopados), Shell (contexto de comando vs echo e sh -c com variável) e JSON Schema (extração de ferramentas MCP e inferência de permissões).",
+      "tests": [
+        "tests/parser_accuracy.rs#python_tool_docstring_prompt_injection_is_flagged",
+        "tests/parser_accuracy.rs#python_tool_explicit_description_wins_over_an_injected_docstring",
+        "tests/parser_accuracy.rs#python_multiline_tool_decorator_docstring_injection_is_flagged",
+        "tests/parser_accuracy.rs#python_literal_command_lists_are_not_command_injection",
+        "tests/parser_accuracy.rs#python_command_lists_with_tainted_elements_are_still_flagged",
+        "tests/parser_accuracy.rs#python_open_write_modes_with_a_nested_path_expression_are_writes",
+        "tests/parser_accuracy.rs#python_sink_nested_in_another_call_on_one_line_is_flagged_once",
+        "tests/parser_accuracy.rs#python_gitpython_literal_with_a_closing_paren_is_not_command_injection",
+        "tests/parser_accuracy.rs#typescript_child_process_import_forms_stay_flagged",
+        "tests/parser_accuracy.rs#typescript_file_handle_does_not_trigger_shield_004_while_fs_imports_do",
+        "tests/parser_accuracy.rs#typescript_numeric_fd_does_not_trigger_shield_004_while_string_path_does",
+        "tests/parser_accuracy.rs#typescript_async_ssrf_guard_respects_order_blocks_reassignment_and_sink_class",
+        "tests/parser_accuracy.rs#shell_install_words_inside_echo_are_not_a_command",
+        "tests/parser_accuracy.rs#shell_dash_c_with_a_variable_is_flagged",
+        "tests/scanner_coverage.rs#editor_draft_retains_parser_facts_and_marks_coverage_partial",
+        "src/parser/json_schema.rs#parses_mcp_tools_list"
+      ],
+      "scope_note": "O teto interno de profundidade de chamadas aninhadas em Python (MAX_NESTED_CALL_DEPTH = 16 em src/parser/python/scanner.rs) e o fallback regex de TypeScript (parse_file_fallback quando compilado sem feature typescript) são detalhes de implementação fora dos testes de fronteira vinculados."
+    },
+    {
+      "id": "AS-ANALYSIS-001",
+      "nodes": [
+        "Analysis_CrossFile",
+        "Analysis_IRMerge",
+        "Analysis_CapTaint",
+        "Analysis_TsGate",
+        "Analysis_CompositeFlow",
+        "Analysis_NoComposite",
+        "Analysis_Interproc"
+      ],
+      "source": [
+        "src/analysis/cross_file/engine.rs#apply_cross_file_sanitization",
+        "src/ir/capability/mod.rs#project_declared_description",
+        "src/ir/taint_builder/mod.rs#build_data_surface",
+        "src/analysis/composite_flow/mod.rs#build_composite_flow_candidates",
+        "src/analysis/interprocedural/propagate.rs#analyze_and_enrich_targets",
+        "src/analysis/interprocedural/propagate.rs#propagate_interprocedural_taint",
+        "src/rules/builtin/composite_toxic_flow.rs#run"
+      ],
+      "expected": "A análise estática combina sanitização cruzada conservadora por parâmetro e classe de sink (exigindo verificação de contenção para canonicalizadores e preservando entry points e irmãos inseguros), projeção de capacidades com janela de negação de 4 tokens, taint 1-hop sensível à categoria de sanitizador, propagação interprocedural com reexpansão por caminho mais curto no limite de profundidade (16) e ScopeCache restrito a bytes idênticos, além de fluxo composto SSA com âncoras semânticas para SHIELD-020 sob feature typescript.",
+      "tests": [
+        "src/analysis/cross_file/mod.rs#canonicalizer_sanitizes_only_with_a_containment_check",
+        "src/analysis/cross_file/mod.rs#cross_file_downgrade",
+        "src/analysis/cross_file/mod.rs#entry_point_is_never_downgraded",
+        "src/analysis/cross_file/mod.rs#wrong_category_sanitizer_does_not_suppress_file_sink",
+        "src/analysis/cross_file/mod.rs#unsafe_sibling_with_shared_param_stays_tainted",
+        "src/ir/capability/mod.rs#negation_within_four_tokens_suppresses_a_phrase",
+        "src/ir/taint_builder/mod.rs#test_sanitized_mismatched_sink_still_tainted",
+        "src/analysis/interprocedural/mod.rs#shorter_path_reexpands_function_first_reached_at_depth_limit",
+        "src/analysis/interprocedural/mod.rs#test_cross_function_command_injection_propagation",
+        "src/analysis/interprocedural/propagate/tests.rs#scope_cache_reuses_only_identical_source_bytes",
+        "src/analysis/composite_flow/tests.rs#direct_read_to_fetch_builds_exact_chain",
+        "src/analysis/composite_flow/tests.rs#containment_guard_blocks_candidate_but_normalization_does_not",
+        "src/analysis/composite_flow/tests.rs#shadowed_security_apis_fail_closed",
+        "src/rules/builtin/composite_toxic_flow.rs#emits_shield_020_for_complete_chain",
+        "src/rules/builtin/composite_toxic_flow.rs#fingerprint_uses_semantic_anchors_not_line_numbers"
+      ],
+      "scope_note": "O teto interno de 4096 estados visitados (MAX_VISITED_BINDINGS) e o registro de lacuna AnalysisLimit em src/analysis/interprocedural/propagate.rs não possuem teste de fronteira dedicado vinculado; a cobertura multi-ecossistema de lockfiles (tests/dependency_coverage.rs) está vinculada em AS-ADAPTER-001."
+    },
+    {
+      "id": "AS-FINGERPRINT-001",
+      "nodes": [
+        "Rules_Detect",
+        "Rules_Overlap",
+        "Rules_Fingerprint",
+        "Rules_Policy",
+        "ScanCore_Initial",
+        "ScanCore_Baseline"
+      ],
+      "source": [
+        "src/rules/mod.rs#RuleEngine::run_with_context",
+        "src/rules/mod.rs#apply_overlapping_rule_suppression",
+        "src/lib.rs#execute_scan",
+        "src/rules/fingerprint.rs#compute_fingerprints",
+        "src/rules/policy.rs#Policy::apply_with_fingerprints"
+      ],
+      "expected": "Após executar os 37 detectores nativos mapeados ao OWASP MCP e suprimir os 5 pares sobrepostos no mesmo span exato por alvo, o scanner calcula fingerprints SHA-256 scheme-v2 dos achados consolidados antes dos filtros de política e baseline, preservando ocorrências distintas.",
+      "tests": [
+        "src/rules/mod.rs#all_builtin_rules_have_owasp_mcp_mapping",
+        "src/rules/mod.rs#suppresses_overlapping_pairs_by_rule_with_same_location",
+        "src/rules/mod.rs#keeps_overlapping_rules_for_distinct_spans_on_the_same_line",
+        "tests/overlap_suppression.rs#preserves_independent_same_line_filesystem_findings_after_policy_ignore",
+        "src/rules/fingerprint.rs#same_rule_findings_in_one_file_are_distinct",
+        "src/rules/fingerprint.rs#scheme_v2_digest_is_pinned",
+        "tests/fingerprint_contract.rs#same_rule_findings_in_one_file_have_distinct_fingerprints",
+        "tests/fingerprint_contract.rs#v2_suppression_hides_only_one_of_two_colliding_findings",
+        "tests/fingerprint_contract.rs#relative_and_absolute_scan_paths_give_equal_fingerprints",
+        "src/rules/policy.rs#expired_suppression_does_not_filter"
+      ]
+    },
+    {
+      "id": "AS-BASE-001",
+      "nodes": [
+        "ScanCore_Initial",
+        "ScanCore_Baseline"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/baseline.rs#BaselineFile::load",
+        "src/baseline.rs#BaselineFile::save",
+        "src/baseline.rs#BaselineFile::matches"
+      ],
+      "expected": "O baseline de saída (--write-baseline) grava schema v2 preservando todos os achados efetivos anteriores ao filtro de baseline e suas datas first_seen (atualizando correspondências legadas). Com --baseline, a política é reaplicada e a decisão final reflete apenas os achados remanescentes.",
+      "tests": [
+        "tests/policy_hardening.rs#baseline_refresh_keeps_all_effective_findings_and_first_seen_dates",
+        "tests/policy_hardening.rs#baseline_refresh_upgrades_legacy_matches_and_keeps_first_seen",
+        "tests/fingerprint_contract.rs#written_baseline_is_schema_v2_and_portable_across_scan_paths",
+        "tests/fingerprint_contract.rs#schema_v1_baseline_with_legacy_fingerprints_still_suppresses",
+        "src/baseline.rs#test_future_schema_version_rejected"
+      ]
+    },
+    {
+      "id": "AS-SCAN-RETURN-001",
+      "nodes": [
+        "CLI_Scan",
+        "Scan_Core",
+        "ScanCore_Config",
+        "ScanCore_Eligible",
+        "ScanCore_ConfigOK",
+        "ScanCore_ConfigError",
+        "ScanCore_NoTargets",
+        "ScanCore_NoAdapterErr",
+        "ScanCore_ExplainRender",
+        "ScanCore_ExplainOK",
+        "ScanCore_ExplainReturn",
+        "ScanCore_ExplainError",
+        "ScanCore_Result",
+        "Scan_WriteStatus",
+        "Scan_HadError",
+        "Scan_StatusError"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/bin/cli/scan.rs#cmd_scan",
+        "src/bin/cli/scan.rs#ScanStatus::from_error",
+        "src/lib.rs#execute_scan"
+      ],
+      "expected": "A biblioteca rejeita filtros inválidos antes de detectar adaptadores e a CLI registra scan_error. Ok carrega passed, failed_policy ou no_adapter com explicação emitida; Err preserva o erro original para derivar no_adapter ou scan_error. no_adapter indica análise inconclusiva. A falha de persistência do status substitui Ok por erro de saída e mantém Err com aviso.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
+        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
+        "src/ux/explain/tests.rs#no_adapter_explain_is_inconclusive",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix",
+        "tests/scan_status_cli.rs#no_adapter_explanation_keeps_config_and_cli_filters_in_order",
+        "tests/scan_status_cli.rs#invalid_cli_glob_is_an_error_before_adapter_detection"
+      ],
+      "published_test": {
+        "commit": "cdd372f82884b53c3ff56cbfae54ee47bcd8018e",
+        "test": "tests/scan_status_cli.rs#occupied_status_path_changes_the_primary_error_only_for_explain"
+      }
+    },
+    {
+      "id": "AS-STATUS-001",
+      "nodes": [
+        "Scan_StatusOpt",
+        "Scan_WriteStatus",
+        "Scan_StatusOK",
+        "Scan_HadError",
+        "Scan_Warn",
+        "Scan_StatusError",
+        "ScanCore_OutputError"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#cmd_scan",
+        "src/bin/cli/scan.rs#write_new"
+      ],
+      "expected": "O artefato scan-status-v1 distingue os quatro resultados da CLI (passed 0, failed_policy 1, no_adapter 2, scan_error 2). A persistência via arquivo temporário + sync_all + persist_noclobber protege arquivos existentes (atomicidade dependente da plataforma). Uma falha ao gravá-lo preserva Err anterior com aviso ou produz erro de saída após retorno Ok de run_scan.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
+        "tests/scan_status_cli.rs#status_file_does_not_overwrite_the_selected_report",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
+      ],
+      "dependency_contract": "https://docs.rs/tempfile/3.25.0/tempfile/struct.NamedTempFile.html#method.persist_noclobber"
+    },
+    {
+      "id": "AS-OUTPUT-001",
+      "nodes": [
+        "ScanCore_Config",
+        "ScanCore_OptOK",
+        "ScanCore_OptError",
+        "ScanCore_Render",
+        "ScanCore_OutputOK",
+        "ScanCore_OutputError",
+        "RustAPI_RenderOpt",
+        "RustAPI_Render"
+      ],
+      "source": [
+        "src/bin/cli/scan.rs#run_scan",
+        "src/output/sarif.rs#render_fingerprinted",
+        "src/output/sarif.rs#build_sarif_code_flow",
+        "src/output/html.rs#render_fingerprinted",
+        "src/output/console.rs#render_fingerprinted",
+        "src/output/json.rs#render_fingerprinted",
+        "src/risk/scoring.rs#assess",
+        "src/risk/render.rs#render_experimental",
+        "src/lib.rs#render_experimental_inner"
+      ],
+      "expected": "Em v1.2.4, SARIF 2.1.0 deriva defaultConfiguration.level dos metadados da regra (com fallback para o achado) e inclui taxonomia OWASP MCP e codeFlows; HTML escapa texto hostil em todos os campos e valida links CWE; Console neutraliza caracteres de controle; --experimental-risk calcula índice informativo (saturação K=30, teto 99) sobre achados efetivos finais de forma estritamente neutra à política e rejeita combinações de modo inválidas.",
+      "tests": [
+        "src/output/sarif.rs#rule_default_level_comes_from_rule_metadata_not_first_finding",
+        "src/output/sarif.rs#rule_default_level_falls_back_to_finding_without_metadata",
+        "src/output/sarif.rs#rule_with_owasp_has_taxonomy_and_relationship",
+        "src/output/sarif.rs#renders_code_flow_for_taint_path",
+        "src/output/html.rs#html_report_escapes_hostile_text_in_every_field",
+        "src/output/html.rs#html_report_links_well_formed_cwe_ids",
+        "src/output/console.rs#console_neutralizes_control_characters_from_scanned_text",
+        "src/output/json.rs#test_json_render_includes_metadata_and_summary",
+        "tests/fingerprint_contract.rs#sarif_fingerprint_property_matches_json",
+        "src/risk/mod.rs#all_severity_confidence_pairs_match_golden_points",
+        "src/risk/mod.rs#score_vectors_are_frozen",
+        "src/risk/mod.rs#exact_fingerprint_duplicates_do_not_inflate_score",
+        "src/risk/mod.rs#policy_and_baseline_boundary_scores_only_final_effective_findings",
+        "tests/experimental_risk_cli.rs#opt_in_json_is_informational_bounded_and_policy_neutral",
+        "tests/experimental_risk_cli.rs#unsupported_and_conflicting_output_modes_are_rejected"
+      ]
+    },
+    {
+      "id": "AS-GUARD-001",
+      "nodes": [
+        "CLI_Guard",
+        "Guard_Validate",
+        "Guard_Mode",
+        "Guard_Invalid",
+        "Guard_Stdin",
+        "GuardStdin_Mode",
+        "GuardStdin_NoFlag",
+        "GuardStdin_Read",
+        "GuardStdin_Valid",
+        "GuardStdin_Invalid",
+        "GuardStdin_Evaluate",
+        "GuardStdin_Block"
+      ],
+      "source": [
+        "src/bin/cli.rs#validate_guard_mode",
+        "src/bin/cli/runtime.rs#cmd_guard",
+        "src/bin/cli/runtime.rs#emit_invalid_guard_input",
+        "src/runtime/guard.rs#evaluate_runtime_event",
+        "src/runtime/guard.rs#invalid_runtime_guard_input",
+        "src/runtime/schema.rs#runtime_event_schema_json"
+      ],
+      "expected": "Sem modo explícito, guard devolve Block (3) sem ler stdin. No modo --stdin, entradas > 1 MiB, não UTF-8 ou malformadas geram Block fail-closed; --strict-schema valida opt-in as 9 chaves de primeiro nível aceitando arguments aninhados; referências a endpoints de metadados bloqueiam independentemente de action.",
+      "tests": [
+        "tests/runtime_guard.rs#stdin_schema_validation_is_opt_in",
+        "tests/runtime_guard.rs#strict_schema_accepts_nested_arguments",
+        "tests/runtime_guard.rs#malformed_json_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#truncated_json_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#non_utf8_stdin_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#oversized_stdin_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#unsupported_guard_invocation_produces_block_result_with_invalid_input_finding",
+        "tests/runtime_guard.rs#metadata_endpoint_blocks_regardless_of_declared_action",
+        "tests/runtime_guard.rs#metadata_endpoint_blocks_when_in_command_field"
+      ],
+      "scope_note": "Os testes unitários de precedência de flags em src/bin/cli.rs (mod guard_cli_tests) cobrem adicionalmente combinações incompatíveis de --listen, --target, --mcp-proxy, --stdin, --audit-log, --allowed-origin e -- <server>."
+    },
+    {
+      "id": "AS-MCP-001",
+      "nodes": [
+        "Guard_Proxy",
+        "Proxy_Message",
+        "Message_Classify",
+        "Message_Empty",
+        "Message_Type",
+        "Message_BadInput",
+        "Message_More",
+        "Message_Next",
+        "Message_Collect",
+        "Message_BlockEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy.rs#decide",
+        "src/runtime/mcp_proxy.rs#decide_batch",
+        "src/runtime/mcp_proxy.rs#tool_call_to_event",
+        "src/runtime/mcp_proxy.rs#first_metadata_string"
+      ],
+      "expected": "O proxy avalia todos os membros antes de decidir sobre o lote. Um lote vazio, um membro inválido ou qualquer bloqueio (incluindo SSRF aninhado em arguments) impedem atomicamente o envio de todo o lote.",
+      "tests": [
+        "src/runtime/mcp_proxy.rs#batch_with_hidden_blocked_call_is_rejected_as_a_whole",
+        "src/runtime/mcp_proxy.rs#empty_or_malformed_batches_fail_closed",
+        "src/runtime/mcp_proxy.rs#metadata_endpoint_in_nested_argument_is_blocked",
+        "tests/runtime_mcp_proxy.rs#mcp_proxy_rejects_batch_hiding_a_blocked_tool_call",
+        "tests/runtime_mcp_proxy.rs#mcp_proxy_transport_never_forwards_a_batch_with_a_blocked_member"
+      ]
+    },
+    {
+      "id": "AS-MCP-002",
+      "nodes": [
+        "Message_Verdict",
+        "Message_Enforce",
+        "Message_Decision",
+        "Message_AuditSup",
+        "Message_Suppressed",
+        "Message_SuppressedEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy.rs#decide_single",
+        "src/runtime/mcp_proxy.rs#decide_batch",
+        "src/runtime/mcp_proxy.rs#ProxyPolicy::fail_on_for"
+      ],
+      "expected": "A política por ferramenta aplica fail_on (block, warn, never). O encaminhamento por supressão (never) conserva a identidade das regras em ordem e permanece decisão distinta (ForwardSuppressed) de Forward.",
+      "tests": [
+        "src/runtime/mcp_proxy.rs#warn_verdict_forwards_by_default_but_blocks_under_strict_override",
+        "src/runtime/mcp_proxy.rs#never_override_forwards_but_audits_suppressed_block",
+        "src/runtime/mcp_proxy.rs#batch_with_suppressed_block_forwards_and_reports_rule"
+      ]
+    },
+    {
+      "id": "AS-MCP-003",
+      "nodes": [
+        "Proxy_Open",
+        "Proxy_Read",
+        "Proxy_Accepted",
+        "Proxy_RejectInput",
+        "Proxy_NonPostForward",
+        "Proxy_Message",
+        "Message_Forward",
+        "Message_Suppressed",
+        "Message_Block",
+        "Delivery_Mode",
+        "Delivery_Line",
+        "Delivery_Bridge",
+        "Delivery_BridgeRedact",
+        "Delivery_Send",
+        "Delivery_SSE",
+        "Delivery_SSERedact",
+        "Delivery_Plain",
+        "Delivery_UpstreamError"
+      ],
+      "source": [
+        "src/bin/cli/runtime.rs#load_proxy_policy",
+        "src/runtime/mcp_proxy_stdio.rs#run_line_mode",
+        "src/runtime/mcp_proxy_stdio.rs#run_cli_transport",
+        "src/runtime/mcp_proxy_stdio.rs#pump_server_output",
+        "src/runtime/redaction/transport.rs#redact_transport_line",
+        "src/runtime/mcp_proxy_http/server.rs#run_http_sse_proxy_with_response_redaction",
+        "src/runtime/mcp_proxy_http/server.rs#handle_connection",
+        "src/runtime/mcp_proxy_http/sse.rs#stream_sse_body",
+        "src/runtime/mcp_proxy_http/sse.rs#append_sse_fragment",
+        "src/runtime/mcp_proxy_http/sse.rs#write_sse_line",
+        "src/runtime/mcp_proxy_http/sse.rs#redact_sse_line",
+        "src/runtime/mcp_proxy_http/types.rs#is_origin_allowed",
+        "src/runtime/mcp_proxy_http/types.rs#is_valid_session_id",
+        "src/http_transport.rs#validate_http_destination",
+        "src/http_transport.rs#serve_connections",
+        "src/http_transport.rs#relay_response_body"
+      ],
+      "expected": "A política explícita falha estritamente e a padrão aplica fallback anunciado. O modo linha emite forward; a ponte stdio e SSE data: aplicam mascaramento ao texto decodificado de linhas JSON preservando framing, BOM inicial e delimitadores CR/LF/CRLF (<= 1 MiB). HTTP valida destino pré-bind, Origin, Mcp-Session-Id, framing e limites de conexão/DNS/SSE, retransmite corpos simples byte a byte e responde 202 sem corpo para lotes bloqueados apenas com notificações (enquanto stdio omite saída).",
+      "tests": [
+        "tests/runtime_guard_config.rs#explicit_invalid_config_exits_non_zero_with_clear_error",
+        "tests/runtime_guard_config.rs#missing_default_config_falls_back_and_says_so",
+        "tests/runtime_mcp_proxy.rs#bridge_masks_multiline_json_without_changing_the_response_envelope",
+        "src/runtime/mcp_proxy_http/sse.rs#sse_masks_multiline_json_and_preserves_framing_across_chunks",
+        "src/runtime/mcp_proxy_http/sse.rs#sse_masks_initial_bom_and_cr_fields_in_all_framings",
+        "src/runtime/mcp_proxy_http/sse.rs#oversized_sse_line_is_rejected_in_both_framings",
+        "src/runtime/mcp_proxy_http/tests.rs#legacy_sse_half_closed_client_still_receives_redacted_events",
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_chunked_sse_redacts_secrets_with_valid_framing",
+        "src/runtime/mcp_proxy_http/tests.rs#blocked_notification_only_batch_is_accepted_without_body",
+        "src/runtime/mcp_proxy.rs#batch_of_blocked_notifications_yields_no_response_objects",
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_relays_non_sse_body_and_content_length",
+        "src/runtime/mcp_proxy_http/tests.rs#unsupported_https_target_is_rejected_before_bind",
+        "src/runtime/mcp_proxy_http/tests.rs#sse_limits_reserve_capacity_before_forwarding_and_allow_control_requests",
+        "src/http_transport.rs#connection_limit_refuses_excess_and_listener_drop_closes_workers",
+        "src/http_transport.rs#incomplete_head_times_out_and_body_copy_requires_completion",
+        "src/http_transport.rs#dns_work_keeps_its_admission_after_caller_deadline",
+        "tests/mcp_client_compat.rs#claude_code_streamable_http_lifecycle",
+        "tests/mcp_client_compat.rs#cursor_legacy_http_sse_and_origin_guard",
+        "tests/mcp_client_compat.rs#vscode_stdio_bridge_and_custom_allowed_origin"
+      ],
+      "scope_note": "A regressão de stdio executa a CLI com processo filho real; a de SSE usa fluxos em memória dividindo escapes JSON entre chunks HTTP; compatibilidade cobre Claude Code, Cursor e VS Code."
+    },
+    {
+      "id": "AS-MCP-004",
+      "nodes": [
+        "Message_Collect",
+        "Message_Plan",
+        "Message_Decision",
+        "Message_Block",
+        "Message_BlockEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/server.rs#handle_connection",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#plan_request",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#selects_tool",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#valid_id"
+      ],
+      "expected": "Após a política, o plano HTTP rejeita antes do encaminhamento campos de roteamento ambíguos/duplicados, lotes contendo ferramenta selecionada e chamadas selecionadas sem ID string ou inteiro (-32600 ou 202 sem corpo para notificação).",
+      "tests": [
+        "src/runtime/mcp_proxy_http/tests.rs#batches_with_a_selected_tool_are_rejected_as_a_unit",
+        "src/runtime/mcp_proxy_http/tests.rs#opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding"
+      ]
+    },
+    {
+      "id": "AS-MCP-005",
+      "nodes": [
+        "Message_Plan",
+        "Message_Forward",
+        "Message_Suppressed",
+        "Delivery_Send",
+        "Delivery_Route",
+        "Delivery_SSE",
+        "Delivery_Plain",
+        "Delivery_Inspect",
+        "Delivery_Result",
+        "Delivery_Keep",
+        "Delivery_KeepEnd",
+        "Delivery_Mask",
+        "Delivery_MaskEnd",
+        "Delivery_Withhold",
+        "Delivery_WithholdEnd"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/forward.rs#forward_http_request",
+        "src/runtime/mcp_proxy_http/forward.rs#send_withheld_response",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#inspect_body",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#supports_transformation",
+        "src/runtime/mcp_proxy_http/response_redaction.rs#withheld_response"
+      ],
+      "expected": "Com seleção por nome exato, SSE mantém o fluxo próprio. Para HTTP sem SSE, o Guard valida estritamente o resultado textual antes dos cabeçalhos, entrega bytes validados sem alteração, mascara recalculando Content-Length UTF-8 com Cache-Control: no-store ou retém resultados não suportados/estruturados/mistos com JSON-RPC -32003 sem vazar o corpo e isolado por sessão.",
+      "tests": [
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length",
+        "src/runtime/mcp_proxy_http/tests.rs#http_redaction_preserves_original_bytes_outside_its_scope",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_withholds_unsupported_http_and_json_without_leaking_body",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_keeps_existing_sse_redaction",
+        "tests/guard_http_chaining.rs#streamable_http_chains_original_text_by_default",
+        "tests/guard_http_chaining.rs#streamable_http_isolates_selected_and_unselected_chains",
+        "tests/guard_structured_results.rs#structured_result_with_text_mirror_is_withheld_only_when_selected",
+        "tests/guard_structured_results.rs#mixed_text_and_image_result_is_withheld_only_when_selected",
+        "tests/guard_session_isolation.rs#withholding_one_session_does_not_affect_other_calls_with_the_same_string_id"
+      ]
+    },
+    {
+      "id": "AS-METRICS-001",
+      "nodes": [
+        "Proxy_LocalEndpoint",
+        "Delivery_SSE",
+        "Delivery_Keep",
+        "Delivery_Mask",
+        "Delivery_Withhold"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/server.rs#handle_connection",
+        "src/runtime/mcp_proxy_http/types.rs#AtomicMetrics::endpoint_snapshot",
+        "src/runtime/mcp_proxy_http/types.rs#AtomicMetrics::snapshot",
+        "src/runtime/mcp_proxy_http/forward.rs#forward_http_request",
+        "src/runtime/mcp_proxy_http/forward.rs#send_withheld_response",
+        "src/runtime/mcp_proxy_http/sse.rs#redact_sse_line"
+      ],
+      "expected": "Os endpoints locais GET /health e GET /metrics operam sem contatar o upstream e expõem em JSON os contadores de tráfego, sessões ativas, SSE (redacted_events, active_sse_connections) e decisões de resposta HTTP selecionada (http_results_unchanged, http_results_masked, http_results_withheld).",
+      "tests": [
+        "src/runtime/mcp_proxy_http/tests.rs#test_health_endpoint",
+        "src/runtime/mcp_proxy_http/tests.rs#test_metrics_snapshot",
+        "src/runtime/mcp_proxy_http/tests.rs#metrics_endpoint_starts_with_zero_http_result_decisions",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length",
+        "src/runtime/mcp_proxy_http/tests.rs#http_redaction_preserves_original_bytes_outside_its_scope",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_withholds_unsupported_http_and_json_without_leaking_body",
+        "src/runtime/mcp_proxy_http/tests.rs#selected_tool_keeps_existing_sse_redaction"
+      ]
+    },
+    {
+      "id": "AS-AUDIT-001",
+      "nodes": [
+        "Proxy_RejectInput",
+        "Proxy_NonPostForward",
+        "Message_AuditFwd",
+        "Message_AuditSup",
+        "Message_Block"
+      ],
+      "source": [
+        "src/runtime/mcp_proxy_http/audit.rs#blocked_facts",
+        "src/runtime/mcp_proxy_http/audit.rs#forwarded_facts",
+        "src/runtime/mcp_proxy_http/forward.rs#log_audit",
+        "src/runtime/mcp_proxy_http/forward.rs#append_audit_line",
+        "src/runtime/mcp_proxy_http/forward.rs#note_audit_outcome",
+        "src/runtime/mcp_proxy_http/server.rs#handle_connection"
+      ],
+      "expected": "O --audit-log HTTP grava eventos JSONL com decision (allowed, allowed_warned e blocked), rule_id, tool_name e session_id sem expor segredos brutos. Falhas de escrita no arquivo de auditoria nunca derrubam o proxy e emitem aviso em stderr apenas uma vez por indisponibilidade (e na recuperação).",
+      "tests": [
+        "src/runtime/mcp_proxy_http/tests.rs#blocked_tool_call_audit_records_rule_id_and_tool_name",
+        "src/runtime/mcp_proxy_http/tests.rs#blocked_batch_audit_names_only_the_blocking_tool",
+        "src/runtime/mcp_proxy_http/tests.rs#invalid_tool_call_params_audit_uses_invalid_input_rule",
+        "src/runtime/mcp_proxy_http/tests.rs#warn_verdict_is_forwarded_and_audited",
+        "src/runtime/mcp_proxy_http/tests.rs#clean_tool_call_audit_stays_allowed_with_tool_name",
+        "src/runtime/mcp_proxy_http/tests.rs#unwritable_audit_log_does_not_take_the_proxy_down",
+        "src/runtime/mcp_proxy_http/tests.rs#audit_failure_is_reported_once_per_outage",
+        "src/runtime/mcp_proxy_http/tests.rs#blocked_streamable_http_tool_call_audits_session_id",
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_initialize_tracks_session_id_and_audits"
+      ],
+      "scope_note": "As demais decisões de auditoria implementadas em src/runtime/mcp_proxy_http/server.rs e audit.rs (allowed_suppressed para fail_on=never, session_terminate em DELETE e as 8 decisões rejected_* de protocolo HTTP) passam pelo mesmo caminho log_audit/append_audit_line, sem teste dedicado de conteúdo JSONL vinculado a este controle."
+    },
+    {
+      "id": "AS-REDACT-001",
+      "nodes": [
+        "GuardStdin_Redact",
+        "Message_Redact",
+        "Delivery_BridgeRedact",
+        "Delivery_SSERedact",
+        "Redact_Entry",
+        "Redact_TextScan",
+        "Redact_TextResolve",
+        "Redact_EventDestructure",
+        "Redact_EventWalk",
+        "Redact_TransportCheck",
+        "Redact_TransportFallback",
+        "Redact_TransportJSON",
+        "Redact_End"
+      ],
+      "source": [
+        "src/runtime/redaction/engine.rs#redact_text",
+        "src/runtime/redaction/engine.rs#redaction_match_priority",
+        "src/runtime/redaction/engine.rs#looks_like_aws_secret_access_key_value",
+        "src/runtime/redaction/json.rs#redact_runtime_event",
+        "src/runtime/redaction/json.rs#redact_json_value",
+        "src/runtime/redaction/json.rs#redact_overflowed_subtree",
+        "src/runtime/redaction/json.rs#secret_kind_for_json_key",
+        "src/runtime/redaction/transport.rs#redact_transport_line",
+        "src/runtime/redaction/transport.rs#scalar_secret_kind"
+      ],
+      "expected": "O motor de mascaramento produz offsets sem expor o segredo bruto e evita falsos positivos de JWT em identificadores pontuados; o mascaramento de RuntimeEvent recomputa o sinalizador redacted de forma autoritativa, oculta valores sob chaves sensíveis (inclusive escalares numéricos) preservando substrings benignas e trata JSON profundamente aninhado sem estourar a pilha; o mascarador de linha de transporte preserva bytes não afetados, chaves duplicadas e sessionId em JSON válido, falha fechado em surrogates UTF-16 indecodificáveis e aplica fallback em texto puro ou JSON inválido.",
+      "tests": [
+        "src/runtime/redaction/transport.rs#masks_each_batch_value_and_preserves_unrelated_bytes",
+        "src/runtime/redaction/transport.rs#masks_sensitive_fields_without_collapsing_duplicate_keys_or_scrubbing_session_ids",
+        "src/runtime/redaction/transport.rs#undecodable_json_string_is_withheld_without_changing_its_neighbors",
+        "src/runtime/redaction/transport.rs#respects_text_assignment_boundaries_on_prefixed_field_names",
+        "src/runtime/redaction/transport.rs#unchanged_json_is_byte_exact_including_final_line_without_newline",
+        "src/runtime/redaction/transport.rs#plain_text_and_invalid_json_keep_existing_text_redaction",
+        "tests/runtime_redaction.rs#runtime_event_arguments_redact_does_not_overflow_on_deeply_nested_json",
+        "tests/runtime_redaction.rs#attacker_set_redacted_flag_is_recomputed_not_trusted",
+        "tests/runtime_redaction.rs#numeric_value_under_secret_key_is_redacted",
+        "tests/runtime_redaction.rs#secret_bearing_keys_authorization_cookie_bearer_session_are_redacted",
+        "tests/runtime_redaction.rs#runtime_event_arguments_do_not_redact_benign_secret_like_substrings_in_keys",
+        "tests/runtime_redaction.rs#benign_dotted_strings_are_not_redacted_as_jwt",
+        "tests/runtime_redaction.rs#redaction_ranges_do_not_include_raw_secret_text"
+      ],
+      "scope_note": "As 12 famílias de RedactionKind (incluindo prioridade 0/1 na resolução de sobreposições e heurística isolada de AWS Secret Access Key) e a desestruturação exaustiva em tempo de compilação de RuntimeEvent estão definidas em src/runtime/redaction/{types,patterns,engine,json}.rs; a suíte tests/runtime_redaction.rs cobre adicionalmente padrões individuais de credenciais e casos negativos."
+    },
+    {
+      "id": "AS-WRAP-001",
+      "nodes": [
+        "Wrap_Start",
+        "Wrap_Load",
+        "Wrap_PolicyOK",
+        "Wrap_PolicyError",
+        "Wrap_MergeOverride",
+        "Wrap_InitProxy",
+        "Wrap_Run",
+        "Wrap_Shutdown",
+        "Wrap_End"
+      ],
+      "source": [
+        "src/bin/cli/runtime.rs#cmd_wrap",
+        "src/egress/policy/types.rs#EgressPolicy::load",
+        "src/egress/policy/types.rs#EgressPolicy::merge_override",
+        "src/egress/proxy.rs#EgressProxy::new",
+        "src/egress/proxy.rs#EgressProxy::bind",
+        "src/egress/proxy.rs#apply_proxy_env"
+      ],
+      "expected": "wrap rejeita políticas inválidas antes de iniciar o processo filho, aplica override apenas restritivo, injeta HTTP_PROXY/HTTPS_PROXY/ALL_PROXY (maiúsculas e minúsculas), remove NO_PROXY/no_proxy, encerra o proxy com shutdown_timeout(1s) e propaga o código de saída do filho (128+sinal em Unix) ou código 2 em falhas de política, proxy, spawn ou espera.",
+      "tests": [
+        "tests/wrap_egress.rs#wrap_routes_every_proxy_aware_client_through_the_proxy",
+        "tests/wrap_egress.rs#wrap_refuses_a_policy_with_an_empty_label_pattern",
+        "src/egress/proxy/tests.rs#test_apply_proxy_env_sets_every_variable_and_clears_bypass_lists",
+        "src/egress/proxy/tests.rs#test_new_refuses_a_policy_with_empty_label_patterns",
+        "tests/wrap_egress.rs#disjoint_override_merge_blocks_everything",
+        "tests/wrap_egress.rs#overlapping_override_merge_keeps_only_the_shared_host"
+      ]
+    },
+    {
+      "id": "AS-EGRESS-001",
+      "nodes": [
+        "Wrap_Load",
+        "Wrap_MergeOverride",
+        "Egress_CheckPolicy",
+        "Egress_PolicyAllowed",
+        "Egress_Deny403"
+      ],
+      "source": [
+        "src/egress/policy/infer.rs#from_scan_targets",
+        "src/egress/policy/types.rs#EgressPolicy::validate",
+        "src/egress/policy/host.rs#normalize_host",
+        "src/egress/policy/host.rs#parse_ip_literal",
+        "src/egress/policy/host.rs#six_to_four_gateway",
+        "src/egress/policy/network.rs#NetworkPolicy::is_ip_blocked",
+        "src/egress/policy/domain.rs#DomainPolicy::is_domain_allowed",
+        "src/egress/policy/merge.rs#merge_override",
+        "src/egress/policy/merge.rs#RateLimitPolicy::rate_limit_for",
+        "src/egress/proxy.rs#EgressProxy::check_request"
+      ],
+      "expected": "A política de egresso infere domínios literais normalizados a partir de alvos de scan, normaliza hosts por IDNA UTS #46 (falhando fechado em IDNA inválido), classifica IPv4-mapped, NAT64, IPv4-compatible, 6to4, zonas IPv6, faixas privadas/CGNAT/ULA/link-local/localhost e metadados em nuvem (incluindo Azure WireServer 168.63.129.16), impõe precedência de deny sobre allow, aplica merge exclusivamente restritivo (allow disjunto gera deny '*', redes por OR e limites não nulos mais restritos) e compartilha buckets de taxa por host normalizado.",
+      "tests": [
+        "src/egress/policy/mod.rs#test_from_scan_targets",
+        "src/egress/policy/mod.rs#test_reject_future_schema_version",
+        "src/egress/policy/mod.rs#load_rejects_empty_label_patterns_with_a_clear_error",
+        "src/egress/policy/mod.rs#load_rejects_empty_label_rate_limit_keys",
+        "src/egress/policy/mod.rs#merge_disjoint_allow_lists_denies_everything",
+        "src/egress/policy/mod.rs#merge_keeps_narrower_allow_pattern",
+        "src/egress/policy/mod.rs#merge_rate_limit_zero_is_unlimited_not_strictest",
+        "src/egress/policy/mod.rs#merge_unions_denies_ors_network_blocks_and_takes_operator_audit",
+        "src/egress/policy/mod.rs#unicode_deny_rule_matches_punycode_host_and_vice_versa",
+        "src/egress/policy/mod.rs#invalid_idna_fails_closed",
+        "src/egress/policy/mod.rs#nat64_embedded_ipv4_is_classified_as_that_ipv4",
+        "src/egress/policy/mod.rs#ipv4_compatible_ipv6_is_classified_as_that_ipv4",
+        "src/egress/policy/mod.rs#six_to_four_embedded_ipv4_is_classified_conservatively",
+        "src/egress/policy/mod.rs#ipv6_zone_identifiers_do_not_hide_the_address",
+        "src/egress/policy/mod.rs#azure_wireserver_is_a_metadata_endpoint",
+        "src/egress/policy/mod.rs#rate_limit_keys_and_hosts_share_one_normalization",
+        "src/egress/policy/host.rs#normalize_ip_literals_to_canonical_text",
+        "src/egress/proxy/tests.rs#test_check_request_unicode_spellings_share_one_rate_bucket",
+        "tests/wrap_egress.rs#alternate_spellings_of_loopback_are_blocked"
+      ]
+    },
+    {
+      "id": "AS-EGRESS-002",
+      "nodes": [
+        "Egress_CapCheck",
+        "Egress_503",
+        "Egress_ReadHead",
+        "Egress_ParseConnect",
+        "Egress_ParsePlain",
+        "Egress_ResolveDNS",
+        "Egress_DialPinned",
+        "Egress_Tunnel",
+        "Egress_HttpForward",
+        "Egress_Deny403",
+        "Egress_BadGateway502",
+        "Egress_Timeout504"
+      ],
+      "source": [
+        "src/http_transport.rs#serve_connections",
+        "src/http_transport.rs#read_http_head",
+        "src/http_transport.rs#resolve_upstream_host",
+        "src/http_transport.rs#read_final_response",
+        "src/egress/proxy.rs#EgressProxy::handle_connection",
+        "src/egress/proxy.rs#EgressProxy::handle_connect",
+        "src/egress/proxy.rs#EgressProxy::handle_http_forward",
+        "src/egress/proxy.rs#EgressProxy::authorize",
+        "src/egress/proxy.rs#EgressProxy::resolve_upstream",
+        "src/egress/proxy.rs#EgressProxy::write_audit",
+        "src/egress/proxy.rs#PlainRequest::parse",
+        "src/egress/proxy.rs#validate_plain_http_framing",
+        "src/egress/proxy/target.rs#parse_http_target",
+        "src/egress/proxy/target.rs#parse_host_port"
+      ],
+      "expected": "O proxy limita conexões simultâneas em 64 (503 ao exceder) e retém permissões de consultas DNS (limite 16) após timeout do chamador, impõe timeout em cabeçalho incompleto e exige conclusão do corpo, valida autoridade CONNECT e alvos HTTP simples (rejeitando https://), trata enquadramento fragmentado em CONNECT e HTTP simples (incluindo 100 Continue preservando autoridade), bloqueia DNS rebinding para IPs internos/metadados retornando SocketAddr pinados, responde 403 JSON para destinos negados e grava AuditEntry garantido em falhas 502 (connect_failed, dns_unresolvable e invalid_upstream_response) mesmo com log_allowed=false.",
+      "tests": [
+        "src/http_transport.rs#connection_limit_refuses_excess_and_listener_drop_closes_workers",
+        "src/http_transport.rs#dns_work_keeps_its_admission_after_caller_deadline",
+        "src/http_transport.rs#incomplete_head_times_out_and_body_copy_requires_completion",
+        "src/egress/proxy/tests.rs#test_resolve_upstream_blocks_rebinding_to_loopback",
+        "src/egress/proxy/tests.rs#test_resolve_upstream_allows_public_ip",
+        "src/egress/proxy/tests.rs#test_fragmented_connect_and_plain_http_framing",
+        "src/egress/proxy/tests.rs#plain_http_upload_handles_continue_and_preserves_authority",
+        "src/egress/proxy/tests.rs#parse_connect_authority",
+        "src/egress/proxy/tests.rs#parse_absolute_http_target_preserves_authority_and_query",
+        "src/egress/proxy/tests.rs#parse_origin_form_http_target_uses_host_header",
+        "src/egress/proxy/tests.rs#test_rejection_body",
+        "src/egress/proxy/tests.rs#test_audit_logs_502_failures_even_when_log_allowed_false",
+        "src/egress/proxy/tests.rs#test_audit_entry_serialization",
+        "tests/wrap_egress.rs#allowed_ip_passes_in_every_spelling_the_policy_covers",
+        "tests/wrap_egress.rs#allowed_domain_passes_and_other_hosts_are_refused"
+      ],
+      "scope_note": "As rejeições de protocolo 413 (Content-Length > 10 MiB), 417 (Expect diferente de 100-continue), 431 (cabeçalho acima de 8 KiB / 128 headers), 501 (Transfer-Encoding em HTTP simples), 504 (timeout de resposta upstream) e o bloqueio de Content-Length + Transfer-Encoding na resposta upstream estão implementados em src/egress/proxy.rs (PlainRequest::parse e handle_http_forward), sem teste unitário dedicado vinculado a este controle."
+    },
+    {
+      "id": "AS-SDK-001",
+      "nodes": [
+        "RustAPI_BuildReq",
+        "RustAPI_PolicyOpt",
+        "RustAPI_ResolvePolicy",
+        "RustAPI_Filters",
+        "RustAPI_Adapters",
+        "RustAPI_Rules",
+        "RustAPI_DoneEnd"
+      ],
+      "source": [
+        "src/lib.rs#run",
+        "src/lib.rs#execute_scan",
+        "src/lib.rs#resolve_scan_policy",
+        "src/lib.rs#scan_with_coverage_details",
+        "src/lib.rs#scan_with_resolved_policy_details",
+        "src/lib.rs#ScanOutcome::into_parts",
+        "src/config/trust.rs#ResolvedPolicy::resolve"
+      ],
+      "expected": "O builder ScanRequest::run executa o mesmo pipeline unificado das funções compatíveis scan*, preservando paridade de relatório, fingerprints, filtros de caminho, detalhes de cobertura e política pré-resolvida.",
+      "tests": [
+        "tests/scan_api.rs#default_request_matches_scan",
+        "tests/scan_api.rs#request_matches_path_filter_and_coverage_variants",
+        "tests/scan_api.rs#resolved_policy_request_matches_resolved_policy_variants"
+      ],
+      "scope_note": "Os testes Rust em tests/scan_api.rs validam paridade entre ScanRequest e os wrappers scan*. O SDK Python (python/tests/test_agentshield.py) e a extensão VS Code (vscode/src/test/*.test.ts) são verificados por pytest e node:test em python.yml e vscode.yml."
+    },
+    {
+      "id": "AS-ACTION-001",
+      "nodes": [
+        "ScanCore_NoTargets",
+        "ScanCore_DetectError",
+        "Scan_NoAdapter",
+        "Scan_ExecutionError",
+        "Action_Scan",
+        "Action_Verify",
+        "Action_Outcome",
+        "Action_Strict",
+        "Action_NoAdapterAllowed",
+        "Action_NoAdapterError",
+        "Action_ScanError"
+      ],
+      "source": [
+        "src/adapter/mod.rs#auto_detect_analysis_with_filter",
+        "src/adapter/mod.rs#detection_error",
+        "src/bin/cli/scan.rs#ScanStatus::from_error",
+        "action.yml#Run scan",
+        "action.yml#read_status",
+        "action.yml#read_sarif",
+        "action.yml#Check result"
+      ],
+      "expected": "A Action sonda flags da CLI, verifica a coerência entre código de saída, scan-status-v1 e SARIF 2.1.0, retém SARIF inconsistente ou sem status obrigatório e aceita com strict=false apenas no_adapter confirmado. scan_error propaga o código da CLI, convertendo 0 ou vazio em 2.",
+      "tests": [
+        "tests/scan_status_cli.rs#no_adapter_and_config_errors_keep_exit_code_and_have_distinct_status",
+        "tests/scan_status_cli.rs#scan_status_persistence_matrix"
+      ],
+      "scope_note": "A CLI produz e persiste scan-status-v1. O workflow .github/workflows/action-e2e.yml valida separadamente a classificação strict, retenção de SARIF inconsistente ou sem status obrigatório (passos 10h–10l) e compatibilidade com binários legados (passos 11a–11e)."
+    }
+  ]
+}

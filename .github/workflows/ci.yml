@@ -22,7 +22,7 @@ jobs:
       - name: Test the BPMN traceability checker
         run: python3 -B .github/scripts/test_bpmn_traceability.py
       - name: Verify BPMN traceability references
-        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.2-source-map.json
+        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json
       - name: Check documented paths and counts
         run: |
           python3 .github/scripts/check-docs.py
@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 .github/scripts/check-bpmn-traceability.py \
-            docs/architecture/agentshield-v1.2.2-source-map.json --results "$RUNNER_TEMP/cargo-tests.log"
+            docs/architecture/agentshield-v1.2.4-source-map.json --results "$RUNNER_TEMP/cargo-tests.log"
       - name: Smoke test Guard benchmark on loopback
         if: runner.os == 'Linux'
         run: |

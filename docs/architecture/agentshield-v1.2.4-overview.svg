@@ -1,0 +1,270 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1284" viewBox="0 0 1600 1284" role="img" aria-labelledby="title desc">
+  <title id="title">AgentShield pós-v1.2.4 — do comando ao código de saída</title>
+  <desc id="desc">Visão geral da CLI no diagrama D_CLI (AgentShield pós-v1.2.4, revisão fd7612b). Cada comando segue um de nove caminhos exclusivos entre Projeto, Código e Execução, incluindo o novo subcomando verify (PR #126). Os demais 30 diagramas BPMN 2.0.2 detalham subprocessos internos, camadas do scan, integrações e fluxos de CI/CD e distribuição.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#50677e"/>
+    </marker>
+    <g id="plus" fill="none" stroke="currentColor" stroke-width="1.45">
+      <rect x="-7" y="-7" width="14" height="14" rx="1"/>
+      <path d="M-5 0H5M0 -5V5"/>
+    </g>
+    <g id="decision" stroke="currentColor" fill="none" stroke-width="3.4">
+      <path d="M-9 -10L9 10M-9 10L9 -10"/>
+    </g>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#172f46}
+      .kicker{font-size:14px;font-weight:bold;letter-spacing:1.65px;fill:#345875}
+      .group-kicker{font-size:11.5px;font-weight:bold;letter-spacing:1.5px}
+      .title{font-size:37px;font-weight:bold;letter-spacing:-0.8px}
+      .key{font-size:15px;fill:#455f76}
+      .route{stroke:#50677e;stroke-width:2;fill:none;stroke-linejoin:round;marker-end:url(#arrow)}
+      .cmd{font:600 15px Menlo,Consolas,monospace}
+      .flow{font-size:16px;font-weight:bold}
+      .task{font-size:15px;font-weight:600}
+      .caption{font-size:13.5px;fill:#425d72}
+      .footer-caption{font-size:14px;fill:#425d72}
+      .mono{font:13px Menlo,Consolas,monospace}
+      .mono-sm{font:11.5px Menlo,Consolas,monospace}
+      .mono-bold{font:600 12.5px Menlo,Consolas,monospace}
+      .proc-id{font:10.5px Menlo,Consolas,monospace;opacity:0.78}
+      .note{font-size:18.5px;font-weight:bold}
+      .card-title{font-size:15px;font-weight:bold}
+      .card-desc{font-size:12.5px;fill:#243d55}
+      .card-desc-sub{font-size:12px;fill:#48637a}
+      .exit-title{font-size:14.5px;font-weight:600}
+      .exit-badge{font:bold 14px Menlo,Consolas,monospace}
+      .pill-text{font:bold 10px Arial,Helvetica,sans-serif;letter-spacing:0.6px}
+    </style>
+  </defs>
+  <rect width="1600" height="1284" fill="#FFFFFF"/>
+  <g id="Header">
+    <text x="48" y="42" class="kicker">AGENTSHIELD   /   MAIN PÓS-v1.2.4</text>
+    <text x="48" y="94" class="title">Do comando ao código de saída</text>
+    <text x="1552" y="42" text-anchor="end" class="kicker">VISÃO GERAL   /   BPMN 2.0.2 (31 DIAGRAMAS)</text>
+    <g transform="translate(1142 87)" color="#345875"><path d="M0 -13L13 0L0 13L-13 0Z" stroke="currentColor" stroke-width="1.7" fill="#FFFFFF"/><use href="#decision" transform="scale(.5)"/></g>
+    <text x="1166" y="92" class="key">Um caminho por execução</text>
+    <use href="#plus" x="1396" y="87" color="#345875"/>
+    <text x="1416" y="92" class="key">Processo detalhado</text>
+    <path d="M48 124H1552" stroke="#D7E2EB" stroke-width="1.5"/>
+  </g>
+  <g id="P_CLI">
+    <text x="398" y="143" class="group-kicker" style="fill:#0D685F">PROJETO</text>
+    <text x="398" y="345" class="group-kicker" style="fill:#20579B">CÓDIGO</text>
+    <text x="398" y="811" class="group-kicker" style="fill:#64449D">EXECUÇÃO</text>
+    <path id="CLI_Start_Route" class="route" d="M128 568L180 568"/>
+    <path id="CLI_Route_Consult" class="route" d="M224 524L224 190L398 190"/>
+    <text x="339" y="180" text-anchor="middle" class="flow" style="fill:#0D685F">Consultar</text>
+    <path id="CLI_Consult_Join" class="route" d="M674 190L774 190L774 524"/>
+    <path id="CLI_Route_Setup" class="route" d="M237 537L237 278L398 278"/>
+    <text x="339" y="268" text-anchor="middle" class="flow" style="fill:#0D685F">Preparar</text>
+    <path id="CLI_Setup_Join" class="route" d="M674 278L761 278L761 537"/>
+    <path id="CLI_Route_Scan" class="route" d="M249 549L249 392L398 392"/>
+    <text x="339" y="382" text-anchor="middle" class="cmd" style="fill:#20579B">scan</text>
+    <path id="CLI_Scan_Join" class="route" d="M674 392L749 392L749 549"/>
+    <path id="CLI_Route_Certify" class="route" d="M257 557L280 557L280 480L398 480"/>
+    <text x="339" y="470" text-anchor="middle" class="cmd" style="fill:#20579B">certify</text>
+    <path id="CLI_Certify_Join" class="route" d="M674 480L718 480L718 557L741 557"/>
+    <path id="CLI_Route_Verify" class="route" d="M268 568L398 568"/>
+    <text x="339" y="558" text-anchor="middle" class="cmd" style="fill:#20579B">verify</text>
+    <g id="CLI_Verify_Badge"><rect x="291" y="576" width="96" height="20" rx="10" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/><text x="339" y="589.5" text-anchor="middle" class="pill-text" style="fill:#1D4ED8">NOVO · PR #126</text></g>
+    <path id="CLI_Verify_Join" class="route" d="M674 568L730 568"/>
+    <path id="CLI_Route_Fix" class="route" d="M257 579L280 579L280 656L398 656"/>
+    <text x="339" y="646" text-anchor="middle" class="cmd" style="fill:#20579B">fix</text>
+    <path id="CLI_Fix_Join" class="route" d="M674 656L718 656L718 579L741 579"/>
+    <path id="CLI_Route_Suppress" class="route" d="M249 587L249 744L398 744"/>
+    <text x="339" y="734" text-anchor="middle" class="cmd" style="fill:#20579B">suppress</text>
+    <path id="CLI_Suppress_Join" class="route" d="M674 744L749 744L749 587"/>
+    <path id="CLI_Route_Guard" class="route" d="M237 599L237 858L398 858"/>
+    <text x="339" y="848" text-anchor="middle" class="cmd" style="fill:#64449D">guard</text>
+    <path id="CLI_Guard_Join" class="route" d="M674 858L761 858L761 599"/>
+    <path id="CLI_Route_Wrap" class="route" d="M224 612L224 946L398 946"/>
+    <text x="339" y="936" text-anchor="middle" class="cmd" style="fill:#64449D">wrap</text>
+    <path id="CLI_Wrap_Join" class="route" d="M674 946L774 946L774 612"/>
+    <path id="CLI_Join_Return" class="route" d="M818 568L848 568"/>
+    <path id="CLI_Return_Exit" class="route" d="M1024 568L1094 568"/>
+    <g id="CLI_Start" transform="translate(110 568)" color="#0D685F">
+      <circle r="18" fill="#EBF9F5" stroke="#0D685F" stroke-width="2.5"/>
+      <text x="0" y="48" text-anchor="middle" class="flow" style="fill:#0D685F">Comando aceito</text>
+    </g>
+    <g id="CLI_Route" transform="translate(224 568)" color="#2F4962">
+      <path d="M-44 0L0 -44L44 0L0 44Z" fill="#F6F9FC" stroke="currentColor" stroke-width="2.2"/><use href="#decision"/>
+    </g>
+    <g id="CLI_Join" transform="translate(774 568)" color="#2F4962">
+      <path d="M-44 0L0 -44L44 0L0 44Z" fill="#F6F9FC" stroke="currentColor" stroke-width="2.2"/><use href="#decision"/>
+    </g>
+    <g id="CLI_Return" transform="translate(936 568)" color="#2F4962">
+      <rect x="-88" y="-48" width="176" height="96" rx="10" fill="#F6F9FC" stroke="currentColor" stroke-width="2"/>
+      <text x="0" y="-23" text-anchor="middle" class="task" style="fill:#2F4962">Devolver o código</text>
+      <text x="0" y="-4" text-anchor="middle" class="task" style="fill:#2F4962">do comando ou</text>
+      <text x="0" y="15" text-anchor="middle" class="task" style="fill:#2F4962">relatar o erro</text>
+      <rect x="-54" y="24" width="108" height="19" rx="9.5" fill="#E4EEF7" stroke="#C5D8EA" stroke-width="1"/>
+      <text x="0" y="37.5" text-anchor="middle" class="mono-sm" style="font-weight:bold;fill:#2F4962">0 / 1 / 2 / 3</text>
+    </g>
+    <g id="CLI_Exit" transform="translate(1112 568)" color="#20384F">
+      <circle r="18" fill="#FFFFFF" stroke="#20384F" stroke-width="5"/>
+      <text x="0" y="48" text-anchor="middle" class="flow" style="fill:#20384F">Fim da execução</text>
+    </g>
+    <g id="CLI_Consult" transform="translate(536 190)" color="#0D685F">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EBF9F5" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#0D685F">Consultar clientes, ambiente,</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#0D685F">regras ou supressões</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#0D685F">P_Consult</text>
+    </g>
+    <g id="CLI_Setup" transform="translate(536 278)" color="#0D685F">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EBF9F5" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#0D685F">Preparar o projeto ou</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#0D685F">configurar a CI</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#0D685F">P_Setup</text>
+    </g>
+    <g id="CLI_Scan" transform="translate(536 392)" color="#20579B">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Analisar a extensão e</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#20579B">aplicar a política</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#20579B">P_Scan</text>
+    </g>
+    <g id="CLI_Certify" transform="translate(536 480)" color="#20579B">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Emitir atestado DSSE</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#20579B">da análise</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#20579B">P_Certify</text>
+    </g>
+    <g id="CLI_Verify" transform="translate(536 568)" color="#20579B">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Verificar atestado DSSE</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#20579B">e manifesto</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#20579B">P_Verify</text>
+    </g>
+    <g id="CLI_Fix" transform="translate(536 656)" color="#20579B">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Exibir ou aplicar</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#20579B">correções</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#20579B">P_Fix</text>
+    </g>
+    <g id="CLI_Suppress" transform="translate(536 744)" color="#20579B">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#EFF6FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#20579B">Registrar uma supressão</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#20579B">justificada</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#20579B">P_Suppress</text>
+    </g>
+    <g id="CLI_Guard" transform="translate(536 858)" color="#64449D">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#F5F0FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#64449D">Avaliar evento ou</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#64449D">intermediar MCP</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#64449D">P_Guard</text>
+    </g>
+    <g id="CLI_Wrap" transform="translate(536 946)" color="#64449D">
+      <rect x="-138" y="-37" width="276" height="74" rx="10" fill="#F5F0FF" stroke="currentColor" stroke-width="3.6"/>
+      <text x="0" y="-12" text-anchor="middle" class="task" style="fill:#64449D">Aplicar política de rede</text>
+      <text x="0" y="6" text-anchor="middle" class="task" style="fill:#64449D">ao filho</text>
+      <use href="#plus" y="23"/>
+      <text x="127" y="27" text-anchor="end" class="proc-id" style="fill:#64449D">P_Wrap</text>
+    </g>
+  </g>
+  <g id="Notes_Project_Runtime" transform="translate(1072 172)">
+    <text class="note" x="0" y="0">Comandos de projeto e execução</text>
+    <path d="M0 17H480" stroke="#D7E2EB" stroke-width="1.5"/>
+    <text class="flow" x="0" y="47" style="fill:#0D685F">Consultar</text>
+    <text class="mono-sm" x="480" y="47" text-anchor="end" style="fill:#345875">P_Consult → P_Discovery</text>
+    <text class="mono" x="0" y="70">discover · doctor · list-rules · list-suppressions</text>
+    <text class="flow" x="0" y="106" style="fill:#0D685F">Preparar</text>
+    <text class="mono-sm" x="480" y="106" text-anchor="end" style="fill:#345875">P_Setup → P_Quickstart</text>
+    <text class="mono" x="0" y="129">init · ci install · quickstart</text>
+    <text class="caption" x="0" y="151">O quickstart inclui a primeira análise.</text>
+    <path d="M0 171H480" stroke="#E6EEF5" stroke-width="1.2"/>
+    <text class="cmd" x="0" y="199" style="fill:#64449D">guard</text>
+    <text class="mono-sm" x="480" y="199" text-anchor="end" style="fill:#345875">P_Guard · 6 diagramas</text>
+    <text class="mono" x="0" y="222">P_GuardStdin · P_Proxy · Proxy_Message</text>
+    <text class="mono" x="0" y="242">P_Delivery · P_Redaction</text>
+    <text class="cmd" x="0" y="276" style="fill:#64449D">wrap</text>
+    <text class="mono-sm" x="480" y="276" text-anchor="end" style="fill:#345875">P_Wrap → P_EgressProxy</text>
+    <text class="caption" x="0" y="299">Proxy local de egresso, IDNA/DNS pinning e auditoria.</text>
+  </g>
+  <g id="Notes_Exit_Codes" transform="translate(1072 678)">
+    <text class="note" x="0" y="0">Códigos de saída da CLI</text>
+    <path d="M0 17H480" stroke="#D7E2EB" stroke-width="1.5"/>
+    <rect x="0" y="31" width="24" height="24" rx="5" fill="#EBF9F5" stroke="#0D685F" stroke-width="1.5"/>
+    <text x="12" y="48" text-anchor="middle" class="exit-badge" style="fill:#0D685F">0</text>
+    <text x="36" y="47" class="exit-title">Aprovado ou execução concluída</text>
+    <text x="36" y="67" class="caption">Política aprovada; quickstart sem adaptador retorna 0.</text>
+    <rect x="0" y="90" width="24" height="24" rx="5" fill="#EFF6FF" stroke="#20579B" stroke-width="1.5"/>
+    <text x="12" y="107" text-anchor="middle" class="exit-badge" style="fill:#20579B">1</text>
+    <text x="36" y="106" class="exit-title">Política reprovada ou verificação falhou</text>
+    <text x="36" y="126" class="caption">scan reprovado ou verify com atestado/manifesto inválido.</text>
+    <rect x="0" y="149" width="24" height="24" rx="5" fill="#F6F9FC" stroke="#2F4962" stroke-width="1.5"/>
+    <text x="12" y="166" text-anchor="middle" class="exit-badge" style="fill:#2F4962">2</text>
+    <text x="36" y="165" class="exit-title">Sem adaptador, uso inválido ou erro</text>
+    <text x="36" y="185" class="caption">Sem adaptador, a análise do scan fica inconclusiva.</text>
+    <rect x="0" y="208" width="24" height="24" rx="5" fill="#F5F0FF" stroke="#64449D" stroke-width="1.5"/>
+    <text x="12" y="225" text-anchor="middle" class="exit-badge" style="fill:#64449D">3</text>
+    <text x="36" y="224" class="exit-title">Bloqueio fail-closed do guard</text>
+    <text x="36" y="244" class="caption">Veredito Block, entrada inválida ou falha no proxy stdio.</text>
+    <path d="M0 278H480" stroke="#E6EEF5" stroke-width="1.2"/>
+    <text x="0" y="301" class="caption">verify (PR #126) valida assinaturas Ed25519 e source_manifest_digest.</text>
+  </g>
+  <g id="Architecture_Strip">
+    <path d="M48 1008H1552" stroke="#D7E2EB" stroke-width="1.5"/>
+    <text x="48" y="1032" class="kicker" style="font-size:12.5px">ENTRADAS INDEPENDENTES E CAMADAS INTERNAS</text>
+    <text x="1552" y="1032" text-anchor="end" class="kicker" style="font-size:12px;fill:#455f76">12 DIAGRAMAS ADICIONAIS   ·   TOTAL 31 DIAGRAMAS</text>
+    <g id="Card_Scan_Layers" transform="translate(48 1046)">
+      <rect x="0" y="0" width="480" height="172" rx="10" fill="#F7FAFF" stroke="#D4E4F7" stroke-width="1.4"/>
+      <rect x="10" y="0" width="460" height="3.5" rx="1.75" fill="#20579B"/>
+      <text x="18" y="28" class="card-title" style="fill:#20579B">Camadas internas do Scan</text>
+      <text x="462" y="28" text-anchor="end" class="mono-sm" style="fill:#455f76">P_Scan → Scan_Core</text>
+      <path d="M18 39H462" stroke="#D4E4F7" stroke-width="1.2"/>
+      <text x="18" y="63" class="mono-bold" style="fill:#20579B">P_Adapters</text>
+      <text x="154" y="63" class="card-desc">11 adaptadores, 4 parsers, cobertura</text>
+      <text x="18" y="92" class="mono-bold" style="fill:#20579B">P_StaticAnalysis</text>
+      <text x="154" y="92" class="card-desc">IR 5 superfícies, cross-file,</text>
+      <text x="154" y="109" class="card-desc-sub">interprocedural e fluxo composto</text>
+      <text x="18" y="137" class="mono-bold" style="fill:#20579B">P_RuleEngine</text>
+      <text x="154" y="137" class="card-desc">37 regras, fingerprints v2,</text>
+      <text x="154" y="154" class="card-desc-sub">política e retorno do veredito</text>
+    </g>
+    <g id="Card_Integrations" transform="translate(560 1046)">
+      <rect x="0" y="0" width="480" height="172" rx="10" fill="#F5FCF9" stroke="#CBECE3" stroke-width="1.4"/>
+      <rect x="10" y="0" width="460" height="3.5" rx="1.75" fill="#0D685F"/>
+      <text x="18" y="28" class="card-title" style="fill:#0D685F">Consumidores &amp; Integrações</text>
+      <text x="462" y="28" text-anchor="end" class="mono-sm" style="fill:#455f76">4 diagramas</text>
+      <path d="M18 39H462" stroke="#CBECE3" stroke-width="1.2"/>
+      <text x="18" y="65" class="mono-bold" style="fill:#0D685F">P_RustAPI</text>
+      <text x="128" y="65" class="card-desc">Biblioteca Rust (ScanRequest)</text>
+      <text x="18" y="94" class="mono-bold" style="fill:#0D685F">P_PythonSDK</text>
+      <text x="128" y="94" class="card-desc">SDK Python (@shield / CLI)</text>
+      <text x="18" y="123" class="mono-bold" style="fill:#0D685F">P_VSCodeExt</text>
+      <text x="128" y="123" class="card-desc">Extensão VS Code (diagnósticos &amp; QuickFix)</text>
+      <text x="18" y="152" class="mono-bold" style="fill:#0D685F">P_Action</text>
+      <text x="128" y="152" class="card-desc">GitHub Action (execução e verificação)</text>
+    </g>
+    <g id="Card_CICD" transform="translate(1072 1046)">
+      <rect x="0" y="0" width="480" height="172" rx="10" fill="#FAF7FF" stroke="#E2D8F5" stroke-width="1.4"/>
+      <rect x="10" y="0" width="460" height="3.5" rx="1.75" fill="#64449D"/>
+      <text x="18" y="28" class="card-title" style="fill:#64449D">CI/CD &amp; Distribuição</text>
+      <text x="462" y="28" text-anchor="end" class="mono-sm" style="fill:#455f76">5 diagramas</text>
+      <path d="M18 39H462" stroke="#E2D8F5" stroke-width="1.2"/>
+      <text x="18" y="62" class="mono-bold" style="fill:#64449D">P_CI</text>
+      <text x="104" y="62" class="card-desc">9 workflows com gatilhos independentes</text>
+      <text x="18" y="86" class="mono-bold" style="fill:#64449D">P_Release</text>
+      <text x="104" y="86" class="card-desc">Binários publicados no GitHub Release</text>
+      <text x="18" y="110" class="mono-bold" style="fill:#64449D">P_Docker</text>
+      <text x="104" y="110" class="card-desc">Imagens multi-arquitetura no GHCR</text>
+      <text x="18" y="134" class="mono-bold" style="fill:#64449D">P_Python</text>
+      <text x="104" y="134" class="card-desc">Pacote Python publicado no PyPI</text>
+      <text x="18" y="158" class="mono-bold" style="fill:#64449D">P_VSCode</text>
+      <text x="104" y="158" class="card-desc">Empacotamento e publicação VS Code</text>
+    </g>
+  </g>
+  <g id="Footer">
+    <path d="M48 1236H1552" stroke="#D7E2EB" stroke-width="1.5"/>
+    <text x="48" y="1264" class="footer-caption">Main fd7612b após a tag v1.2.4 (f1b9f6d) · Modelo completo OMG BPMN 2.0.2 em docs/architecture/agentshield-v1.2.4-processes.bpmn</text>
+    <text x="1552" y="1264" text-anchor="end" class="kicker">D_CLI   /   01 DE 31</text>
+  </g>
+</svg>
