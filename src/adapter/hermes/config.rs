@@ -207,6 +207,7 @@ pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {
     let mut servers = Vec::new();
     let mut in_mcp_servers = false;
     let mut mcp_indent = 0usize;
+    let mut server_indent: Option<usize> = None;
     let mut current: Option<HermesMcpServer> = None;
     let mut current_indent = 0usize;
     let mut section: Option<&str> = None;
@@ -222,6 +223,7 @@ pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {
         if trimmed == "mcp_servers:" {
             in_mcp_servers = true;
             mcp_indent = indent;
+            server_indent = None;
             continue;
         }
 
@@ -233,10 +235,18 @@ pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {
             break;
         }
 
-        if indent == mcp_indent + 2 && trimmed.ends_with(':') && !trimmed.contains(' ') {
+        let is_server_indent = match server_indent {
+            Some(expected) => indent == expected,
+            // First indented line under mcp_servers: establishes the server
+            // indent level, whatever width the YAML author used (2, 4, ...).
+            None => true,
+        };
+
+        if is_server_indent && trimmed.ends_with(':') && !trimmed.contains(' ') {
             if let Some(server) = current.take() {
                 servers.push(server);
             }
+            server_indent.get_or_insert(indent);
             let name = clean_scalar(trimmed.trim_end_matches(':'));
             current = Some(HermesMcpServer {
                 name,
@@ -276,7 +286,8 @@ pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {
         }
 
         if let Some(value) = trimmed.strip_prefix("enabled:") {
-            server.enabled = clean_scalar(value) != "false";
+            let scalar = clean_scalar(value).to_ascii_lowercase();
+            server.enabled = !matches!(scalar.as_str(), "false" | "no" | "off" | "0");
             section = None;
             continue;
         }
@@ -315,22 +326,92 @@ pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {
 }
 
 pub(crate) fn parse_inline_list(value: &str) -> Vec<String> {
-    let value = value.trim();
+    let value = strip_trailing_comment(value).trim();
     let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
         return Vec::new();
     };
 
-    inner
-        .split(',')
-        .map(clean_scalar)
+    split_respecting_quotes(inner, ',')
+        .into_iter()
+        .map(|item| clean_scalar(&item))
         .filter(|item| !item.is_empty())
         .collect()
 }
 
-pub(crate) fn clean_scalar(value: &str) -> String {
+/// Split on `sep` outside of single/double-quoted spans, so a quoted item
+/// containing the separator (e.g. a JSON string argument with a comma)
+/// stays intact as one field.
+fn split_respecting_quotes(value: &str, sep: char) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for ch in value.chars() {
+        match quote {
+            Some('"') if escaped => {
+                escaped = false;
+            }
+            Some('"') if ch == '\\' => {
+                escaped = true;
+            }
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == sep => {
+                fields.push(std::mem::take(&mut current));
+                continue;
+            }
+            None => {}
+        }
+        current.push(ch);
+    }
+    fields.push(current);
+    fields
+}
+
+/// Strip a trailing `# ...` YAML comment outside quoted scalars.
+/// Follows YAML 1.2: `#` starts a comment only at the start of a value or
+/// after whitespace, preserving unquoted URL fragments like `https://x#y`.
+fn strip_trailing_comment(value: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut prev_was_ws = true;
+
+    for (idx, ch) in value.char_indices() {
+        match quote {
+            Some('"') if escaped => {
+                escaped = false;
+            }
+            Some('"') if ch == '\\' => {
+                escaped = true;
+            }
+            Some(q) if ch == q => {
+                quote = None;
+                prev_was_ws = false;
+            }
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                prev_was_ws = false;
+            }
+            None if ch == '#' && prev_was_ws => return &value[..idx],
+            None => {
+                prev_was_ws = ch.is_whitespace();
+            }
+        }
+    }
     value
-        .trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .to_string()
+}
+
+pub(crate) fn clean_scalar(value: &str) -> String {
+    let value = strip_trailing_comment(value).trim();
+    let unquoted = (value.len() >= 2 && value.starts_with('"') && value.ends_with('"'))
+        || (value.len() >= 2 && value.starts_with('\'') && value.ends_with('\''));
+
+    if unquoted {
+        value[1..value.len() - 1].to_string()
+    } else {
+        value.to_string()
+    }
 }
