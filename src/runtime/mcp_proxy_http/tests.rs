@@ -1544,3 +1544,67 @@ fn audit_failure_is_reported_once_per_outage() {
     assert!(note_audit_outcome(&metrics, path, denied()).is_some());
     assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 4);
 }
+
+#[tokio::test]
+async fn transport_rejections_increment_blocked_metrics_and_audit() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+
+    // 413 Payload Too Large
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("413 request must never contact upstream") },
+    )
+    .await;
+    let resp = send_wire(
+        addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20000000\r\n\r\n",
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 413 Payload Too Large"), "{resp}");
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    // 417 Expectation Failed
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("417 request must never contact upstream") },
+    )
+    .await;
+    let resp = send_wire(
+        addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nExpect: unsupported-token\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    .await;
+    assert!(
+        resp.starts_with("HTTP/1.1 417 Expectation Failed"),
+        "{resp}"
+    );
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    // 400 Incomplete HTTP request body
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("incomplete body must never contact upstream") },
+    )
+    .await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{}")
+        .await
+        .unwrap();
+    client.shutdown().await.unwrap();
+    let mut raw = Vec::new();
+    client.read_to_end(&mut raw).await.unwrap();
+    let resp = String::from_utf8_lossy(&raw).into_owned();
+    assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{resp}");
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    let events = audit_events(&audit_path);
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["decision"], "rejected_payload_too_large");
+    assert_eq!(events[1]["decision"], "rejected_expectation_failed");
+    assert_eq!(events[2]["decision"], "rejected_incomplete_body");
+}
