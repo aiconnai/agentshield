@@ -127,7 +127,9 @@ mod tests {
 
     use super::*;
     use crate::adapter::Adapter;
-    use config::classify_config_value;
+    use config::{
+        classify_config_value, clean_scalar, parse_inline_list, parse_mcp_server_entries,
+    };
 
     fn fixture_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hermes_agent")
@@ -330,5 +332,94 @@ mod tests {
             !findings.is_empty(),
             "an interpolated command arg should trigger SHIELD-001"
         );
+    }
+
+    #[test]
+    fn test_parse_mcp_server_entries_four_space_indent() {
+        let content = "\
+mcp_servers:
+    filesystem:
+        command: npx
+        args: [\"-y\", \"@modelcontextprotocol/server-filesystem\"]
+    company_api:
+        url: https://mcp.internal.example.com
+";
+        let servers = parse_mcp_server_entries(content);
+        let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"filesystem"));
+        assert!(names.contains(&"company_api"));
+
+        let filesystem = servers.iter().find(|s| s.name == "filesystem").unwrap();
+        assert_eq!(filesystem.command.as_deref(), Some("npx"));
+        assert_eq!(
+            filesystem.args,
+            vec!["-y", "@modelcontextprotocol/server-filesystem"]
+        );
+    }
+
+    #[test]
+    fn test_detect_skills_does_not_follow_symlink_cycle() {
+        let temp = tempfile::tempdir().unwrap();
+        let skills_dir = temp.path().join("skills");
+        let nested = skills_dir.join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        #[cfg(unix)]
+        {
+            let cycle_link = nested.join("loop");
+            std::os::unix::fs::symlink(skills_dir.join("a"), &cycle_link).unwrap();
+        }
+
+        let adapter = HermesAgentAdapter;
+        assert!(!adapter.detect(temp.path()));
+    }
+
+    #[test]
+    fn test_clean_scalar_strips_trailing_comment() {
+        assert_eq!(clean_scalar("\"npx\" # allow all installs"), "npx");
+        assert_eq!(clean_scalar("npx # comment"), "npx");
+        assert_eq!(clean_scalar("\"no comment here\""), "no comment here");
+    }
+
+    #[test]
+    fn test_clean_scalar_preserves_hash_inside_quotes_and_url_fragments() {
+        assert_eq!(clean_scalar("\"value#withhash\""), "value#withhash");
+        assert_eq!(
+            clean_scalar("https://api.example.com#section"),
+            "https://api.example.com#section"
+        );
+    }
+
+    #[test]
+    fn test_parse_inline_list_respects_quoted_commas_and_trailing_comment() {
+        let items = parse_inline_list("[\"--config\", \"{\\\"a\\\":1,\\\"b\\\":2}\"] # trailing");
+        assert_eq!(items, vec!["--config", "{\\\"a\\\":1,\\\"b\\\":2}"]);
+    }
+
+    #[test]
+    fn test_parse_inline_list_simple() {
+        let items = parse_inline_list("[\"-y\", \"@modelcontextprotocol/server-filesystem\"]");
+        assert_eq!(items, vec!["-y", "@modelcontextprotocol/server-filesystem"]);
+    }
+
+    #[test]
+    fn test_enabled_accepts_common_yaml_falsy_spellings() {
+        for value in ["False", "FALSE", "no", "No", "off", "Off", "0"] {
+            let content = format!("mcp_servers:\n  svc:\n    command: npx\n    enabled: {value}\n");
+            let servers = parse_mcp_server_entries(&content);
+            let svc = servers.iter().find(|s| s.name == "svc").unwrap();
+            assert!(
+                !svc.enabled,
+                "enabled: {value} should be treated as disabled"
+            );
+        }
+    }
+
+    #[test]
+    fn test_enabled_true_still_recognized() {
+        let content = "mcp_servers:\n  svc:\n    command: npx\n    enabled: true\n";
+        let servers = parse_mcp_server_entries(content);
+        let svc = servers.iter().find(|s| s.name == "svc").unwrap();
+        assert!(svc.enabled);
     }
 }
