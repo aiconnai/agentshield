@@ -621,7 +621,9 @@ The `full` feature enables language parsers plus the runtime proxy used by `agen
 
 ## Architecture
 
-[AgentShield v1.2.2 process overview (SVG)](docs/architecture/agentshield-v1.2.2-overview.svg) · [Editable BPMN 2.0 model](docs/architecture/agentshield-v1.2.2-processes.bpmn) · [Diagram guide in Portuguese](docs/architecture/agentshield-v1.2.2-bpmn-guide.md)
+Explore the 31 BPMN diagrams for main after v1.2.4.
+
+[Process overview (SVG)](docs/architecture/agentshield-v1.2.4-overview.svg) · [Editable BPMN 2.0 model](docs/architecture/agentshield-v1.2.4-processes.bpmn) · [Diagram guide in Portuguese](docs/architecture/agentshield-v1.2.4-bpmn-guide.md) · [Test matrix (JSON)](docs/architecture/agentshield-v1.2.4-source-map.json)
 
 ```text
 CLI / GitHub Action / Library API

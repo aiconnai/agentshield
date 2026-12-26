@@ -117,5 +117,5 @@ output contracts unchanged unless they are explicitly versioned. See
 
 - [Rules](RULES.md)
 - [Benchmarks](benchmarks.md)
-- [BPMN process model](architecture/agentshield-v1.2.2-processes.bpmn)
-  (versioned snapshot of v1.2.2)
+- [BPMN process model](architecture/agentshield-v1.2.4-processes.bpmn)
+  (main after v1.2.4) · [Diagram guide](architecture/agentshield-v1.2.4-bpmn-guide.md)

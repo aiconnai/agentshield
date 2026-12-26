@@ -1,6 +1,8 @@
 # AgentShield architecture contracts
 
-These contracts describe AgentShield v1.2.2 at [17ad5c5](https://github.com/aiconnai/agentshield/commit/17ad5c5498a1ffd4c5d93f7d47b5243350f3e566). The [current process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
+These contracts describe AgentShield v1.2.2 at [17ad5c5](https://github.com/aiconnai/agentshield/commit/17ad5c5498a1ffd4c5d93f7d47b5243350f3e566). The [v1.2.2 process guide](../agentshield-v1.2.2-bpmn-guide.md) and [control matrix](../agentshield-v1.2.2-source-map.json) link the behavior to code and tests. The [v1.2.1 snapshot](../agentshield-v1.2.1-bpmn-guide.md) records the earlier release.
+
+For main after v1.2.4, see the [process guide](../agentshield-v1.2.4-bpmn-guide.md) and [control matrix](../agentshield-v1.2.4-source-map.json).
 
 ## 1. Execution outcomes and exit codes
 
