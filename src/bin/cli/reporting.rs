@@ -357,11 +357,21 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
 }
 
 pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::ShieldError> {
+    match verify_attestation(args) {
+        Ok(code) => Ok(code),
+        Err(error) => {
+            eprintln!("Error: {error}");
+            Ok(error.exit_code())
+        }
+    }
+}
+
+fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::VerificationError> {
     use agentshield::certify::envelope::{
         DsseEnvelope, DsseVerification, LEGACY_PREDICATE_TYPE, PAYLOAD_TYPE, PREDICATE_TYPE,
         STATEMENT_TYPE,
     };
-    use agentshield::error::ShieldError;
+    use agentshield::error::{ShieldError, VerificationError};
     use std::io::Read;
 
     let VerifyArgs {
@@ -381,29 +391,31 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
 
     let raw_envelope = if envelope_path.as_os_str() == "-" {
         let mut buf = String::new();
-        io::stdin().read_to_string(&mut buf)?;
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(ShieldError::from)?;
         buf
     } else {
-        std::fs::read_to_string(&envelope_path)?
+        std::fs::read_to_string(&envelope_path).map_err(ShieldError::from)?
     };
-    let envelope: DsseEnvelope = serde_json::from_str(&raw_envelope)?;
+    let envelope: DsseEnvelope = serde_json::from_str(&raw_envelope).map_err(ShieldError::from)?;
 
     // Step 2: Verify signatures and in-toto statement metadata.
-    let verification = envelope.verify_with_keys(&parsed_keys)?;
+    let verification = envelope.verify_with_keys_detailed(&parsed_keys)?;
 
     if envelope.payload_type != PAYLOAD_TYPE {
-        return Err(ShieldError::VerificationFailed(format!(
+        return Err(VerificationError::Failed(format!(
             "Unexpected DSSE payloadType '{}'; expected '{}'",
             envelope.payload_type, PAYLOAD_TYPE
         )));
     }
 
-    let payload = envelope.decode_payload().map_err(|e| {
-        ShieldError::VerificationFailed(format!("Invalid attestation payload: {e}"))
-    })?;
+    let payload = envelope
+        .decode_payload()
+        .map_err(|e| VerificationError::Failed(format!("Invalid attestation payload: {e}")))?;
 
     if payload.attestation_type != STATEMENT_TYPE {
-        return Err(ShieldError::VerificationFailed(format!(
+        return Err(VerificationError::Failed(format!(
             "Unexpected attestation _type '{}'; expected '{}'",
             payload.attestation_type, STATEMENT_TYPE
         )));
@@ -413,7 +425,7 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
         PREDICATE_TYPE => false,
         LEGACY_PREDICATE_TYPE => true,
         other => {
-            return Err(ShieldError::VerificationFailed(format!(
+            return Err(VerificationError::Failed(format!(
                 "Unsupported attestation predicateType '{other}'"
             )));
         }
@@ -423,7 +435,7 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
     let attested_subject = match payload.subject.as_slice() {
         [single] => single,
         other => {
-            return Err(ShieldError::VerificationFailed(format!(
+            return Err(VerificationError::Failed(format!(
                 "Expected exactly 1 attestation subject, found {}",
                 other.len()
             )));
@@ -434,7 +446,7 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
         .get("sha256")
         .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| {
-            ShieldError::VerificationFailed(
+            VerificationError::Failed(
                 "Attestation subject is missing a valid 64-character hex sha256 digest".to_string(),
             )
         })?;
@@ -442,7 +454,7 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
     // Step 3: Optionally re-scan --source and verify content-bound digest (v2 only).
     if let Some(ref source_dir) = source {
         if is_legacy {
-            return Err(ShieldError::VerificationFailed(
+            return Err(VerificationError::Failed(
                 "Cannot verify --source against a legacy v1 attestation (predicateType v1 does not bind source content); re-run 'agentshield certify' to produce a v2 attestation"
                     .to_string(),
             ));
@@ -460,7 +472,7 @@ pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::Sh
             &report.targets,
         );
         if !attested_digest.eq_ignore_ascii_case(&actual_digest) {
-            return Err(ShieldError::VerificationFailed(format!(
+            return Err(VerificationError::Failed(format!(
                 "Source manifest digest mismatch: attested {attested_digest}, actual {actual_digest}"
             )));
         }

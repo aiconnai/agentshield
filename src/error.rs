@@ -34,30 +34,53 @@ pub enum ShieldError {
     #[error("TOML serialize error: {0}")]
     TomlSer(#[from] toml::ser::Error),
 
-    #[error("Verification failed: {0}")]
-    VerificationFailed(String),
-
     #[error("Internal error: {0}")]
     Internal(String),
 }
 
 impl ShieldError {
     pub fn exit_code(&self) -> i32 {
+        2
+    }
+}
+
+/// Distinguishes a rejected attestation from an operational error without
+/// adding a variant to the exhaustive public `ShieldError` enum.
+#[derive(Error, Debug)]
+#[non_exhaustive]
+pub enum VerificationError {
+    #[error("Verification failed: {0}")]
+    Failed(String),
+    #[error(transparent)]
+    Input(#[from] ShieldError),
+}
+
+impl VerificationError {
+    pub fn exit_code(&self) -> i32 {
         match self {
-            Self::VerificationFailed(_) => 1,
-            _ => 2,
+            Self::Failed(_) => 1,
+            Self::Input(error) => error.exit_code(),
+        }
+    }
+}
+
+impl From<VerificationError> for ShieldError {
+    fn from(error: VerificationError) -> Self {
+        match error {
+            VerificationError::Failed(message) => Self::Internal(message),
+            VerificationError::Input(error) => error,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ShieldError;
+    use super::{ShieldError, VerificationError};
 
     #[test]
     fn exit_code_distinguishes_verification_failure_from_other_errors() {
         assert_eq!(
-            ShieldError::VerificationFailed("bad signature".into()).exit_code(),
+            VerificationError::Failed("bad signature".into()).exit_code(),
             1
         );
         assert_eq!(ShieldError::Config("bad key".into()).exit_code(), 2);

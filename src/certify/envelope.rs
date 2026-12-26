@@ -237,16 +237,16 @@ fn parse_verifying_key(
 
 fn decode_signature(
     sig: &DsseSignature,
-) -> Result<ed25519_dalek::Signature, crate::error::ShieldError> {
-    use crate::error::ShieldError;
+) -> Result<ed25519_dalek::Signature, crate::error::VerificationError> {
+    use crate::error::VerificationError;
 
     let sig_bytes = BASE64
         .decode(&sig.sig)
-        .map_err(|e| ShieldError::VerificationFailed(format!("Invalid signature base64: {}", e)))?;
+        .map_err(|e| VerificationError::Failed(format!("Invalid signature base64: {}", e)))?;
     let sig_array: [u8; 64] = sig_bytes
         .as_slice()
         .try_into()
-        .map_err(|_| ShieldError::VerificationFailed("Invalid signature length".to_string()))?;
+        .map_err(|_| VerificationError::Failed("Invalid signature length".to_string()))?;
     Ok(ed25519_dalek::Signature::from_bytes(&sig_array))
 }
 
@@ -363,24 +363,31 @@ impl DsseEnvelope {
     /// signature is tried against every trusted key, and signatures from
     /// other keys are ignored.
     ///
-    /// Returns [`DsseVerification::Verified`] or
-    /// [`DsseVerification::VerifiedLegacy`] (never `Unsigned`). Caller input
-    /// errors (`trusted_keys` is empty or a trusted key is not a valid Ed25519
-    /// point) return [`crate::error::ShieldError::Config`]. Envelope
-    /// verification failures (unsigned envelope, invalid payload base64,
-    /// malformed signature entry, failed signature for a trusted `keyid`, or
-    /// no signature verifying under a trusted key) return
-    /// [`crate::error::ShieldError::VerificationFailed`].
+    /// For compatibility, invalid caller inputs return [`crate::error::ShieldError::Config`]
+    /// and rejected envelopes return [`crate::error::ShieldError::Internal`].
+    /// Use [`Self::verify_with_keys_detailed`] to distinguish the two explicitly.
     pub fn verify_with_keys(
         &self,
         trusted_keys: &[[u8; 32]],
     ) -> Result<DsseVerification, crate::error::ShieldError> {
-        use crate::error::ShieldError;
+        self.verify_with_keys_detailed(trusted_keys)
+            .map_err(Into::into)
+    }
+
+    /// Same verification as [`Self::verify_with_keys`], with typed failure reasons.
+    /// Invalid keys are input errors. Unsigned, malformed or untrusted envelopes
+    /// produce [`crate::error::VerificationError::Failed`].
+    pub fn verify_with_keys_detailed(
+        &self,
+        trusted_keys: &[[u8; 32]],
+    ) -> Result<DsseVerification, crate::error::VerificationError> {
+        use crate::error::{ShieldError, VerificationError};
 
         if trusted_keys.is_empty() {
             return Err(ShieldError::Config(
                 "At least one trusted key is required to verify an envelope".to_string(),
-            ));
+            )
+            .into());
         }
 
         let keys = trusted_keys
@@ -393,7 +400,7 @@ impl DsseEnvelope {
             .collect::<Result<Vec<_>, _>>()?;
 
         if self.signatures.is_empty() {
-            return Err(ShieldError::VerificationFailed(
+            return Err(VerificationError::Failed(
                 "Envelope is unsigned; expected a signature from a trusted key".to_string(),
             ));
         }
@@ -410,7 +417,7 @@ impl DsseEnvelope {
                     }
                 }
                 None if names_trusted_key(&sig.keyid, trusted_keys) => {
-                    return Err(ShieldError::VerificationFailed(format!(
+                    return Err(VerificationError::Failed(format!(
                         "Signature verification failed for trusted keyid {}",
                         sig.keyid
                     )));
@@ -423,7 +430,7 @@ impl DsseEnvelope {
             Some(encoding) => Ok(DsseVerification::from_legacy_flag(
                 encoding == SignatureEncoding::Legacy,
             )),
-            None => Err(ShieldError::VerificationFailed(
+            None => Err(VerificationError::Failed(
                 "No signature verifies under a trusted key".to_string(),
             )),
         }
@@ -431,9 +438,9 @@ impl DsseEnvelope {
 
     /// Messages a valid signature may cover: the standard DSSE PAE and, for
     /// [`LEGACY_PREDICATE_TYPE`] payloads only, the legacy encoding.
-    fn signed_messages(&self) -> Result<SignedMessages, crate::error::ShieldError> {
+    fn signed_messages(&self) -> Result<SignedMessages, crate::error::VerificationError> {
         let body = self.payload_bytes_raw().map_err(|e| {
-            crate::error::ShieldError::VerificationFailed(format!("Invalid payload base64: {}", e))
+            crate::error::VerificationError::Failed(format!("Invalid payload base64: {}", e))
         })?;
         let legacy_allowed = serde_json::from_slice::<serde_json::Value>(&body)
             .ok()
@@ -1015,33 +1022,24 @@ mod tests {
     fn verify_with_keys_classifies_envelope_failures_as_verification_failed() {
         let unsigned = DsseEnvelope::new(&fixed_payload()).expect("envelope");
         let err = unsigned
-            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .verify_with_keys_detailed(&[public_key(&TRUSTED_KEY)])
             .expect_err("unsigned");
-        assert!(matches!(
-            err,
-            crate::error::ShieldError::VerificationFailed(_)
-        ));
+        assert!(matches!(err, crate::error::VerificationError::Failed(_)));
         assert_eq!(err.exit_code(), 1);
 
         let mut bad_payload = signed_envelope(&TRUSTED_KEY);
         bad_payload.payload = "not-valid-base64!!!".to_string();
         let err = bad_payload
-            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .verify_with_keys_detailed(&[public_key(&TRUSTED_KEY)])
             .expect_err("bad payload base64");
-        assert!(matches!(
-            err,
-            crate::error::ShieldError::VerificationFailed(_)
-        ));
+        assert!(matches!(err, crate::error::VerificationError::Failed(_)));
         assert_eq!(err.exit_code(), 1);
 
         let forged = signed_envelope(&OTHER_KEY);
         let err = forged
-            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .verify_with_keys_detailed(&[public_key(&TRUSTED_KEY)])
             .expect_err("untrusted signer");
-        assert!(matches!(
-            err,
-            crate::error::ShieldError::VerificationFailed(_)
-        ));
+        assert!(matches!(err, crate::error::VerificationError::Failed(_)));
         assert_eq!(err.exit_code(), 1);
 
         let mut tampered = signed_envelope(&TRUSTED_KEY);
@@ -1049,12 +1047,9 @@ mod tests {
         payload.predicate.scanner.version = "tampered".into();
         tampered.payload = BASE64.encode(serde_json::to_vec(&payload).expect("serialize"));
         let err = tampered
-            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .verify_with_keys_detailed(&[public_key(&TRUSTED_KEY)])
             .expect_err("tampered");
-        assert!(matches!(
-            err,
-            crate::error::ShieldError::VerificationFailed(_)
-        ));
+        assert!(matches!(err, crate::error::VerificationError::Failed(_)));
         assert_eq!(err.exit_code(), 1);
 
         let mut malformed_sig = signed_envelope(&TRUSTED_KEY);
@@ -1063,12 +1058,9 @@ mod tests {
             sig: "not-valid-base64!!!".to_string(),
         });
         let err = malformed_sig
-            .verify_with_keys(&[public_key(&TRUSTED_KEY)])
+            .verify_with_keys_detailed(&[public_key(&TRUSTED_KEY)])
             .expect_err("malformed sig");
-        assert!(matches!(
-            err,
-            crate::error::ShieldError::VerificationFailed(_)
-        ));
+        assert!(matches!(err, crate::error::VerificationError::Failed(_)));
         assert_eq!(err.exit_code(), 1);
     }
 
