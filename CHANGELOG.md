@@ -5,6 +5,14 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `agentshield verify <ENVELOPE|-> --trusted-key <FILE|HEX>... [--source <DIR> [--config <PATH>] [--ignore-tests] [--trust-target-config]]` verifies DSSE attestation envelopes against trusted Ed25519 public keys from the CLI, preserving fail-closed malformed-signature rejection. Exits `0` when verified, `1` on verification failure, and `2` on input, configuration, IO, JSON, or coverage errors. Legacy `v1` attestations are accepted for signature-only verification with a `stderr` warning and rejected with `--source`.
+- `agentshield certify --sign-key` now prints `Public key (hex): <64-hex>` to `stderr`, keeping `stdout` JSON output intact.
+- `ShieldError::VerificationFailed` (exit code `1`) separates envelope verification failures from caller input errors (`ShieldError::Config`, exit code `2`) in `DsseEnvelope::verify_with_keys`.
+
 ## [1.2.4] - 2026-12-13
 
 ### Added

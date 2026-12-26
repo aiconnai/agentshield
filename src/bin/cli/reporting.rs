@@ -246,6 +246,59 @@ pub(super) struct CertifyArgs {
     pub(super) trust_target_config: bool,
 }
 
+pub(super) struct VerifyArgs {
+    pub(super) envelope: PathBuf,
+    pub(super) trusted_keys: Vec<String>,
+    pub(super) source: Option<PathBuf>,
+    pub(super) config: Option<PathBuf>,
+    pub(super) ignore_tests: bool,
+    pub(super) trust_target_config: bool,
+}
+
+fn scan_for_attestation(
+    path: &Path,
+    config: Option<PathBuf>,
+    ignore_tests: bool,
+    trust_target_config: bool,
+    action: &str,
+) -> Result<
+    (
+        agentshield::ScanReport,
+        Vec<agentshield::rules::policy::Suppression>,
+    ),
+    agentshield::error::ShieldError,
+> {
+    let options = ScanOptions {
+        config_path: config,
+        format: OutputFormat::Console,
+        fail_on_override: None,
+        ignore_tests,
+        custom_rules_dir: None,
+        trust_target_config,
+    };
+
+    // Resolve once so the attested suppressions come from exactly the policy
+    // the scan applied, never from an untrusted target's own config.
+    let policy = agentshield::resolve_scan_policy(path, &options)?;
+    if let Some(notice) = policy.ignored_notice() {
+        eprintln!("{notice}");
+    }
+    let suppressions = policy.config.policy.suppressions.clone();
+    let (report, coverage) =
+        agentshield::scan_with_resolved_policy_details(path, &options, policy, &[], &[])?;
+    let mut gaps = coverage.gaps();
+    if let Some(first) = gaps.next() {
+        return Err(agentshield::error::ShieldError::Output(format!(
+            "cannot {action} incomplete scan coverage ({} gap(s), including {:?} [{}])",
+            1 + gaps.count(),
+            first.path,
+            first.reason.as_str()
+        )));
+    }
+
+    Ok((report, suppressions))
+}
+
 pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::ShieldError> {
     use agentshield::certify::envelope::{DsseEnvelope, build_attestation_with_fingerprints};
 
@@ -258,33 +311,8 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
         trust_target_config,
     } = args;
 
-    let options = ScanOptions {
-        config_path: config,
-        format: OutputFormat::Console,
-        fail_on_override: None,
-        ignore_tests,
-        custom_rules_dir: None,
-        trust_target_config,
-    };
-
-    // Resolve once so the attested suppressions come from exactly the policy
-    // the scan applied, never from an untrusted target's own config.
-    let policy = agentshield::resolve_scan_policy(&path, &options)?;
-    if let Some(notice) = policy.ignored_notice() {
-        eprintln!("{notice}");
-    }
-    let suppressions = policy.config.policy.suppressions.clone();
-    let (report, coverage) =
-        agentshield::scan_with_resolved_policy_details(&path, &options, policy, &[], &[])?;
-    let mut gaps = coverage.gaps();
-    if let Some(first) = gaps.next() {
-        return Err(agentshield::error::ShieldError::Output(format!(
-            "cannot certify incomplete scan coverage ({} gap(s), including {:?} [{}])",
-            1 + gaps.count(),
-            first.path,
-            first.reason.as_str()
-        )));
-    }
+    let (report, suppressions) =
+        scan_for_attestation(&path, config, ignore_tests, trust_target_config, "certify")?;
 
     let payload = build_attestation_with_fingerprints(
         &report.scan_root,
@@ -306,6 +334,9 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
             key_path.display().to_string()
         };
         eprintln!("Signed attestation with key: {}", display_name);
+        if let Some(sig) = envelope.signatures.last() {
+            eprintln!("Public key (hex): {}", sig.keyid);
+        }
     }
 
     let json = serde_json::to_string_pretty(&envelope)?;
@@ -325,14 +356,171 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
     Ok(0)
 }
 
-/// Parse raw key bytes into an Ed25519 32-byte signing key.
+pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::ShieldError> {
+    use agentshield::certify::envelope::{
+        DsseEnvelope, DsseVerification, LEGACY_PREDICATE_TYPE, PAYLOAD_TYPE, PREDICATE_TYPE,
+        STATEMENT_TYPE,
+    };
+    use agentshield::error::ShieldError;
+    use std::io::Read;
+
+    let VerifyArgs {
+        envelope: envelope_path,
+        trusted_keys,
+        source,
+        config,
+        ignore_tests,
+        trust_target_config,
+    } = args;
+
+    // Step 1: Parse caller inputs (config / IO / JSON errors exit 2).
+    let parsed_keys: Vec<[u8; 32]> = trusted_keys
+        .iter()
+        .map(|raw| parse_trusted_key_arg(raw))
+        .collect::<Result<_, _>>()?;
+
+    let raw_envelope = if envelope_path.as_os_str() == "-" {
+        let mut buf = String::new();
+        io::stdin().read_to_string(&mut buf)?;
+        buf
+    } else {
+        std::fs::read_to_string(&envelope_path)?
+    };
+    let envelope: DsseEnvelope = serde_json::from_str(&raw_envelope)?;
+
+    // Step 2: Verify signatures and in-toto statement metadata.
+    let verification = envelope.verify_with_keys(&parsed_keys)?;
+
+    if envelope.payload_type != PAYLOAD_TYPE {
+        return Err(ShieldError::VerificationFailed(format!(
+            "Unexpected DSSE payloadType '{}'; expected '{}'",
+            envelope.payload_type, PAYLOAD_TYPE
+        )));
+    }
+
+    let payload = envelope.decode_payload().map_err(|e| {
+        ShieldError::VerificationFailed(format!("Invalid attestation payload: {e}"))
+    })?;
+
+    if payload.attestation_type != STATEMENT_TYPE {
+        return Err(ShieldError::VerificationFailed(format!(
+            "Unexpected attestation _type '{}'; expected '{}'",
+            payload.attestation_type, STATEMENT_TYPE
+        )));
+    }
+
+    let predicate_is_legacy = match payload.predicate_type.as_str() {
+        PREDICATE_TYPE => false,
+        LEGACY_PREDICATE_TYPE => true,
+        other => {
+            return Err(ShieldError::VerificationFailed(format!(
+                "Unsupported attestation predicateType '{other}'"
+            )));
+        }
+    };
+    let is_legacy = predicate_is_legacy || verification == DsseVerification::VerifiedLegacy;
+
+    let attested_subject = match payload.subject.as_slice() {
+        [single] => single,
+        other => {
+            return Err(ShieldError::VerificationFailed(format!(
+                "Expected exactly 1 attestation subject, found {}",
+                other.len()
+            )));
+        }
+    };
+    let attested_digest = attested_subject
+        .digest
+        .get("sha256")
+        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            ShieldError::VerificationFailed(
+                "Attestation subject is missing a valid 64-character hex sha256 digest".to_string(),
+            )
+        })?;
+
+    // Step 3: Optionally re-scan --source and verify content-bound digest (v2 only).
+    if let Some(ref source_dir) = source {
+        if is_legacy {
+            return Err(ShieldError::VerificationFailed(
+                "Cannot verify --source against a legacy v1 attestation (predicateType v1 does not bind source content); re-run 'agentshield certify' to produce a v2 attestation"
+                    .to_string(),
+            ));
+        }
+
+        let (report, _) = scan_for_attestation(
+            source_dir,
+            config,
+            ignore_tests,
+            trust_target_config,
+            "verify",
+        )?;
+        let actual_digest = agentshield::certify::subject::source_manifest_digest(
+            &report.scan_root,
+            &report.targets,
+        );
+        if !attested_digest.eq_ignore_ascii_case(&actual_digest) {
+            return Err(ShieldError::VerificationFailed(format!(
+                "Source manifest digest mismatch: attested {attested_digest}, actual {actual_digest}"
+            )));
+        }
+    }
+
+    // Step 4: Report verification outcome.
+    if is_legacy {
+        eprintln!(
+            "Warning: verified legacy v1 attestation (non-standard PAE / non-content-bound subject); re-run 'agentshield certify' to produce a v2 attestation."
+        );
+        println!("Verified DSSE attestation (legacy v1 — signature only)");
+    } else {
+        println!("Verified DSSE attestation (v2)");
+    }
+    println!(
+        "  Subject: {} (sha256:{})",
+        escape_inline_text(&attested_subject.name),
+        attested_digest.to_ascii_lowercase()
+    );
+    if let Some(ref source_dir) = source {
+        println!(
+            "  Source: {} (content digest matched)",
+            source_dir.display()
+        );
+    }
+    println!(
+        "  Scanner: {} {} ({} findings, {} suppressions)",
+        escape_inline_text(&payload.predicate.scanner.name),
+        escape_inline_text(&payload.predicate.scanner.version),
+        payload.predicate.findings.len(),
+        payload.predicate.suppressions.len()
+    );
+    println!(
+        "  Scanned at: {}",
+        escape_inline_text(&payload.predicate.scanned_at)
+    );
+
+    Ok(0)
+}
+
+fn escape_inline_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Parse raw key bytes into an Ed25519 32-byte key.
 ///
 /// Implements defensive transport normalization (Standard v5 R-5.1.2):
 /// - Accepts exact 32-byte raw binary keys as-is (never trimmed).
 /// - Safely strips single terminal `\n` or `\r\n` delimiters appended by CLI secret providers (Infisical, Vault).
 /// - Decodes 64-character hexadecimal strings into 32-byte keys.
 /// - Fails closed on malformed hex, invalid lengths, or unexpected control characters.
-fn parse_signing_key(bytes: &[u8]) -> Result<[u8; 32], agentshield::error::ShieldError> {
+fn parse_ed25519_key_bytes(bytes: &[u8], kind: &str) -> Result<[u8; 32], String> {
     // Exact 32-byte raw binary key: accept as-is (never trim even if byte 31 is 0x0A)
     if let Ok(key) = bytes.try_into() {
         return Ok(key);
@@ -361,26 +549,69 @@ fn parse_signing_key(bytes: &[u8]) -> Result<[u8; 32], agentshield::error::Shiel
 
     if trimmed.len() == 64 {
         let s = std::str::from_utf8(trimmed).map_err(|_| {
-            agentshield::error::ShieldError::Internal(
-                "Invalid Ed25519 signing key: 64-byte sequence is not valid UTF-8 hex".into(),
-            )
+            format!("Invalid Ed25519 {kind} key: 64-byte sequence is not valid UTF-8 hex")
         })?;
-        let decoded = hex::decode(s).map_err(|e| {
-            agentshield::error::ShieldError::Internal(format!(
-                "Invalid Ed25519 signing key hex encoding: {e}"
-            ))
-        })?;
-        return decoded.as_slice().try_into().map_err(|_| {
-            agentshield::error::ShieldError::Internal(
-                "Invalid decoded Ed25519 key length; expected 32 bytes".into(),
-            )
-        });
+        let decoded =
+            hex::decode(s).map_err(|e| format!("Invalid Ed25519 {kind} key hex encoding: {e}"))?;
+        return decoded
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Invalid decoded Ed25519 key length; expected 32 bytes".to_string());
     }
 
-    Err(agentshield::error::ShieldError::Internal(format!(
-        "Invalid Ed25519 signing key length ({} bytes); expected 32 bytes raw binary or 64 hex characters",
+    Err(format!(
+        "Invalid Ed25519 {kind} key length ({} bytes); expected 32 bytes raw binary or 64 hex characters",
         bytes.len()
-    )))
+    ))
+}
+
+fn parse_signing_key(bytes: &[u8]) -> Result<[u8; 32], agentshield::error::ShieldError> {
+    parse_ed25519_key_bytes(bytes, "signing").map_err(agentshield::error::ShieldError::Internal)
+}
+
+/// Parse a `--trusted-key` CLI argument as a key file path or inline 64-char hex key.
+///
+/// Unlike private signing keys, public keys may be world-readable, so no Unix
+/// permission warning is emitted.
+fn parse_trusted_key_arg(raw: &str) -> Result<[u8; 32], agentshield::error::ShieldError> {
+    use agentshield::error::ShieldError;
+
+    let path = Path::new(raw);
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let bytes = std::fs::read(path).map_err(|e| {
+                ShieldError::Config(format!("Failed to read trusted key '{raw}': {e}"))
+            })?;
+            parse_ed25519_key_bytes(&bytes, "public").map_err(|e| {
+                ShieldError::Config(format!("Failed to load trusted key '{raw}': {e}"))
+            })
+        }
+        Ok(meta) if meta.is_dir() => Err(ShieldError::Config(format!(
+            "Trusted key '{raw}' is a directory; expected a key file or 64-character hex string"
+        ))),
+        Ok(_) => Err(ShieldError::Config(format!(
+            "Trusted key '{raw}' is not a regular file"
+        ))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let decoded = hex::decode(raw).map_err(|e| {
+                    ShieldError::Config(format!("Invalid Ed25519 public key hex encoding: {e}"))
+                })?;
+                decoded.as_slice().try_into().map_err(|_| {
+                    ShieldError::Config(
+                        "Invalid decoded Ed25519 key length; expected 32 bytes".to_string(),
+                    )
+                })
+            } else {
+                Err(ShieldError::Config(format!(
+                    "Trusted key '{raw}' is neither an existing file nor a 64-character hex Ed25519 public key"
+                )))
+            }
+        }
+        Err(err) => Err(ShieldError::Config(format!(
+            "Failed to access trusted key '{raw}': {err}"
+        ))),
+    }
 }
 
 /// Read and parse an Ed25519 signing key from standard input (`-`) or a file path.
@@ -533,5 +764,67 @@ mod tests {
         assert!(super::parse_signing_key(&[1u8; 35]).is_err());
         let invalid_hex = "g".repeat(64);
         assert!(super::parse_signing_key(invalid_hex.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn test_parse_trusted_key_arg_inline_hex_lowercase_and_uppercase() {
+        let raw = [0xabu8; 32];
+        let lower = hex::encode(raw);
+        let upper = lower.to_ascii_uppercase();
+        assert_eq!(super::parse_trusted_key_arg(&lower).unwrap(), raw);
+        assert_eq!(super::parse_trusted_key_arg(&upper).unwrap(), raw);
+    }
+
+    #[test]
+    fn test_parse_trusted_key_arg_files_raw_and_hex() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let mut raw = [0x11u8; 32];
+        raw[31] = b'\n';
+        let raw_path = dir.path().join("pub.bin");
+        std::fs::write(&raw_path, raw).unwrap();
+        assert_eq!(
+            super::parse_trusted_key_arg(raw_path.to_str().unwrap()).unwrap(),
+            raw
+        );
+
+        let hex_nl_path = dir.path().join("pub.hex");
+        std::fs::write(&hex_nl_path, format!("{}\n", hex::encode(raw))).unwrap();
+        assert_eq!(
+            super::parse_trusted_key_arg(hex_nl_path.to_str().unwrap()).unwrap(),
+            raw
+        );
+
+        let hex_crlf_path = dir.path().join("pub-crlf.hex");
+        std::fs::write(&hex_crlf_path, format!("{}\r\n", hex::encode(raw))).unwrap();
+        assert_eq!(
+            super::parse_trusted_key_arg(hex_crlf_path.to_str().unwrap()).unwrap(),
+            raw
+        );
+    }
+
+    #[test]
+    fn test_parse_trusted_key_arg_rejects_invalid_sources_as_config_errors() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let err = super::parse_trusted_key_arg(dir.path().to_str().unwrap()).unwrap_err();
+        assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+        assert_eq!(err.exit_code(), 2);
+
+        let missing = dir.path().join("missing.key");
+        let err = super::parse_trusted_key_arg(missing.to_str().unwrap()).unwrap_err();
+        assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+        assert_eq!(err.exit_code(), 2);
+
+        let bad_hex = "z".repeat(64);
+        let err = super::parse_trusted_key_arg(&bad_hex).unwrap_err();
+        assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+        assert_eq!(err.exit_code(), 2);
+
+        let bad_file = dir.path().join("short.key");
+        std::fs::write(&bad_file, b"too-short").unwrap();
+        let err = super::parse_trusted_key_arg(bad_file.to_str().unwrap()).unwrap_err();
+        assert!(matches!(err, agentshield::error::ShieldError::Config(_)));
+        assert_eq!(err.exit_code(), 2);
     }
 }

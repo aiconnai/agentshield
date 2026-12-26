@@ -21,7 +21,9 @@ mod setup;
 use clap::{Parser, Subcommand};
 
 use discover::cmd_discover;
-use reporting::{CertifyArgs, cmd_certify, cmd_list_suppressions, cmd_suppress};
+use reporting::{
+    CertifyArgs, VerifyArgs, cmd_certify, cmd_list_suppressions, cmd_suppress, cmd_verify,
+};
 use rules::cmd_list_rules;
 #[cfg(all(feature = "runtime-guard", feature = "runtime"))]
 use runtime::cmd_guard_http_sse;
@@ -353,6 +355,33 @@ enum Commands {
         trust_target_config: bool,
     },
 
+    /// Verify a DSSE attestation envelope against trusted Ed25519 public keys
+    Verify {
+        /// Path to DSSE attestation envelope JSON file, or '-' for stdin
+        envelope: PathBuf,
+
+        /// Trusted Ed25519 public key (path to 32-byte raw or 64-hex file, or inline 64-char hex); may be repeated
+        #[arg(long = "trusted-key", value_name = "FILE|HEX", required = true)]
+        trusted_keys: Vec<String>,
+
+        /// Re-scan this source directory and verify its content-bound manifest digest (v2 attestations only)
+        #[arg(long, value_name = "DIR")]
+        source: Option<PathBuf>,
+
+        /// Config file path used when re-scanning --source
+        #[arg(long, short = 'c', requires = "source")]
+        config: Option<PathBuf>,
+
+        /// Skip test files when re-scanning --source
+        #[arg(long, requires = "source")]
+        ignore_tests: bool,
+
+        /// Apply the --source target's own .agentshield.toml and .agentshield/rules even
+        /// when DIR is not the current directory. Use only for code you own.
+        #[arg(long, requires = "source")]
+        trust_target_config: bool,
+    },
+
     /// Enforce egress policy on a command via a local HTTP proxy
     #[cfg(feature = "runtime")]
     Wrap {
@@ -583,6 +612,21 @@ fn main() {
             path,
             sign_key,
             output,
+            config,
+            ignore_tests,
+            trust_target_config,
+        }),
+        Commands::Verify {
+            envelope,
+            trusted_keys,
+            source,
+            config,
+            ignore_tests,
+            trust_target_config,
+        } => cmd_verify(VerifyArgs {
+            envelope,
+            trusted_keys,
+            source,
             config,
             ignore_tests,
             trust_target_config,
