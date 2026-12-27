@@ -48,18 +48,28 @@ def touch_gestures(page: Page, stage, viewport):
             "touchPoints": [{"x": x + dx, "y": y + dy} for dx, dy in offsets],
         })
 
+    # Space the moves across frames and decelerate before lifting. A one-frame
+    # fling can make Chromium consume the next tap to stop momentum.
+    def frame():
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+
     initial = page.locator("#zoom-actual").inner_text()
     touch("Start", (-25, 0), (25, 0))
-    touch("Move", (-70, 0), (70, 0))
+    for radius in (40, 55, 65, 69, 70):
+        frame()
+        touch("Move", (-radius, 0), (radius, 0))
     touch("End")
     expect(page.locator("#zoom-actual")).not_to_have_text(initial)
     assert int(page.locator("#zoom-actual").inner_text()[:-1]) > int(initial[:-1])
     before = viewport.get_attribute("transform")
     touch("Start", (0, 0))
-    touch("Move", (55, 20))
+    for dx in (15, 30, 45, 51, 54, 55):
+        frame()
+        touch("Move", (dx, round(dx * 20 / 55)))
+    frame()
     touch("End")
     expect(viewport).not_to_have_attribute("transform", before)
-    session.detach()
+    frame()
 
 
 def exercise(page: Page, url: str, mobile: bool):
