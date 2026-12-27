@@ -35,6 +35,8 @@
   </script>
   <link rel="stylesheet" href="site.css">
   <script defer src="site.js"></script>
+  <link rel="stylesheet" href="bpmn.css">
+  <script type="module" src="bpmn.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -401,13 +403,34 @@
         <p>Follow a scan from command to exit code. The 31 diagrams cover the CLI, runtime protection, integrations and CI on main after v1.2.4.</p>
       </div>
       <div class="hero-cta">
-        <a class="btn btn-primary" href="architecture/agentshield-v1.2.4-overview.svg">View overview (SVG)</a>
+        <button class="btn btn-primary" id="open-diagrams" aria-haspopup="dialog" hidden>Explore diagrams</button>
+        <a class="btn btn-secondary" href="architecture/agentshield-v1.2.4-overview.svg">View overview (SVG)</a>
         <a class="btn btn-secondary" href="architecture/agentshield-v1.2.4-processes.bpmn" download>Download BPMN</a>
         <a class="btn btn-secondary" href="https://github.com/aiconnai/agentshield/blob/main/docs/architecture/agentshield-v1.2.4-bpmn-guide.md">Read guide (PT-BR)</a>
         <a class="btn btn-secondary" href="architecture/agentshield-v1.2.4-source-map.json">Test matrix (JSON)</a>
       </div>
     </div>
   </section>
+
+  <dialog id="diagrams" aria-labelledby="diagram-title">
+    <header>
+      <h2 id="diagram-title">BPMN explorer</h2>
+      <button id="close-diagrams" aria-label="Close diagrams" autofocus>×</button>
+    </header>
+    <p role="status">Loading diagrams…</p>
+    <div class="diagram-tools" hidden>
+      <button id="diagram-back" disabled>← Back</button>
+      <select id="diagram-picker" lang="pt-BR" aria-label="Process"></select>
+      <div class="diagram-zoom">
+        <button id="zoom-out" aria-label="Zoom out">−</button>
+        <button id="zoom-actual" title="Zoom to 100%" aria-label="Zoom to 100%"></button>
+        <button id="zoom-in" aria-label="Zoom in">+</button>
+        <button id="zoom-fit">Fit</button>
+      </div>
+    </div>
+    <div id="diagram-canvas" lang="pt-BR" tabindex="0" aria-label="BPMN. Use arrow keys to pan, plus and minus to zoom."></div>
+    <nav aria-label="Related diagrams" hidden></nav>
+  </dialog>
 
   <!-- Quick Start & Installation -->
   <section class="section" id="quickstart">
