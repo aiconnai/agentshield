@@ -4,11 +4,24 @@ const stage = dialog.querySelector("#diagram-canvas");
 const picker = dialog.querySelector("select");
 const back = dialog.querySelector("#diagram-back");
 const related = dialog.querySelector("nav");
-const status = dialog.querySelector("[role=status]");
+const status = dialog.querySelector("p[role=status]");
 const trail = [];
 const diagrams = new Map();
 const links = new Map();
 let viewer, canvas, current, busy = false;
+let manualView = null;
+let importAttempt = 0;
+
+// Browsers can cache a failed module import for the lifetime of the page.
+async function loadViewer() {
+  const path = "./vendor/bpmn-js/bpmn-viewer.production.min.js";
+  try {
+    await import(importAttempt ? path + "?retry=" + importAttempt : path);
+  } catch (error) {
+    importAttempt++;
+    throw error;
+  }
+}
 
 launch.hidden = false;
 launch.onclick = async () => {
@@ -18,7 +31,7 @@ launch.onclick = async () => {
   status.textContent = "Loading diagrams…";
   try {
     const [, response] = await Promise.all([
-      import("./vendor/bpmn-js/bpmn-viewer.production.min.js"),
+      loadViewer(),
       fetch(document.querySelector("#bpmn a[download]").href)
     ]);
     if (!response.ok) throw new Error(String(response.status));
@@ -43,6 +56,7 @@ launch.onclick = async () => {
   }
 };
 dialog.querySelector("#close-diagrams").onclick = () => dialog.close();
+dialog.onclose = () => { if (!dialog.open) launch.focus(); };
 
 function failed(error) {
   console.error(error);
@@ -57,7 +71,7 @@ function failed(error) {
   status.textContent = "Unable to open diagrams. Close and retry, or download the BPMN file.";
 }
 
-async function show(id, previousView) {
+async function show(id, entry) {
   busy = true;
   const diagram = diagrams.get(id);
   await viewer.open(diagram);
@@ -75,31 +89,34 @@ async function show(id, previousView) {
     const button = document.createElement("button");
     button.textContent = "↳ " + node.name;
     button.lang = "pt-BR";
-    button.onclick = () => navigate(target);
+    button.dataset.node = node.id;
+    button.onclick = () => navigate(target, node.id);
     related.append(button);
   }
   related.hidden = !links.size;
-  related.scrollLeft = 0;
+  related.scrollLeft = entry?.scrollLeft ?? 0;
+  dialog.querySelector("#diagram-name").textContent = diagram.name;
   status.textContent = "Drag to pan. Pinch or use + / − to zoom." +
     (links.size ? " Open a green block or use the shortcuts below." : "");
   busy = false;
+  manualView = entry?.view ?? null;
   if (!dialog.open) return;
-  canvas.resized();
-  if (previousView) canvas.viewbox(previousView);
-  else fit();
-  updateZoom();
+  resize();
+  const origin = entry?.shortcut && related.querySelector(`[data-node="${entry.shortcut}"]`);
+  if (origin) origin.focus();
+  else if (entry || document.activeElement !== picker) stage.focus({ preventScroll: true });
 }
 
-function navigate(id) {
+function navigate(id, shortcut) {
   if (busy || current === id) return;
-  trail.push({ id: current, view: canvas.viewbox() });
+  trail.push({ id: current, view: manualView, shortcut, scrollLeft: related.scrollLeft });
   show(id).catch(failed);
 }
 picker.onchange = () => navigate(picker.value);
 back.onclick = () => {
   if (busy || !trail.length) return;
   const entry = trail.pop();
-  show(entry.id, entry.view).catch(failed);
+  show(entry.id, entry).catch(failed);
 };
 
 function updateZoom() {
@@ -107,22 +124,41 @@ function updateZoom() {
 }
 function fit() {
   canvas.zoom("fit-viewport", "auto");
-  zoom(.94);
+  canvas.zoom(canvas.zoom() * .94, "auto");
+  manualView = null;
+  updateZoom();
+}
+
+function rememberView() {
+  const { x, y, width, height, scale } = canvas.viewbox();
+  manualView = { cx: x + width / 2, cy: y + height / 2, scale };
+}
+
+function pan(dx, dy) {
+  canvas.scroll({ dx, dy });
+  rememberView();
 }
 function zoom(factor, center = "auto") {
   canvas.zoom(Math.min(5, Math.max(.01, canvas.zoom() * factor)), center);
+  rememberView();
   updateZoom();
 }
 dialog.querySelector("#zoom-fit").onclick = fit;
 dialog.querySelector("#zoom-actual").onclick = () => zoom(1 / canvas.zoom());
 dialog.querySelector("#zoom-in").onclick = () => zoom(1.5);
 dialog.querySelector("#zoom-out").onclick = () => zoom(1 / 1.5);
-new ResizeObserver(() => {
-  if (dialog.open && current && !busy) {
-    canvas.resized();
-    fit();
-  }
-}).observe(dialog);
+// Keep the same model point under the center, even after rotation.
+function resize() {
+  if (!dialog.open || !current || busy) return;
+  canvas.resized();
+  if (!manualView) return fit();
+  const { cx, cy, scale } = manualView;
+  const width = stage.clientWidth / scale;
+  const height = stage.clientHeight / scale;
+  canvas.viewbox({ x: cx - width / 2, y: cy - height / 2, width, height });
+  updateZoom();
+}
+new ResizeObserver(resize).observe(stage);
 
 stage.onkeydown = event => {
   if (!current || busy || event.ctrlKey || event.metaKey) return;
@@ -131,7 +167,7 @@ stage.onkeydown = event => {
   else if (event.key === "-") zoom(1 / 1.5);
   else if (Object.hasOwn(directions, event.key)) {
     const [dx, dy] = directions[event.key];
-    canvas.scroll({ dx, dy });
+    pan(dx, dy);
   } else return;
   event.preventDefault();
 };
@@ -141,7 +177,7 @@ function localPoint(x, y) {
   return { x: x - rect.left, y: y - rect.top };
 }
 stage.onwheel = event => {
-  if (!current || busy) return;
+  if (!current || busy || !event.deltaY) return;
   event.preventDefault();
   zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, localPoint(event.clientX, event.clientY));
 };
@@ -169,7 +205,7 @@ stage.onpointermove = event => {
   const before = gesture();
   pointers.set(event.pointerId, event);
   const after = gesture();
-  canvas.scroll({ dx: after.x - before.x, dy: after.y - before.y });
+  pan(after.x - before.x, after.y - before.y);
   if (before.span && after.span) zoom(after.span / before.span, localPoint(after.x, after.y));
 };
 stage.onpointerup = event => {

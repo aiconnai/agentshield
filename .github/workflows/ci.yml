@@ -29,7 +29,7 @@ jobs:
           python3 scripts/benchmark.py --check
 
   bpmn-viewer:
-    name: BPMN Viewer (${{ matrix.device }})
+    name: BPMN Viewer (${{ matrix.device }}, ${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -37,18 +37,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        browser: [chromium, firefox, webkit]
         device: [desktop, mobile]
+        exclude:
+          # Playwright Firefox has no mobile emulation.
+          - browser: firefox
+            device: mobile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install Playwright and Chromium
+      - name: Install Playwright and browser
         run: |
           python -m pip install playwright==1.64.1
-          python -m playwright install --with-deps --only-shell chromium
+          python -m playwright install --with-deps --only-shell ${{ matrix.browser }}
       - name: Exercise the BPMN viewer
-        run: python .github/scripts/bpmn_viewer_e2e.py ${{ matrix.device }}
+        run: python .github/scripts/bpmn_viewer_e2e.py ${{ matrix.device }} --browser ${{ matrix.browser }}
 
   release-invariants:
     name: Release Invariants

@@ -21,8 +21,16 @@ def model():
         )
         for plane in root.findall(".//{*}BPMNPlane")
     }
+    edges = {
+        plane.attrib["bpmnElement"]: sorted(
+            edge.attrib["bpmnElement"] for edge in plane.findall("{*}BPMNEdge")
+        )
+        for plane in root.findall(".//{*}BPMNPlane")
+    }
     links = {key: {} for key in shapes}
     for process in root.findall(".//{*}process") + root.findall(".//{*}subProcess"):
+        flows = sorted(flow.attrib["id"] for flow in process.findall("{*}sequenceFlow"))
+        assert flows == edges[process.attrib["id"]], process.attrib["id"]
         for node in process:
             if node.tag.endswith("}callActivity"):
                 target = node.attrib["calledElement"].split(":")[-1]
@@ -34,7 +42,8 @@ def model():
             links[process.attrib["id"]][node.attrib["id"]] = target
     assert len(shapes) == 31
     assert sum(map(len, links.values())) == 36
-    return shapes, links
+    assert sum(map(len, edges.values())) == 561
+    return shapes, links, edges
 
 
 def touch_gestures(page: Page, stage, viewport):
@@ -72,10 +81,78 @@ def touch_gestures(page: Page, stage, viewport):
     frame()
 
 
+def check_retry(page, url):
+    for resource in ("**/*.bpmn", "**/bpmn-viewer.production.min.js"):
+        page.route(resource, lambda route: route.abort(), times=1)
+        page.goto("about:blank")
+        page.goto(url + "#bpmn")
+        page.click("#open-diagrams")
+        expect(page.locator("#diagrams p")).to_contain_text("Unable to open")
+        page.click("#close-diagrams")
+        page.click("#open-diagrams")
+        expect(page.locator("#diagram-picker")).to_have_value("P_CLI")
+        expect(page.locator("#diagram-picker option")).to_have_count(31)
+        page.click("#close-diagrams")
+
+
+def check_history(page, stage, picker, shortcuts, mobile):
+    # Exercise the last shortcut so focus and horizontal scroll must both return.
+    shortcuts.last.focus()
+    offset = shortcuts.last.evaluate("el => el.parentElement.scrollLeft")
+    page.keyboard.press("Enter")
+    expect(picker).to_have_value("P_Wrap")
+    expect(stage).to_be_focused()
+    expect(page.locator("#diagram-name")).to_have_text(
+        picker.locator("option:checked").inner_text().split(" · ", 1)[1]
+    )
+    page.locator("#diagram-back").press("Enter")
+    expect(shortcuts.last).to_be_focused()
+    expect(picker).to_have_value("P_CLI")
+    assert abs(shortcuts.last.evaluate("el => el.parentElement.scrollLeft") - offset) < 2
+
+    # Compare model coordinates, not just the rounded percentage in the toolbar.
+    page.click("#zoom-actual")
+    stage.press("ArrowRight")
+    stage.press("ArrowDown")
+    measure = """() => {
+        const svg = document.querySelector('#diagram-canvas .viewport');
+        const m = svg.transform.baseVal.getItem(0).matrix;
+        const box = svg.ownerSVGElement.getBoundingClientRect();
+        return [m.a, (box.width/2-m.e)/m.a, (box.height/2-m.f)/m.a];
+    }"""
+    original = page.evaluate(measure)
+    assert abs(original[0] - 1) < .005, original
+
+    def preserved():
+        page.wait_for_function("""expected => {
+            const actual = (""" + measure + """)();
+            return Math.abs(actual[0] - expected[0]) < .005 && Math.abs(actual[1]-expected[1]) < 2
+                && Math.abs(actual[2]-expected[2]) < 2;
+        }""", arg=original)
+
+    size = page.viewport_size
+    page.set_viewport_size(dict(width=size["height"], height=size["width"])
+                           if mobile else dict(width=1200, height=850))
+    preserved()
+    page.keyboard.press("Escape")
+    expect(page.locator("#open-diagrams")).to_be_focused()
+    page.locator("#open-diagrams").press("Enter")
+    expect(stage).to_be_visible()
+    preserved()
+    page.set_viewport_size(size)
+    preserved()
+    shortcuts.first.press("Enter")
+    expect(picker).to_have_value("P_Consult")
+    page.locator("#diagram-back").press("Enter")
+    expect(picker).to_have_value("P_CLI")
+    preserved()
+    page.click("#zoom-fit")
+
+
 def exercise(page: Page, url: str, mobile: bool):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    shapes, links = model()
+    shapes, links, edges = model()
     picker = page.locator("#diagram-picker")
     stage = page.locator("#diagram-canvas")
     viewport = stage.locator(".viewport")
@@ -91,6 +168,7 @@ def exercise(page: Page, url: str, mobile: bool):
         expect(picker).to_have_value(process)
         expect(stage.locator(f'.djs-shape[data-element-id="{shapes[process][0]}"]')).to_be_visible()
 
+    check_retry(page, url)
     page.goto(url)
     if mobile:
         activate(".menu-toggle")
@@ -100,6 +178,7 @@ def exercise(page: Page, url: str, mobile: bool):
     expect(picker.locator("option")).to_have_count(31)
     assert set(picker.locator("option").evaluate_all("opts => opts.map(o => o.value)")) == set(shapes)
 
+    check_history(page, stage, picker, shortcuts, mobile)
     fitted = zoom.inner_text()
     activate("#zoom-actual")
     expect(zoom).to_have_text("100%")
@@ -108,10 +187,13 @@ def exercise(page: Page, url: str, mobile: bool):
     assert abs(viewport.evaluate("v => v.transform.baseVal.getItem(0).matrix.a") - 1.5) < 0.01
     activate("#zoom-out")
     expect(zoom).to_have_text("100%")
-    if mobile:
+    if mobile and page.context.browser.browser_type.name == "chromium":
         touch_gestures(page, stage, viewport)
-    else:
+    elif not mobile:
         stage.hover()
+        # Dispatch synchronously so an unchanged scale is meaningful.
+        stage.dispatch_event("wheel", {"deltaX": 100, "deltaY": 0})
+        expect(zoom).to_have_text("100%")
         page.mouse.wheel(0, -100)
         expect(zoom).to_have_text("115%")
         before = viewport.get_attribute("transform")
@@ -150,6 +232,22 @@ def exercise(page: Page, url: str, mobile: bool):
             "nodes => nodes.map(n => n.dataset.elementId).sort()"
         )
         assert actual == shapes[process], (process, set(actual) ^ set(shapes[process]))
+        # The semantic flows, DI edges and visible SVG paths must match.
+        paths = stage.locator(".djs-connection").evaluate_all("""connections =>
+            connections.map(c => {
+                const path = c.querySelector('.djs-visual > path');
+                return path && path.getTotalLength() > 0 && path.getClientRects().length
+                    ? c.dataset.elementId : 'empty:' + c.dataset.elementId;
+            }).sort()""")
+        assert paths == edges[process], (process, set(paths) ^ set(edges[process]))
+        activate("#zoom-fit")
+        assert stage.evaluate("""el => {
+            const frame = el.getBoundingClientRect();
+            const content = el.querySelector('.viewport').getBoundingClientRect();
+            return content.width > 0 && content.height > 0 &&
+                content.left >= frame.left - 1 && content.right <= frame.right + 1 &&
+                content.top >= frame.top - 1 && content.bottom <= frame.bottom + 1;
+        }"""), process
         expect(shortcuts).to_have_count(len(destinations))
         assert page.locator("#diagrams").evaluate(
             "d => d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight"
@@ -157,6 +255,10 @@ def exercise(page: Page, url: str, mobile: bool):
         for index, (node, target) in enumerate(destinations.items()):
             print(f"{process} / {node} -> {target}", flush=True)
             expect(stage.locator(f'.linked[data-element-id="{node}"]')).to_be_visible()
+            activate(f'.djs-shape[data-element-id="{node}"] .djs-visual')
+            rendered(target)
+            activate("#diagram-back")
+            rendered(process)
             activate(f"#diagrams nav button:nth-child({index + 1})")
             rendered(target)
             activate("#diagram-back")
@@ -173,13 +275,15 @@ def exercise(page: Page, url: str, mobile: bool):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("device", choices=VIEWPORTS)
-    device = parser.parse_args().device
+    parser.add_argument("--browser", choices=["chromium", "webkit", "firefox"], default="chromium")
+    args = parser.parse_args()
+    device = args.device
     mobile = device == "mobile"
     handler = partial(SimpleHTTPRequestHandler, directory=str(DOCS))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            browser = pw.chromium.launch()
+            browser = getattr(pw, args.browser).launch()
             for width, height in VIEWPORTS[device]:
                 page = browser.new_page(
                     viewport={"width": width, "height": height},
@@ -188,7 +292,7 @@ def main():
                 page.set_default_timeout(10000)
                 exercise(page, f"http://127.0.0.1:{server.server_port}/", mobile)
                 page.close()
-                print(f"{width}x{height}: 31 diagrams and 36 links passed", flush=True)
+                print(f"{width}x{height}: 31 diagrams, 561 edges, 36 SVG links and 36 shortcuts passed", flush=True)
             browser.close()
         finally:
             server.shutdown()
