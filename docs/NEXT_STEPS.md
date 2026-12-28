@@ -3,16 +3,13 @@
 The current release is [v1.2.4](releases/1.2.4.md). See the [changelog](../CHANGELOG.md)
 for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
 
-## Tracked work
+## Recently shipped
 
-### P1 · Verify attestations from the CLI
+### Verify attestations from the CLI
 
-[Issue #125](https://github.com/aiconnai/agentshield/issues/125) tracks the gap
-between the Rust verification API and command-line workflows. Operators need a
-documented command they can use in CI without writing a Rust program.
-
-Done when the command exposes the existing library behavior, CLI integration
-tests cover success and failure exit codes, and a release example runs in CI.
+[Issue #125](https://github.com/aiconnai/agentshield/issues/125) shipped as
+`agentshield verify` in `src/bin/cli/reporting.rs` with CLI integration tests
+covering signature verification, trusted keys, and source re-verification.
 
 ## Proposals awaiting issue triage
 

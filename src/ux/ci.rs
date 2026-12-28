@@ -34,7 +34,7 @@ jobs:
   agentshield:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: {action_ref}
         with:
           path: "{scan_path}"
@@ -142,6 +142,7 @@ mod tests {
             upload_sarif: true,
         });
 
+        assert!(workflow.contains("uses: actions/checkout@v6"));
         assert!(workflow.contains(&format!(
             "uses: aiconnai/agentshield@v{}",
             env!("CARGO_PKG_VERSION")
@@ -185,6 +186,7 @@ mod tests {
         assert!(workflow.contains("uses: github/codeql-action/init@v4"));
         assert!(workflow.contains("uses: gitleaks/gitleaks-action@v3"));
         assert!(workflow.contains("semgrep scan --config auto"));
+        assert!(workflow.contains("uses: actions/checkout@v6"));
         assert!(workflow.contains(&format!(
             "uses: aiconnai/agentshield@v{}",
             env!("CARGO_PKG_VERSION")

@@ -968,9 +968,10 @@
         "src/runtime/mcp_proxy_http/forward.rs#log_audit",
         "src/runtime/mcp_proxy_http/forward.rs#append_audit_line",
         "src/runtime/mcp_proxy_http/forward.rs#note_audit_outcome",
+        "src/runtime/mcp_proxy_http/forward.rs#send_withheld_response",
         "src/runtime/mcp_proxy_http/server.rs#handle_connection"
       ],
-      "expected": "O --audit-log HTTP grava eventos JSONL com decision (allowed, allowed_warned e blocked), rule_id, tool_name e session_id sem expor segredos brutos. Falhas de escrita no arquivo de auditoria nunca derrubam o proxy e emitem aviso em stderr apenas uma vez por indisponibilidade (e na recuperação).",
+      "expected": "O --audit-log HTTP grava eventos JSONL com decision (allowed, allowed_warned, allowed_suppressed, blocked, session_terminate, http_result_masked, http_result_withheld e decisões rejected_* de protocolo HTTP incluindo 403/413/417), rule_id, tool_name e session_id sem expor segredos brutos. Falhas de escrita no arquivo de auditoria nunca derrubam o proxy e emitem aviso em stderr apenas uma vez por indisponibilidade (e na recuperação).",
       "tests": [
         "src/runtime/mcp_proxy_http/tests.rs#blocked_tool_call_audit_records_rule_id_and_tool_name",
         "src/runtime/mcp_proxy_http/tests.rs#blocked_batch_audit_names_only_the_blocking_tool",
@@ -980,9 +981,11 @@
         "src/runtime/mcp_proxy_http/tests.rs#unwritable_audit_log_does_not_take_the_proxy_down",
         "src/runtime/mcp_proxy_http/tests.rs#audit_failure_is_reported_once_per_outage",
         "src/runtime/mcp_proxy_http/tests.rs#blocked_streamable_http_tool_call_audits_session_id",
-        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_initialize_tracks_session_id_and_audits"
+        "src/runtime/mcp_proxy_http/tests.rs#streamable_http_post_initialize_tracks_session_id_and_audits",
+        "src/runtime/mcp_proxy_http/tests.rs#http_result_masked_and_withheld_decisions_are_audited",
+        "src/runtime/mcp_proxy_http/tests.rs#suppressed_session_terminate_and_rejected_http_framing_are_audited"
       ],
-      "scope_note": "As demais decisões de auditoria implementadas em src/runtime/mcp_proxy_http/server.rs e audit.rs (allowed_suppressed para fail_on=never, session_terminate em DELETE e as 8 decisões rejected_* de protocolo HTTP) passam pelo mesmo caminho log_audit/append_audit_line, sem teste dedicado de conteúdo JSONL vinculado a este controle."
+      "scope_note": "Demais rejeições sintáticas de protocolo (rejected_malformed_header, rejected_transfer_encoding, rejected_invalid_content_length, rejected_invalid_session_id, rejected_method, rejected_unexpected_body, rejected_invalid_json) reutilizam o mesmo RequestAudit::log -> log_audit já exercitado por suppressed_session_terminate_and_rejected_http_framing_are_audited."
     },
     {
       "id": "AS-REDACT-001",
@@ -1126,18 +1129,22 @@
         "src/http_transport.rs#read_http_head",
         "src/http_transport.rs#resolve_upstream_host",
         "src/http_transport.rs#read_final_response",
+        "src/http_transport.rs#connection_header_tokens",
+        "src/http_transport.rs#is_hop_by_hop_header",
+        "src/http_transport.rs#drain_request_body",
         "src/egress/proxy.rs#EgressProxy::handle_connection",
         "src/egress/proxy.rs#EgressProxy::handle_connect",
         "src/egress/proxy.rs#EgressProxy::handle_http_forward",
         "src/egress/proxy.rs#EgressProxy::authorize",
         "src/egress/proxy.rs#EgressProxy::resolve_upstream",
         "src/egress/proxy.rs#EgressProxy::write_audit",
+        "src/egress/proxy.rs#note_egress_audit_outcome",
         "src/egress/proxy.rs#PlainRequest::parse",
         "src/egress/proxy.rs#validate_plain_http_framing",
         "src/egress/proxy/target.rs#parse_http_target",
         "src/egress/proxy/target.rs#parse_host_port"
       ],
-      "expected": "O proxy limita conexões simultâneas em 64 (503 ao exceder) e retém permissões de consultas DNS (limite 16) após timeout do chamador, impõe timeout em cabeçalho incompleto e exige conclusão do corpo, valida autoridade CONNECT e alvos HTTP simples (rejeitando https://), trata enquadramento fragmentado em CONNECT e HTTP simples (incluindo 100 Continue preservando autoridade), bloqueia DNS rebinding para IPs internos/metadados retornando SocketAddr pinados, responde 403 JSON para destinos negados e grava AuditEntry garantido em falhas 502 (connect_failed, dns_unresolvable e invalid_upstream_response) mesmo com log_allowed=false.",
+      "expected": "O proxy limita conexões simultâneas em 64 (503 ao exceder) e retém permissões de consultas DNS (limite 16) após timeout do chamador, impõe timeout em cabeçalho incompleto e exige conclusão do corpo, valida autoridade CONNECT e alvos HTTP simples (rejeitando https://), rejeita 413/417/431/501 com drenagem limitada sem TCP RST, remove cabeçalhos hop-by-hop RFC 9110 e tokens de Connection: na ida e na volta, bloqueia smuggling Content-Length + Transfer-Encoding (502) e timeout upstream (504), trata enquadramento fragmentado em CONNECT e HTTP simples (incluindo 100 Continue preservando autoridade), bloqueia DNS rebinding para IPs internos/metadados retornando SocketAddr pinados, responde 403 JSON para destinos negados, grava AuditEntry garantido em falhas 502/504 mesmo com log_allowed=false e deduplica avisos de falha de auditoria em stderr.",
       "tests": [
         "src/http_transport.rs#connection_limit_refuses_excess_and_listener_drop_closes_workers",
         "src/http_transport.rs#dns_work_keeps_its_admission_after_caller_deadline",
@@ -1152,10 +1159,13 @@
         "src/egress/proxy/tests.rs#test_rejection_body",
         "src/egress/proxy/tests.rs#test_audit_logs_502_failures_even_when_log_allowed_false",
         "src/egress/proxy/tests.rs#test_audit_entry_serialization",
+        "src/egress/proxy/tests.rs#plain_http_rejects_oversized_body_chunked_bad_expect_and_large_headers",
+        "src/egress/proxy/tests.rs#plain_http_strips_rfc9110_hop_by_hop_and_connection_token_headers",
+        "src/egress/proxy/tests.rs#plain_http_upstream_timeout_and_smuggling_responses_are_audited",
+        "src/egress/proxy/tests.rs#egress_audit_failure_is_reported_once_per_outage",
         "tests/wrap_egress.rs#allowed_ip_passes_in_every_spelling_the_policy_covers",
         "tests/wrap_egress.rs#allowed_domain_passes_and_other_hosts_are_refused"
-      ],
-      "scope_note": "As rejeições de protocolo 413 (Content-Length > 10 MiB), 417 (Expect diferente de 100-continue), 431 (cabeçalho acima de 8 KiB / 128 headers), 501 (Transfer-Encoding em HTTP simples), 504 (timeout de resposta upstream) e o bloqueio de Content-Length + Transfer-Encoding na resposta upstream estão implementados em src/egress/proxy.rs (PlainRequest::parse e handle_http_forward), sem teste unitário dedicado vinculado a este controle."
+      ]
     },
     {
       "id": "AS-SDK-001",

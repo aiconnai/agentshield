@@ -36,9 +36,8 @@ jobs:
             os: ubuntu-latest
             archive: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04-arm
             archive: tar.gz
-            cross: true
           - target: x86_64-apple-darwin
             os: macos-latest
             archive: tar.gz
@@ -61,26 +60,16 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      # Cross-compilation for aarch64-linux
-      - name: Install cross
-        if: matrix.cross
-        run: cargo install cross --locked
-
-      - name: Build (native)
-        if: "!matrix.cross"
-        run: cargo build --release --target ${{ matrix.target }} --features full
-
-      - name: Build (cross)
-        if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }} --features full
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} --features full
 
       - name: Smoke check wrap command (unix)
-        if: matrix.cross == false && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         run: |
           target/${{ matrix.target }}/release/agentshield --help | grep wrap
 
       - name: Smoke check wrap command (windows)
-        if: matrix.cross == false && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           target\${{ matrix.target }}\release\agentshield.exe --help | Select-String wrap

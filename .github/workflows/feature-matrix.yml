@@ -12,25 +12,9 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  feature-matrix:
-    name: ${{ matrix.name }}
+  no-default-features:
+    name: No default features
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: No default features
-            command: cargo test --no-default-features --locked
-          - name: Python parser
-            command: cargo check --no-default-features --features python --locked
-          - name: TypeScript parser
-            command: cargo check --no-default-features --features typescript --locked
-          - name: Runtime
-            command: cargo check --no-default-features --features runtime --locked
-          - name: Runtime guard only
-            command: cargo check --no-default-features --features runtime-guard --locked
-          - name: Runtime + Runtime guard
-            command: cargo check --no-default-features --features runtime,runtime-guard --locked
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
@@ -38,6 +22,30 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.name }}
+          key: "no-default-features"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: ${{ matrix.command }}
+      - name: Test without default features
+        run: cargo test --no-default-features --locked
+
+  feature-checks:
+    name: Feature checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: "feature-checks"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Python parser
+        run: cargo check --no-default-features --features python --locked
+      - name: TypeScript parser
+        run: cargo check --no-default-features --features typescript --locked
+      - name: Runtime
+        run: cargo check --no-default-features --features runtime --locked
+      - name: Runtime guard only
+        run: cargo check --no-default-features --features runtime-guard --locked
+      - name: Runtime + Runtime guard
+        run: cargo check --no-default-features --features runtime,runtime-guard --locked

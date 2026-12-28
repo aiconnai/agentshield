@@ -478,13 +478,17 @@ runs:
             )
         elif finding_count > 0:
             findings_table = ""
+            has_fixable = False
             if sarif_path and os.path.exists(sarif_path):
                 try:
                     with open(sarif_path, encoding="utf-8") as f:
                         data = json.load(f)
                     rows = []
                     for run in data.get("runs", []):
-                        for r in run.get("results", [])[:15]:
+                        results = run.get("results", [])
+                        if any(r.get("ruleId") in ("SHIELD-009", "SHIELD-016") for r in results):
+                            has_fixable = True
+                        for r in results[:15]:
                             rule_id = r.get("ruleId", "SHIELD")
                             level = r.get("level", "error").upper()
                             sev_icon = "🔴" if level == "ERROR" else "🟡"
@@ -498,12 +502,17 @@ runs:
                 except Exception as e:
                     print(f"Could not read AgentShield findings for PR comment: {e}")
 
+            quick_fix = (
+                "#### 💡 Quick Fix\n"
+                "Run `agentshield fix .` locally to automatically remediate unpinned dependencies (`SHIELD-009`) and unsafe deserializers (`SHIELD-016`).\n\n"
+                if has_fixable
+                else ""
+            )
             body = (
                 f"{header}"
                 f"⚠️ **Security policy gate failed (`exit=1`).** {finding_count} finding(s) reported.\n\n"
                 f"{findings_table}"
-                "#### 💡 Quick Fix\n"
-                "Run `agentshield fix .` locally to automatically remediate unpinned dependencies and unsafe deserializers.\n\n"
+                f"{quick_fix}"
                 f"{footer}"
             )
         else:
