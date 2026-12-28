@@ -6,6 +6,7 @@ pub mod policy;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::analysis::DetectionInput;
 use crate::ir::ScanTarget;
@@ -139,6 +140,17 @@ impl RuleEngine {
         rules.extend(self.custom_detectors.iter().map(|d| d.metadata()));
         rules
     }
+}
+
+/// Cached metadata for all built-in + contextual scanner rules.
+///
+/// Avoids rebuilding `RuleEngine::new()` on every report render, risk score, or
+/// attestation build.
+pub(crate) fn builtin_scanner_rules() -> &'static [RuleMetadata] {
+    static RULES: OnceLock<Vec<RuleMetadata>> = OnceLock::new();
+    RULES
+        .get_or_init(|| RuleEngine::new().list_scanner_rules())
+        .as_slice()
 }
 
 impl Default for RuleEngine {

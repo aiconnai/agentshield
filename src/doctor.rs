@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::adapter::all_adapters;
-use crate::config::Config;
+use crate::config::trust::{PolicySources, ResolvedPolicy, target_config_path};
 use crate::error::Result;
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,17 +38,25 @@ pub fn run_doctor(
     ignore_tests_override: bool,
 ) -> Result<DoctorReport> {
     let explicit_config = config_path.is_some();
-    let effective_config_path = config_path.unwrap_or_else(|| target.join(".agentshield.toml"));
-    let config = if explicit_config {
-        Some(Config::load_required(&effective_config_path)?)
-    } else {
-        Config::load_optional(&effective_config_path)?
-    };
-    let config_found = config.is_some();
-    let config = config.unwrap_or_default();
+    let effective_config_path = config_path
+        .clone()
+        .unwrap_or_else(|| target_config_path(target));
+    let resolved = ResolvedPolicy::resolve(
+        target,
+        PolicySources {
+            explicit_config: config_path.as_deref(),
+            explicit_rules_dir: None,
+            trust_target_config: false,
+        },
+    )?;
+    let ignored_target_config = resolved
+        .ignored_target_paths
+        .iter()
+        .any(|path| path == &effective_config_path);
+    let config_found = explicit_config || resolved.config_path.is_some() || ignored_target_config;
+    let config = resolved.config;
     let ignore_tests = ignore_tests_override || config.scan.ignore_tests;
-    let target_config_trusted_by_default =
-        explicit_config || crate::config::trust::scan_root_is_current_dir(target);
+    let target_config_trusted_by_default = explicit_config || resolved.target_trusted;
     let target_config_trust_note = if config_found && !target_config_trusted_by_default {
         Some(
             "Target .agentshield.toml is ignored by default scans unless --trust-target-config is passed or scan runs from this directory."
@@ -127,7 +135,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join(".agentshield.toml"),
-            "[policy]\nfail_on = \"critical\"\n",
+            "[policy]\nfail_on = \"critical\"\n[scan]\nignore_tests = true\ninclude = [\"src/**\"]\n",
         )
         .unwrap();
 
@@ -135,6 +143,10 @@ mod tests {
         assert!(report.config_found);
         assert!(!report.target_config_trusted_by_default);
         assert!(report.target_config_trust_note.is_some());
+        // Untrusted target config must NOT leak into the effective defaults shown by doctor.
+        assert_eq!(report.fail_on, "high");
+        assert!(!report.ignore_tests);
+        assert!(report.include_patterns.is_empty());
 
         let explicit = run_doctor(
             tmp.path(),
@@ -144,6 +156,9 @@ mod tests {
         .unwrap();
         assert!(explicit.target_config_trusted_by_default);
         assert!(explicit.target_config_trust_note.is_none());
+        assert_eq!(explicit.fail_on, "critical");
+        assert!(explicit.ignore_tests);
+        assert_eq!(explicit.include_patterns, vec!["src/**".to_string()]);
     }
 
     #[test]

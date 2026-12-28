@@ -23,6 +23,7 @@
 
 pub mod adapter;
 pub mod analysis;
+pub(crate) mod atomic_io;
 pub mod baseline;
 pub mod certify;
 pub mod config;
@@ -271,12 +272,20 @@ pub struct ScanOutcome {
     pub coverage: coverage::ScanCoverageDetails,
     /// Present when requested with [`ScanRequest::collect_inventory`].
     pub inventory: Option<Vec<coverage::ParserEntry>>,
+    /// Scanner rule metadata loaded for this scan (built-in, contextual, and custom).
+    rule_metadata: Vec<rules::RuleMetadata>,
 }
 
 impl ScanOutcome {
     /// Split into the tuple shape returned by [`scan_with_coverage_details`].
     pub fn into_parts(self) -> (ScanReport, coverage::ScanCoverageDetails) {
         (self.report, self.coverage)
+    }
+
+    /// Rule metadata active during this scan, including built-in, contextual,
+    /// and any custom rules loaded from `rules_dir`.
+    pub fn rule_metadata(&self) -> &[rules::RuleMetadata] {
+        &self.rule_metadata
     }
 }
 
@@ -480,6 +489,7 @@ fn execute_scan(
             .apply_with_fingerprints(&all_findings, &all_fingerprints, &scan_root);
     let verdict = config.policy.evaluate(&effective_findings);
 
+    let rule_metadata = engine.list_scanner_rules();
     let report = ScanReport {
         target_name,
         findings: effective_findings,
@@ -493,6 +503,7 @@ fn execute_scan(
         report,
         coverage,
         inventory,
+        rule_metadata,
     })
 }
 
@@ -515,7 +526,7 @@ pub fn resolve_scan_policy(path: &Path, options: &ScanOptions) -> Result<Resolve
 
 /// Render a scan report in the specified format.
 pub fn render_report(report: &ScanReport, format: OutputFormat) -> Result<String> {
-    render_report_inner(report, format, None)
+    render_report_inner(report, format, None, None)
 }
 
 /// Render a scan report, adding the additive top-level `coverage` object to
@@ -529,6 +540,7 @@ pub fn render_report_with_coverage(
         report,
         format,
         Some(output::json::CoverageView::Legacy(coverage)),
+        None,
     )
 }
 
@@ -542,6 +554,24 @@ pub fn render_report_with_coverage_details(
         report,
         format,
         Some(output::json::CoverageView::Detailed(coverage)),
+        None,
+    )
+}
+
+/// Render a scan report with detailed coverage in JSON output and explicit rule
+/// metadata (for example [`ScanOutcome::rule_metadata`], which includes loaded
+/// custom rules for SARIF rule descriptors).
+pub fn render_report_with_coverage_details_and_rules(
+    report: &ScanReport,
+    format: OutputFormat,
+    coverage: &coverage::ScanCoverageDetails,
+    rule_metadata: &[rules::RuleMetadata],
+) -> Result<String> {
+    render_report_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Detailed(coverage)),
+        Some(rule_metadata),
     )
 }
 
@@ -549,6 +579,7 @@ fn render_report_inner(
     report: &ScanReport,
     format: OutputFormat,
     coverage: Option<output::json::CoverageView<'_>>,
+    rule_metadata: Option<&[rules::RuleMetadata]>,
 ) -> Result<String> {
     if matches!(format, OutputFormat::Json) {
         // Use the fingerprints computed before policy filtering so occurrence
@@ -562,7 +593,8 @@ fn render_report_inner(
             coverage,
         );
     }
-    let rule_metadata = rules::RuleEngine::new().list_scanner_rules();
+    let metadata: &[rules::RuleMetadata] =
+        rule_metadata.unwrap_or_else(|| rules::builtin_scanner_rules());
     output::render_with_fingerprints(
         &report.findings,
         &report.finding_fingerprints(),
@@ -570,7 +602,7 @@ fn render_report_inner(
         format,
         &report.target_name,
         &report.scan_root,
-        &rule_metadata,
+        metadata,
     )
 }
 
@@ -623,7 +655,7 @@ fn render_experimental_inner(
         ));
     }
 
-    let base_report = render_report_inner(report, format, coverage)?;
+    let base_report = render_report_inner(report, format, coverage, None)?;
     let descriptor = risk::CoverageDescriptor::current();
     let assessment = risk::assess(&report.findings, &report.scan_root, &descriptor)
         .map_err(|error| error::ShieldError::Internal(error.to_string()))?;

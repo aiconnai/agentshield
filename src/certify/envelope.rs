@@ -589,7 +589,7 @@ pub fn build_attestation_with_fingerprints(
     });
 
     // Scanner info
-    let rule_count = crate::rules::RuleEngine::new().list_scanner_rules().len();
+    let rule_count = crate::rules::builtin_scanner_rules().len();
     let scanner = ScannerInfo {
         name: "agentshield".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),

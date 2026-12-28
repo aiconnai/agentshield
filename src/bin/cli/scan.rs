@@ -153,6 +153,41 @@ pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
     result.map(|status| status.exit_code)
 }
 
+/// Canonicalize an output destination even before the file itself exists,
+/// resolving its parent directory to catch symlinked or relative aliases
+/// before writing any artifact to disk.
+fn destination_identity(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Some(canonical);
+    }
+    let file_name = path.file_name()?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent
+        .canonicalize()
+        .ok()
+        .map(|canonical_parent| canonical_parent.join(file_name))
+}
+
+fn ensure_distinct_coverage_destination(
+    coverage_report: &Path,
+    other_destinations: &[Option<&PathBuf>],
+) -> Result<()> {
+    let Some(destination) = destination_identity(coverage_report) else {
+        return Ok(());
+    };
+    for other in other_destinations.iter().flatten() {
+        if destination_identity(other).is_some_and(|candidate| candidate == destination) {
+            return Err(ShieldError::Output(
+                "coverage report must have a distinct destination".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     let ScanArgs {
         path,
@@ -196,6 +231,16 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     }
 
     let fail_on = parse_optional_severity(fail_on_str.as_deref())?;
+    if let Some(ref coverage_path) = coverage_report {
+        ensure_distinct_coverage_destination(
+            coverage_path,
+            &[
+                output_path.as_ref(),
+                write_baseline_path.as_ref(),
+                emit_egress_policy_path.as_ref(),
+            ],
+        )?;
+    }
     let options = ScanOptions {
         config_path: config,
         format,
@@ -261,6 +306,7 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
             }
         }
     }
+    let rule_metadata = outcome.rule_metadata().to_vec();
     let (mut report, coverage) = outcome.into_parts();
     warn_about_coverage_gaps(&coverage);
 
@@ -362,7 +408,12 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
             &report, format, &coverage,
         )?
     } else {
-        agentshield::render_report_with_coverage_details(&report, format, &coverage)?
+        agentshield::render_report_with_coverage_details_and_rules(
+            &report,
+            format,
+            &coverage,
+            &rule_metadata,
+        )?
     };
 
     write_rendered(output_path.as_ref(), &rendered)?;

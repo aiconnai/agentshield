@@ -177,3 +177,84 @@ fn full_coverage_report_preserves_every_gap_and_strict_failure() {
     assert_eq!(strict.status.code(), Some(2));
     assert_eq!(fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn coverage_report_rejects_output_alias_without_leaving_orphan_file() {
+    let target = tempdir().unwrap();
+    let output = tempdir().unwrap();
+    fs::write(target.path().join("SKILL.md"), SKILL_HEADER).unwrap();
+
+    let out_path = output.path().join("report.json");
+    let alias_path = output.path().join(".").join("report.json");
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .arg("scan")
+        .arg(target.path())
+        .args(["--format", "json", "--output"])
+        .arg(&out_path)
+        .arg("--coverage-report")
+        .arg(&alias_path)
+        .output()
+        .unwrap();
+
+    assert_eq!(scan.status.code(), Some(2), "{scan:?}");
+    let stderr = String::from_utf8_lossy(&scan.stderr);
+    assert!(stderr.contains("distinct destination"), "{stderr}");
+    assert!(
+        !out_path.exists(),
+        "colliding --coverage-report must not create an orphan file at {}",
+        out_path.display()
+    );
+}
+
+#[test]
+fn sarif_output_includes_custom_rule_metadata_from_rules_dir() {
+    let target = tempdir().unwrap();
+    let rules_dir = tempdir().unwrap();
+    fs::write(target.path().join("SKILL.md"), SKILL_HEADER).unwrap();
+    fs::write(
+        target.path().join("tool.py"),
+        "def run():\n    return 'FORBIDDEN_CUSTOM_TOKEN'\n",
+    )
+    .unwrap();
+    fs::write(
+        rules_dir.path().join("custom.yaml"),
+        r#"id: CUSTOM-901
+name: Forbidden Custom Token
+description: Detects forbidden custom token literals in project sources.
+severity: critical
+attack_category: prompt_injection_surface
+cwe_id: CWE-94
+owasp_mcp: MCP03
+match:
+  regex: "FORBIDDEN_CUSTOM_TOKEN"
+  file_glob: "*.py"
+  message: "Forbidden custom token detected."
+"#,
+    )
+    .unwrap();
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .arg("scan")
+        .arg(target.path())
+        .args(["--format", "sarif", "--rules-dir"])
+        .arg(rules_dir.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(scan.status.code(), Some(1), "{scan:?}");
+    let sarif: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("sarif driver.rules array");
+    let custom = rules
+        .iter()
+        .find(|rule| rule["id"] == "CUSTOM-901")
+        .expect("custom rule descriptor should be present in SARIF");
+    assert_eq!(custom["defaultConfiguration"]["level"], "error");
+    assert_eq!(custom["properties"]["owasp_mcp"], "MCP03");
+    assert_eq!(
+        custom["relationships"][0]["target"]["id"], "MCP03",
+        "custom rule OWASP MCP metadata must propagate into SARIF relationships"
+    );
+}

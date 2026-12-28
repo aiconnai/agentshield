@@ -3,7 +3,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::rules::{Confidence, Finding, RuleEngine, RuleMetadata, Severity};
+use crate::rules::{Confidence, Finding, RuleMetadata, Severity, builtin_scanner_rules};
 
 use super::types::{
     COVERAGE_SCHEMA, CoverageDescriptor, CoverageRule, MAX_EMITTED_SCORE, MODEL_VERSION,
@@ -12,8 +12,8 @@ use super::types::{
 
 impl CoverageDescriptor {
     pub(crate) fn current() -> Self {
-        let rules = RuleEngine::new().list_scanner_rules();
-        Self::from_parts(env!("CARGO_PKG_VERSION"), enabled_feature_names(), &rules)
+        let rules = builtin_scanner_rules();
+        Self::from_parts(env!("CARGO_PKG_VERSION"), enabled_feature_names(), rules)
     }
 
     pub(crate) fn from_parts(

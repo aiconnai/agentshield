@@ -45,6 +45,7 @@ impl FilePatch {
         use std::io::Write;
         temp_file.write_all(self.modified_content.as_bytes())?;
         temp_file.flush()?;
+        temp_file.as_file().sync_all()?;
 
         if let Ok(metadata) = std::fs::metadata(&self.file_path) {
             let _ = temp_file.as_file().set_permissions(metadata.permissions());

@@ -55,10 +55,11 @@ impl EgressPolicy {
         self.rate_limits.validate()
     }
 
-    /// Save an egress policy to a TOML file.
+    /// Save an egress policy to a TOML file atomically.
     pub fn save(&self, path: &Path) -> Result<(), ShieldError> {
         let content = toml::to_string_pretty(self)?;
-        std::fs::write(path, content).map_err(ShieldError::Io)?;
+        crate::atomic_io::write_atomic_replace(path, content.as_bytes())
+            .map_err(ShieldError::Io)?;
         Ok(())
     }
 
@@ -92,7 +93,7 @@ impl EgressPolicy {
         merge::merge_override(self, operator)
     }
 
-    /// Generate a starter policy TOML string for `agentshield init --egress`.
+    /// Generate a starter egress policy TOML template (`agentshield.egress.toml`).
     pub fn starter_toml() -> &'static str {
         r#"# AgentShield Egress Policy
 # See: https://github.com/aiconnai/agentshield

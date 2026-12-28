@@ -11,8 +11,6 @@
 //! - `2` (written by this release): entries hold scheme-v2 fingerprints, see
 //!   [`crate::rules::fingerprint`].
 
-use std::borrow::Cow;
-use std::io::{self, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -80,40 +78,7 @@ impl BaselineFile {
     /// Persist this baseline as pretty-printed JSON using atomic replacement.
     pub fn save(&self, path: &Path) -> Result<()> {
         let content = serde_json::to_string_pretty(self)?;
-        let (destination, permissions) = match path.canonicalize() {
-            Ok(destination) => {
-                let metadata = std::fs::metadata(&destination)?;
-                let permissions = metadata.permissions();
-                if !metadata.is_file() || permissions.readonly() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "baseline destination must be a writable regular file",
-                    )
-                    .into());
-                }
-                std::fs::OpenOptions::new().write(true).open(&destination)?;
-                (Cow::Owned(destination), Some(permissions))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (Cow::Borrowed(path), None),
-            Err(error) => return Err(error.into()),
-        };
-        let parent = destination
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.write_all(content.as_bytes())?;
-        let existed = permissions.is_some();
-        if let Some(permissions) = permissions {
-            file.as_file().set_permissions(permissions)?;
-        }
-        file.as_file().sync_all()?;
-        let installed = if existed {
-            file.persist(destination)
-        } else {
-            file.persist_noclobber(destination)
-        };
-        installed.map_err(|error| error.error)?;
+        crate::atomic_io::write_atomic_replace(path, content.as_bytes())?;
         Ok(())
     }
 
