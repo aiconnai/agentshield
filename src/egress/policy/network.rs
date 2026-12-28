@@ -1,7 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-use super::host::{normalize_host, parse_ip_literal, six_to_four_gateway};
 
 /// Network-level IP range blocking policy.
 ///
@@ -60,66 +57,18 @@ impl NetworkPolicy {
     }
 }
 
-/// Every address a literal must be judged as: itself, plus the gateway
-/// embedded in a 6to4 address. Empty for hostnames.
-fn addresses(host: &str) -> Vec<IpAddr> {
-    let Some(ip) = parse_ip_literal(host) else {
-        return Vec::new();
-    };
-    let mut all = vec![ip];
-    all.extend(six_to_four_gateway(ip).map(IpAddr::V4));
-    all
-}
-
 pub(super) fn is_localhost(host: &str) -> bool {
-    let addrs = addresses(host);
-    if addrs.is_empty() {
-        return normalize_host(host)
-            .is_some_and(|name| name == "localhost" || name.ends_with(".localhost"));
-    }
-    addrs.into_iter().any(|ip| match ip {
-        // 0.0.0.0/8 is "this network": connecting to it reaches the local host.
-        IpAddr::V4(v4) => v4.is_loopback() || v4.octets()[0] == 0,
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-    })
+    crate::net_policy::is_localhost(host)
 }
 
 pub(super) fn is_private_ip(host: &str) -> bool {
-    addresses(host).into_iter().any(|ip| match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            // RFC 1918 plus RFC 6598 carrier-grade NAT (100.64.0.0/10)
-            v4.is_private() || (a == 100 && (64..=127).contains(&b))
-        }
-        // IPv6 unique local addresses: fc00::/7
-        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
-    })
+    crate::net_policy::is_private_ip(host)
 }
 
 pub(super) fn is_link_local(host: &str) -> bool {
-    addresses(host).into_iter().any(|ip| match ip {
-        IpAddr::V4(v4) => v4.is_link_local(),
-        // fe80::/10
-        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
-    })
+    crate::net_policy::is_link_local(host)
 }
 
 pub(super) fn is_metadata_ip(host: &str) -> bool {
-    const METADATA_V4: [Ipv4Addr; 4] = [
-        Ipv4Addr::new(169, 254, 169, 254), // AWS, GCP, Azure IMDS, OCI, DigitalOcean
-        Ipv4Addr::new(169, 254, 170, 2),   // AWS ECS
-        Ipv4Addr::new(100, 100, 100, 200), // Alibaba Cloud
-        Ipv4Addr::new(168, 63, 129, 16),   // Azure WireServer / host agent
-    ];
-    // AWS IMDS over IPv6
-    const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
-
-    let addrs = addresses(host);
-    if addrs.is_empty() {
-        return normalize_host(host).is_some_and(|name| name.contains("metadata.google.internal"));
-    }
-    addrs.into_iter().any(|ip| match ip {
-        IpAddr::V4(v4) => METADATA_V4.contains(&v4),
-        IpAddr::V6(v6) => v6 == METADATA_V6,
-    })
+    crate::net_policy::is_metadata_ip(host)
 }

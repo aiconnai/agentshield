@@ -11,64 +11,30 @@ use crate::rules::{
 /// This is a more dangerous variant of general SSRF (SHIELD-003).
 pub struct MetadataSsrfDetector;
 
-/// Cloud metadata endpoints that should never be accessible via user input.
-/// Shared with the runtime guard so static and runtime detection stay aligned.
-pub(crate) const METADATA_ENDPOINTS: &[&str] = &[
-    "169.254.169.254",          // AWS/Azure/GCP
-    "metadata.google.internal", // GCP
-    "metadata.google",          // GCP alternate
-    "100.100.100.200",          // Alibaba Cloud
-    "169.254.170.2",            // AWS ECS task metadata
-];
-
-/// Private/reserved IP patterns that indicate internal network access.
-const PRIVATE_PATTERNS: &[&str] = &[
-    "10.",     // Class A private
-    "172.16.", // Class B private (172.16-31.x)
-    "172.17.", "172.18.", "172.19.", "172.20.", "172.21.", "172.22.", "172.23.", "172.24.",
-    "172.25.", "172.26.", "172.27.", "172.28.", "172.29.", "172.30.", "172.31.",
-    "192.168.", // Class C private
-    "127.",     // Loopback
-    "0.",       // This network
-    "[::1]",    // IPv6 loopback
-    "[fd",      // IPv6 private (fd00::/8)
-    "[fe80:",   // IPv6 link-local
-];
-
-/// Whether `text` references a known cloud metadata endpoint (case-insensitive).
-/// Shared with the runtime guard so both surfaces use the same endpoint list.
+/// Whether `text` references a known cloud metadata endpoint (case-insensitive),
+/// including IPv4-mapped/NAT64/6to4/IPv6-compatible spellings, AWS IPv6,
+/// Azure WireServer, GCP metadata hostnames, and fullwidth IDNA digits.
+/// Shared with the runtime guard via [`crate::net_policy`].
 #[cfg(feature = "runtime-guard")]
 pub(crate) fn references_metadata_endpoint(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    METADATA_ENDPOINTS.iter().any(|ep| lower.contains(ep))
+    crate::net_policy::text_references_metadata_endpoint(text)
 }
 
-/// Returns true if the URL string targets a metadata endpoint or private network.
+/// Returns the destination class if the URL string targets a cloud metadata
+/// endpoint or private/local/link-local network.
 fn is_metadata_or_private(url: &str) -> Option<&'static str> {
-    let url_lower = url.to_lowercase();
-    if METADATA_ENDPOINTS.iter().any(|ep| url_lower.contains(ep)) {
+    if crate::net_policy::text_references_metadata_endpoint(url) {
         return Some("cloud metadata endpoint");
     }
 
-    // Extract authority/host before checking private IP prefixes.
-    // Strip userinfo (user:pass@) to prevent bypass via basic auth URLs.
-    let after_scheme = url_lower.split("://").nth(1).unwrap_or(&url_lower);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    let after_userinfo = authority
-        .rsplit_once('@')
-        .map(|(_, host)| host)
-        .unwrap_or(authority);
-    let host = if after_userinfo.starts_with('[') {
-        if let Some(bracket_end) = after_userinfo.find(']') {
-            &after_userinfo[..=bracket_end]
-        } else {
-            after_userinfo
-        }
-    } else {
-        after_userinfo.split([':', '?', '#']).next().unwrap_or("")
-    };
-
-    if host == "localhost" || PRIVATE_PATTERNS.iter().any(|pat| host.starts_with(pat)) {
+    let host = crate::net_policy::extract_host_from_token(url)?;
+    if crate::net_policy::is_metadata_ip(host) {
+        return Some("cloud metadata endpoint");
+    }
+    if crate::net_policy::is_localhost(host)
+        || crate::net_policy::is_private_ip(host)
+        || crate::net_policy::is_link_local(host)
+    {
         return Some("private network");
     }
     None
@@ -434,5 +400,44 @@ mod tests {
         assert_eq!(findings[0].rule_id, "SHIELD-013");
         assert_eq!(findings[1].rule_id, "SHIELD-013");
         assert_eq!(findings[2].rule_id, "SHIELD-013");
+    }
+
+    #[test]
+    fn detects_azure_wireserver_ipv6_mapped_nat64_and_avoids_prefix_fps() {
+        let mut target = empty_target();
+        for (line, url) in [
+            (10, "http://168.63.129.16/machine/?comp=goalstate"),
+            (20, "http://[::ffff:169.254.169.254]/latest/meta-data/"),
+            (30, "http://[64:ff9b::a9fe:a9fe]/latest/meta-data/"),
+            (40, "http://[2002:a9fe:a9fe::1]/latest/meta-data/"),
+            (50, "http://１６９.２５４.１６９.２５４/latest/meta-data/"),
+            // Benign hostnames that merely share prefixes with private IP ranges
+            (60, "https://10.example.com/status"),
+            (70, "https://fd-cdn.example.com/app.js"),
+        ] {
+            target.execution.network_operations.push(NetworkOperation {
+                function: "fetch".into(),
+                url_arg: ArgumentSource::Literal(url.into()),
+                method: Some("GET".into()),
+                sends_data: false,
+                location: SourceLocation {
+                    file: PathBuf::from("test.ts"),
+                    line,
+                    column: 0,
+                    end_line: None,
+                    end_column: None,
+                },
+            });
+        }
+
+        let findings = MetadataSsrfDetector.run(&target);
+        assert_eq!(findings.len(), 5, "unexpected findings: {findings:?}");
+        for finding in &findings {
+            assert!(
+                finding.message.contains("cloud metadata endpoint"),
+                "expected cloud metadata classification, got: {}",
+                finding.message
+            );
+        }
     }
 }

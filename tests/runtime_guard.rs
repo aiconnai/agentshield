@@ -192,6 +192,35 @@ fn strict_schema_accepts_nested_arguments() {
     assert_eq!(result.verdict, RuntimeVerdict::Allow);
 }
 
+#[test]
+fn metadata_endpoint_blocks_azure_ipv6_mapped_nat64_and_fullwidth_variants() {
+    for url in [
+        "http://168.63.129.16/machine/?comp=goalstate",
+        "http://[fd00:ec2::254]/latest/meta-data/",
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[64:ff9b::a9fe:a9fe]/latest/meta-data/",
+        "http://[2002:a9fe:a9fe::1]/latest/meta-data/",
+        "http://１６９.２５４.１６９.２５４/latest/meta-data/",
+    ] {
+        let mut event = runtime_event(RuntimeAction::NetworkRequest);
+        event.url = Some(url.to_string());
+        let input = serde_json::to_vec(&event).unwrap();
+
+        let output = run_guard_stdin(&input);
+        assert_eq!(output.status.code(), Some(3), "must block {url}");
+        let result: RuntimeGuardResult = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result.verdict, RuntimeVerdict::Block);
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.rule_id == "AGENTSHIELD-RUNTIME-METADATA-SSRF"),
+            "expected metadata finding for {url}, got: {:?}",
+            result.findings
+        );
+    }
+}
+
 fn run_guard_stdin(input: &[u8]) -> Output {
     run_guard_stdin_with_args(input, &[])
 }

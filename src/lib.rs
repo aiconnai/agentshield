@@ -34,6 +34,7 @@ pub mod fix;
 #[cfg(feature = "runtime")]
 mod http_transport;
 pub mod ir;
+pub(crate) mod net_policy;
 pub mod output;
 pub mod parser;
 mod risk;
