@@ -39,6 +39,7 @@ pub(crate) trait ContextDetector: Send + Sync {
 pub struct RuleEngine {
     detectors: Vec<Box<dyn Detector>>,
     no_lockfile_index: Option<usize>,
+    credential_exfil_index: Option<usize>,
     context_detectors: Vec<Box<dyn ContextDetector>>,
     custom_detectors: Vec<CustomRuleDetector>,
 }
@@ -50,9 +51,13 @@ impl RuleEngine {
         let no_lockfile_index = detectors
             .iter()
             .position(|detector| detector.metadata().id == builtin::no_lockfile::RULE_ID);
+        let credential_exfil_index = detectors
+            .iter()
+            .position(|detector| detector.metadata().id == builtin::credential_exfil::RULE_ID);
         Self {
             detectors,
             no_lockfile_index,
+            credential_exfil_index,
             context_detectors: builtin::all_context_detectors(),
             custom_detectors: Vec::new(),
         }
@@ -88,6 +93,7 @@ impl RuleEngine {
             target,
             composite_flows: &composite_flows,
             dependency_lock_context: None,
+            interprocedural_enriched: false,
         };
         self.run_with_context(&input)
     }
@@ -104,6 +110,10 @@ impl RuleEngine {
                 {
                     return builtin::no_lockfile::NoLockfileDetector
                         .run_with_lockfile(input.target, context.additional_lock);
+                }
+                if Some(index) == self.credential_exfil_index {
+                    return builtin::credential_exfil::CredentialExfilDetector
+                        .run_with_enrichment(input.target, input.interprocedural_enriched);
                 }
                 detector.run(input.target)
             })

@@ -769,21 +769,25 @@ pub(crate) fn analyze_and_enrich_targets(
             .iter()
             .map(|bundle| {
                 if needs_bindings(&bundle.target) {
-                    analyze(
-                        &bundle.target,
-                        None,
+                    (
                         true,
-                        false,
-                        Some(coverage),
-                        shared_scopes.as_mut(),
+                        analyze(
+                            &bundle.target,
+                            None,
+                            true,
+                            false,
+                            Some(coverage),
+                            shared_scopes.as_mut(),
+                        ),
                     )
                 } else {
-                    Vec::new()
+                    (false, Vec::new())
                 }
             })
             .collect()
     };
-    for (bundle, paths) in bundles.iter_mut().zip(paths_by_target) {
+    for (bundle, (enriched, paths)) in bundles.iter_mut().zip(paths_by_target) {
+        bundle.interprocedural_enriched = enriched;
         for path in paths {
             if !bundle.target.data.taint_paths.iter().any(|existing| {
                 existing.source.source_type == path.source.source_type

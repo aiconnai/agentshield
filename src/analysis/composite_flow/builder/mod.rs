@@ -17,6 +17,9 @@ pub(crate) fn build(
     tools: &[ToolFlowInput],
     sources: &[SourceUnit<'_>],
 ) -> Vec<CompositeFlowCandidate> {
+    if tools.is_empty() {
+        return Vec::new();
+    }
     let units = parse_units(sources);
     let mut candidates = Vec::new();
 

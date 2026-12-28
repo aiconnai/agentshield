@@ -214,6 +214,7 @@ mod tests {
             target: &target,
             composite_flows: &composite,
             dependency_lock_context: None,
+            interprocedural_enriched: false,
         };
 
         let findings = ArbitraryReadExfiltrationDetector.run(&input);
@@ -245,6 +246,7 @@ mod tests {
             target: &target,
             composite_flows: &composite,
             dependency_lock_context: None,
+            interprocedural_enriched: false,
         };
 
         let findings = ArbitraryReadExfiltrationDetector.run(&input);
@@ -259,6 +261,7 @@ mod tests {
             target: &target,
             composite_flows: &composite,
             dependency_lock_context: None,
+            interprocedural_enriched: false,
         };
 
         let engine_findings = {

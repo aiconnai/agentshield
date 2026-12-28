@@ -465,6 +465,7 @@ fn execute_scan(
             dependency_lock_context: Some(crate::analysis::DependencyLockContext {
                 additional_lock: bundle.additional_dependency_lock.as_ref(),
             }),
+            interprocedural_enriched: bundle.interprocedural_enriched,
         };
         all_findings.extend(engine.run_with_context(&input));
         targets.push(bundle.target);

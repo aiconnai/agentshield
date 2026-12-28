@@ -19,6 +19,9 @@ pub(crate) struct AnalysisBundle {
     pub composite_flows: Vec<CompositeFlowCandidate>,
     /// Lockfile for the other ecosystem when the public IR already has a primary lockfile.
     pub additional_dependency_lock: Option<LockfileInfo>,
+    /// True once `analyze_and_enrich_targets` has already run interprocedural
+    /// taint propagation on `target`, so detectors do not re-parse sources.
+    pub interprocedural_enriched: bool,
 }
 
 /// Lockfile information observed through the scan's configured readers.
@@ -33,4 +36,5 @@ pub(crate) struct DetectionInput<'a> {
     pub target: &'a ScanTarget,
     pub composite_flows: &'a [CompositeFlowCandidate],
     pub dependency_lock_context: Option<DependencyLockContext<'a>>,
+    pub interprocedural_enriched: bool,
 }

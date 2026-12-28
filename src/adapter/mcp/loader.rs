@@ -78,6 +78,7 @@ pub(in crate::adapter) fn load_mcp_analysis(
         target,
         composite_flows,
         additional_dependency_lock,
+        interprocedural_enriched: false,
     }]
 }
 

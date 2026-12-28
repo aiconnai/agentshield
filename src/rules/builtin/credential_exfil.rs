@@ -8,26 +8,19 @@ use crate::rules::{
 
 use super::source_scan::extend_non_dominated_findings;
 
+pub(crate) const RULE_ID: &str = "SHIELD-002";
+
 /// SHIELD-002: Credential Exfiltration
 ///
 /// Reports sensitive values bound to an outbound HTTP operand or LLM response.
 pub struct CredentialExfilDetector;
 
-impl Detector for CredentialExfilDetector {
-    fn metadata(&self) -> RuleMetadata {
-        RuleMetadata {
-            id: "SHIELD-002".into(),
-            name: "Credential Exfiltration".into(),
-            description: "Sensitive credentials reach an outbound HTTP request or a tool response"
-                .into(),
-            default_severity: Severity::Critical,
-            attack_category: AttackCategory::CredentialExfiltration,
-            cwe_id: Some("CWE-522".into()),
-            owasp_mcp: Some(OwaspMcp::DataExfiltration),
-        }
-    }
-
-    fn run(&self, target: &ScanTarget) -> Vec<Finding> {
+impl CredentialExfilDetector {
+    pub(crate) fn run_with_enrichment(
+        &self,
+        target: &ScanTarget,
+        interprocedural_enriched: bool,
+    ) -> Vec<Finding> {
         let stored: Vec<_> = target
             .data
             .taint_paths
@@ -41,12 +34,14 @@ impl Detector for CredentialExfilDetector {
             })
             .collect();
         // RuleEngine callers may provide a ScanTarget before interprocedural
-        // enrichment. In that case, resolve credential flows from the source.
-        let proved = if stored.iter().any(|path| {
-            path.source.source_type == TaintSourceType::EnvVariable
-                && path.sink.sink_type == TaintSinkType::HttpRequest
-                && path.confidence >= 0.85
-        }) {
+        // enrichment. Skip re-parsing when the scan pipeline already ran
+        // interprocedural enrichment on this target.
+        let proved = if interprocedural_enriched
+            || stored.iter().any(|path| {
+                path.source.source_type == TaintSourceType::EnvVariable
+                    && path.sink.sink_type == TaintSinkType::HttpRequest
+                    && path.confidence >= 0.85
+            }) {
             Vec::new()
         } else {
             credential_paths(target)
@@ -65,6 +60,25 @@ impl Detector for CredentialExfilDetector {
         // co-occurrence signal there with clearly lower severity and confidence.
         extend_non_dominated_findings(&mut findings, unresolved_observations(target));
         findings
+    }
+}
+
+impl Detector for CredentialExfilDetector {
+    fn metadata(&self) -> RuleMetadata {
+        RuleMetadata {
+            id: RULE_ID.into(),
+            name: "Credential Exfiltration".into(),
+            description: "Sensitive credentials reach an outbound HTTP request or a tool response"
+                .into(),
+            default_severity: Severity::Critical,
+            attack_category: AttackCategory::CredentialExfiltration,
+            cwe_id: Some("CWE-522".into()),
+            owasp_mcp: Some(OwaspMcp::DataExfiltration),
+        }
+    }
+
+    fn run(&self, target: &ScanTarget) -> Vec<Finding> {
+        self.run_with_enrichment(target, false)
     }
 }
 
@@ -558,6 +572,29 @@ mod tests {
                 .iter()
                 .any(|finding| finding.rule_id == "SHIELD-002"),
             "vulnerable credential exfiltration fixture should still trigger SHIELD-002"
+        );
+    }
+
+    #[test]
+    fn enriched_targets_skip_redundant_source_reparse_while_preserving_direct_fallback() {
+        let fixture_path = PathBuf::from("tests/fixtures/mcp_servers/vuln_cred_exfil");
+        let mut targets = auto_detect_and_load(&fixture_path, false).unwrap();
+        let target = &mut targets[0];
+        // Clear precomputed taint paths so only the fallback source re-parse can detect.
+        target.data.taint_paths.clear();
+
+        let skipped = CredentialExfilDetector.run_with_enrichment(target, true);
+        assert!(
+            skipped.is_empty(),
+            "already-enriched target should trust precomputed taint paths instead of re-parsing"
+        );
+
+        let fallback = CredentialExfilDetector.run_with_enrichment(target, false);
+        assert!(
+            fallback
+                .iter()
+                .any(|finding| finding.rule_id == "SHIELD-002"),
+            "direct RuleEngine callers without prior enrichment must keep source fallback"
         );
     }
 }

@@ -4,7 +4,7 @@ mod archive_traversal;
 mod capability_mismatch;
 mod command_injection;
 mod composite_toxic_flow;
-mod credential_exfil;
+pub(super) mod credential_exfil;
 mod cross_session_state_bleed;
 mod download_exec;
 mod dynamic_exec;

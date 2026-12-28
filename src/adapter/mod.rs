@@ -197,6 +197,7 @@ impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
                         target,
                         composite_flows,
                         additional_dependency_lock,
+                        interprocedural_enriched: false,
                     }
                 })
                 .collect())

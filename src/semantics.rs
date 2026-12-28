@@ -336,16 +336,93 @@ pub fn assignment_sanitizer_label(name: &str, var: &str, scope_text: &str) -> Op
         .then(|| format!("{}:{name}", SanitizerCategory::Path.as_str()))
 }
 
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn has_word_boundary_before(text: &str, byte_index: usize) -> bool {
+    text[..byte_index]
+        .chars()
+        .next_back()
+        .is_none_or(|ch| !is_word_char(ch))
+}
+
+fn has_word_boundary_after(text: &str, byte_index: usize) -> bool {
+    text[byte_index..]
+        .chars()
+        .next()
+        .is_none_or(|ch| !is_word_char(ch))
+}
+
+fn contains_word_identifier(haystack: &str, var: &str) -> bool {
+    let mut offset = 0;
+    while let Some(pos) = haystack[offset..].find(var) {
+        let start = offset + pos;
+        let end = start + var.len();
+        if has_word_boundary_before(haystack, start) && has_word_boundary_after(haystack, end) {
+            return true;
+        }
+        let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
+        offset = start + step;
+    }
+    false
+}
+
+fn has_call_with_var_arg(
+    scope_text: &str,
+    callee: &str,
+    require_boundary_before: bool,
+    var: &str,
+) -> bool {
+    let mut offset = 0;
+    while let Some(pos) = scope_text[offset..].find(callee) {
+        let start = offset + pos;
+        let after_callee = start + callee.len();
+        if !require_boundary_before || has_word_boundary_before(scope_text, start) {
+            let rest = scope_text[after_callee..].trim_start();
+            if let Some(after_paren) = rest.strip_prefix('(') {
+                let args = after_paren.split(')').next().unwrap_or(after_paren);
+                if contains_word_identifier(args, var) {
+                    return true;
+                }
+            }
+        }
+        offset = start + callee.len();
+    }
+    false
+}
+
 fn has_containment_check(var: &str, scope_text: &str) -> bool {
-    let var = regex::escape(var);
-    let patterns = [
-        format!(r"\b{var}\s*\.\s*(?:startsWith|startswith|is_relative_to|relative_to)\s*\("),
-        format!(r"(?:commonpath|commonprefix)\s*\([^)]*\b{var}\b"),
-        format!(r"\brelative\s*\([^)]*\b{var}\b"),
-    ];
-    patterns
-        .iter()
-        .any(|pattern| Regex::new(pattern).is_ok_and(|re| re.is_match(scope_text)))
+    if var.is_empty() {
+        return false;
+    }
+
+    // Match `<var>.startsWith(`, `<var>.startswith(`, `<var>.is_relative_to(`,
+    // or `<var>.relative_to(` with optional whitespace around `.` and `(`.
+    let mut offset = 0;
+    while let Some(pos) = scope_text[offset..].find(var) {
+        let start = offset + pos;
+        let end = start + var.len();
+        if has_word_boundary_before(scope_text, start) {
+            let after_var = scope_text[end..].trim_start();
+            if let Some(after_dot) = after_var.strip_prefix('.') {
+                let after_dot = after_dot.trim_start();
+                for method in ["startsWith", "startswith", "is_relative_to", "relative_to"] {
+                    if let Some(after_method) = after_dot.strip_prefix(method)
+                        && after_method.trim_start().starts_with('(')
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        let step = scope_text[start..].chars().next().map_or(1, char::len_utf8);
+        offset = start + step;
+    }
+
+    has_call_with_var_arg(scope_text, "commonpath", false, var)
+        || has_call_with_var_arg(scope_text, "commonprefix", false, var)
+        || has_call_with_var_arg(scope_text, "relative", true, var)
 }
 
 pub fn sanitizer_label(name: &str) -> Option<String> {
@@ -357,5 +434,67 @@ pub fn guard_sanitizer_label(name: &str) -> Option<String> {
     match sanitizer_category(name) {
         Some(SanitizerCategory::Path | SanitizerCategory::Network) => sanitizer_label(name),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn containment_check_matches_methods_and_helpers_with_word_boundaries() {
+        assert!(has_containment_check(
+            "resolved",
+            "if not resolved.startswith(root):"
+        ));
+        assert!(has_containment_check(
+            "resolved",
+            "if (!resolved . startsWith (base)) throw new Error();"
+        ));
+        assert!(has_containment_check(
+            "target",
+            "if not target.is_relative_to(base_dir): raise ValueError()"
+        ));
+        assert!(has_containment_check(
+            "target",
+            "target.relative_to(base_dir)"
+        ));
+        assert!(has_containment_check(
+            "p",
+            "os.path.commonpath([root, p]) == root"
+        ));
+        assert!(has_containment_check(
+            "p",
+            "os.path.commonprefix([root, p])"
+        ));
+        assert!(has_containment_check(
+            "candidate",
+            "const rel = path.relative(root, candidate);"
+        ));
+    }
+
+    #[test]
+    fn containment_check_rejects_partial_identifier_and_method_mismatches() {
+        assert!(!has_containment_check("", "resolved.startsWith(root)"));
+        assert!(!has_containment_check(
+            "path",
+            "other_path.startsWith(root)"
+        ));
+        assert!(!has_containment_check(
+            "path",
+            "path.startsWithSuffix(root)"
+        ));
+        assert!(!has_containment_check(
+            "p",
+            "os.path.commonpath([root, prefix])"
+        ));
+        assert!(!has_containment_check(
+            "candidate",
+            "unrelative(root, candidate)"
+        ));
+        assert!(!has_containment_check(
+            "candidate",
+            "path.relative(root); candidate"
+        ));
     }
 }
