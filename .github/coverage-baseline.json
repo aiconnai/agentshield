@@ -1,5 +1,6 @@
 {
   "parsed": [
+    ".github/scripts/bpmn_viewer_e2e.py",
     ".github/scripts/check-bpmn-traceability.py",
     ".github/scripts/check-docs.py",
     ".github/scripts/check-release-invariants.sh",
@@ -87,6 +88,7 @@
     "src/analysis/mod.rs",
     "src/analysis/runtime_install.rs",
     "src/analysis/sensitivity.rs",
+    "src/atomic_io.rs",
     "src/baseline.rs",
     "src/bin/cli.rs",
     "src/bin/cli/discover.rs",
@@ -144,6 +146,7 @@
     "src/ir/taint_builder/sources.rs",
     "src/ir/tool_surface.rs",
     "src/lib.rs",
+    "src/net_policy.rs",
     "src/output/console.rs",
     "src/output/html.rs",
     "src/output/json.rs",
