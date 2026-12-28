@@ -14,12 +14,22 @@ use super::types::{
 };
 use crate::error::ShieldError;
 use crate::http_transport::{
-    CONNECT_TIMEOUT, HeadReadError, WRITE_TIMEOUT, content_length, header_field, header_values,
-    http_authority, read_final_response, relay_response_body, resolve_upstream_host, with_timeout,
+    CONNECT_TIMEOUT, HEADER_TIMEOUT, HeadReadError, WRITE_TIMEOUT, connection_header_tokens,
+    content_length, header_field, header_values, http_authority, is_hop_by_hop_header,
+    read_final_response, relay_response_body, resolve_upstream_host, with_timeout,
 };
 
 pub(crate) const MAX_GET_SSE_CONNECTIONS: u64 = 32;
 pub(crate) const MAX_POST_SSE_CONNECTIONS: u64 = 16;
+
+pub(crate) struct ForwardAudit<'a> {
+    pub(crate) audit_log: &'a Option<PathBuf>,
+    pub(crate) peer_addr: &'a SocketAddr,
+    pub(crate) method: &'a str,
+    pub(crate) path: &'a str,
+    pub(crate) session_id: Option<&'a str>,
+    pub(crate) tool_name: Option<&'a str>,
+}
 
 pub(crate) struct ForwardRequest<'a> {
     pub(crate) method: &'a str,
@@ -28,6 +38,7 @@ pub(crate) struct ForwardRequest<'a> {
     pub(crate) body: Vec<u8>,
     pub(crate) session_id: Option<&'a str>,
     pub(crate) redact_response_id: Option<serde_json::Value>,
+    pub(crate) audit: Option<ForwardAudit<'a>>,
 }
 
 pub(crate) async fn forward_http_request(
@@ -71,12 +82,13 @@ pub(crate) async fn forward_http_request(
         }
     };
     drop(request.body);
-    let (response, status) = match read_final_response(&mut upstream, MAX_HTTP_HEAD_BYTES).await {
-        Ok(response) => response,
-        Err(error) => {
-            return upstream_error(client_write, matches!(error, HeadReadError::Timeout)).await;
-        }
-    };
+    let (response, status) =
+        match read_final_response(&mut upstream, MAX_HTTP_HEAD_BYTES, HEADER_TIMEOUT).await {
+            Ok(response) => response,
+            Err(error) => {
+                return upstream_error(client_write, matches!(error, HeadReadError::Timeout)).await;
+            }
+        };
 
     let sends_body = request.method != "HEAD" && !matches!(status, 204 | 304);
     let successful_body = sends_body && (200..=299).contains(&status);
@@ -109,8 +121,14 @@ pub(crate) async fn forward_http_request(
         && declared_sse
         && header_values(&response.headers, "content-type").count() != 1
     {
-        return send_withheld_response(client_write, metrics, id, "unsupported_http_response")
-            .await;
+        return send_withheld_response(
+            client_write,
+            metrics,
+            request.audit.as_ref(),
+            id,
+            "unsupported_http_response",
+        )
+        .await;
     }
 
     let Ok(body_len) = content_length(&response.headers) else {
@@ -155,35 +173,57 @@ pub(crate) async fn forward_http_request(
     }
     let _reservation = reservation;
     let _sse_connection = is_sse.then(|| SseConnection::new(&metrics.active_sse_connections));
-    let inspected = if let Some(id) = request.redact_response_id.filter(|_| !is_sse) {
-        match inspect_body(&mut upstream, status, &response.headers, body_len, &id).await {
+    let inspected = if let Some(id) = request.redact_response_id.as_ref().filter(|_| !is_sse) {
+        match inspect_body(&mut upstream, status, &response.headers, body_len, id).await {
             Ok(body) => {
                 let counter = match &body {
                     InspectedBody::Original(_) => &metrics.http_results_unchanged,
-                    InspectedBody::Redacted(_) => &metrics.http_results_masked,
+                    InspectedBody::Redacted(_) => {
+                        if let Some(audit) = &request.audit {
+                            log_audit(
+                                audit.audit_log,
+                                metrics,
+                                AuditRecord {
+                                    client_addr: audit.peer_addr,
+                                    method: request.method,
+                                    path: request.path,
+                                    decision: "http_result_masked",
+                                    rule_id: None,
+                                    tool_name: audit.tool_name,
+                                    session_id: request.session_id,
+                                },
+                            );
+                        }
+                        &metrics.http_results_masked
+                    }
                 };
                 counter.fetch_add(1, Ordering::Relaxed);
                 Some(body)
             }
             Err(reason) => {
-                return send_withheld_response(client_write, metrics, &id, reason).await;
+                return send_withheld_response(
+                    client_write,
+                    metrics,
+                    request.audit.as_ref(),
+                    id,
+                    reason,
+                )
+                .await;
             }
         }
     } else {
         None
     };
     let new_length = inspected.as_ref().and_then(InspectedBody::changed_length);
+    let response_conn_tokens = connection_header_tokens(&response.headers);
     let mut response_header = response.start_line;
     response_header.push_str("\r\n");
     for line in &response.headers {
         let Some((name, _)) = header_field(line) else {
             continue;
         };
-        if name.eq_ignore_ascii_case("connection")
-            || name.eq_ignore_ascii_case("keep-alive")
-            || (is_sse
-                && (name.eq_ignore_ascii_case("content-length")
-                    || name.eq_ignore_ascii_case("trailer")))
+        if is_hop_by_hop_header(name, &response_conn_tokens)
+            || (is_sse && name.eq_ignore_ascii_case("content-length"))
             || (new_length.is_some()
                 && ["content-length", "etag", "last-modified", "cache-control"]
                     .iter()
@@ -256,12 +296,28 @@ pub(crate) async fn forward_http_request(
 async fn send_withheld_response(
     client_write: &mut tokio::net::tcp::WriteHalf<'_>,
     metrics: &AtomicMetrics,
+    audit: Option<&ForwardAudit<'_>>,
     id: &serde_json::Value,
     reason: &str,
 ) -> Result<(), ShieldError> {
     metrics
         .http_results_withheld
         .fetch_add(1, Ordering::Relaxed);
+    if let Some(audit) = audit {
+        log_audit(
+            audit.audit_log,
+            metrics,
+            AuditRecord {
+                client_addr: audit.peer_addr,
+                method: audit.method,
+                path: audit.path,
+                decision: "http_result_withheld",
+                rule_id: Some(reason),
+                tool_name: audit.tool_name,
+                session_id: audit.session_id,
+            },
+        );
+    }
     let body = withheld_response(id, reason).to_string();
     send_http_response(client_write, 200, "OK", "application/json", body.as_bytes()).await
 }
@@ -378,25 +434,17 @@ async fn open_upstream(target_url: &Url, request: &ForwardRequest<'_>) -> io::Re
         http_authority(target_url)
     );
     let mut saw_accept = false;
+    let request_conn_tokens = connection_header_tokens(request.headers);
     for line in request.headers {
         let Some((name, _)) = header_field(line) else {
             continue;
         };
-        if matches!(
-            name.to_ascii_lowercase().as_str(),
-            "host"
-                | "connection"
-                | "content-length"
-                | "transfer-encoding"
-                | "keep-alive"
-                | "proxy-connection"
-                | "proxy-authorization"
-                | "te"
-                | "trailer"
-                | "upgrade"
-                | "expect"
-                | "accept-encoding"
-        ) {
+        if is_hop_by_hop_header(name, &request_conn_tokens)
+            || matches!(
+                name.to_ascii_lowercase().as_str(),
+                "host" | "content-length" | "transfer-encoding" | "expect" | "accept-encoding"
+            )
+        {
             continue;
         }
         saw_accept |= name.eq_ignore_ascii_case("accept");

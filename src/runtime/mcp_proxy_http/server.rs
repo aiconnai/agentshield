@@ -1,7 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -9,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use super::audit::{AuditFacts, blocked_facts, forwarded_facts};
 use super::forward::{
-    AuditRecord, ForwardRequest, forward_http_request, log_audit, send_http_response,
+    AuditRecord, ForwardAudit, ForwardRequest, forward_http_request, log_audit, send_http_response,
 };
 use super::response_redaction::plan_request;
 use super::types::{
@@ -18,20 +17,15 @@ use super::types::{
 };
 use crate::error::ShieldError;
 use crate::http_transport::{
-    BODY_TIMEOUT, HEADER_TIMEOUT, HeadReadError, MAX_HTTP_BODY_BYTES, WRITE_TIMEOUT,
-    content_length, header_field, header_values, parse_request_line, read_http_head,
-    serve_connections, validate_http_destination, wants_continue, with_timeout,
+    BODY_TIMEOUT, HEADER_TIMEOUT, HeadReadError, MAX_HTTP_BODY_BYTES, REJECT_DRAIN_FALLBACK_BYTES,
+    WRITE_TIMEOUT, content_length, drain_request_body, header_field, header_values,
+    parse_request_line, read_http_head, serve_connections, validate_http_destination,
+    wants_continue, with_timeout,
 };
 use crate::runtime::mcp_proxy::{ProxyDecision, decide};
 
 /// JSON-RPC 2.0 "Parse error" code.
 const PARSE_ERROR_CODE: i64 = -32700;
-
-/// Fallback byte cap drained when rejecting requests with unknown or oversized framing.
-const REJECT_DRAIN_FALLBACK_BYTES: usize = 64 * 1024;
-
-/// Bounded wait when draining unread client body bytes after half-closing the write side.
-const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Run the MCP HTTP / SSE & Streamable HTTP proxy server.
 pub async fn run_http_sse_proxy(config: HttpSseProxyConfig) -> Result<(), ShieldError> {
@@ -187,6 +181,8 @@ pub(crate) async fn handle_connection(
 
     let raw_content_length = parsed_content_length.unwrap_or(0);
     if raw_content_length > MAX_HTTP_BODY_BYTES as u64 {
+        metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+        audit.log("rejected_payload_too_large");
         let res = send_http_response(
             &mut client_write,
             413,
@@ -292,6 +288,8 @@ pub(crate) async fn handle_connection(
     }
 
     let Ok(expect_continue) = wants_continue(headers) else {
+        metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+        audit.log("rejected_expectation_failed");
         let result = send_http_response(
             &mut client_write,
             417,
@@ -407,6 +405,14 @@ pub(crate) async fn handle_connection(
         }
 
         // Forward to upstream
+        let forward_audit = config.audit_log.is_some().then(|| ForwardAudit {
+            audit_log: &config.audit_log,
+            peer_addr: &peer_addr,
+            method,
+            path,
+            session_id,
+            tool_name: facts.as_ref().and_then(|f| f.tool_name.as_deref()),
+        });
         return forward_http_request(
             &config.target_url,
             ForwardRequest {
@@ -416,6 +422,7 @@ pub(crate) async fn handle_connection(
                 body,
                 session_id,
                 redact_response_id,
+                audit: forward_audit,
             },
             &metrics,
             &sessions,
@@ -438,6 +445,7 @@ pub(crate) async fn handle_connection(
             body: Vec::new(),
             session_id,
             redact_response_id: None,
+            audit: None,
         },
         &metrics,
         &sessions,
@@ -491,21 +499,6 @@ impl RequestAudit<'_> {
             },
         );
     }
-}
-
-/// Drain up to `max_bytes` from `reader` with a short timeout after sending an
-/// error response and half-closing the write side, preventing unread client
-/// body bytes in `SO_RCVBUF` from triggering a TCP `RST` (`ECONNRESET`) on close.
-async fn drain_request_body<R: AsyncReadExt + Unpin>(reader: &mut R, max_bytes: usize) {
-    if max_bytes == 0 {
-        return;
-    }
-    let mut limited = reader.take(max_bytes as u64);
-    let _ = tokio::time::timeout(
-        REJECT_DRAIN_TIMEOUT,
-        tokio::io::copy(&mut limited, &mut tokio::io::sink()),
-    )
-    .await;
 }
 
 /// JSON-RPC 2.0 parse error (`-32700`) returned for a POST body that is not

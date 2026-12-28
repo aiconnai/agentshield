@@ -1544,3 +1544,205 @@ fn audit_failure_is_reported_once_per_outage() {
     assert!(note_audit_outcome(&metrics, path, denied()).is_some());
     assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 4);
 }
+
+#[tokio::test]
+async fn http_result_masked_and_withheld_decisions_are_audited() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+
+    // 1. Masked non-SSE HTTP tool result emits `http_result_masked` without leaking secret.
+    let secret = ["sk-", "audittest1234567890abcdefg"].concat();
+    let masked_body = format!(
+        r#"{{"jsonrpc":"2.0","id":"logs-1","result":{{"content":[{{"type":"text","text":"token {secret}"}}],"isError":false}}}}"#
+    );
+    let masked_wire = json_response(&masked_body, "");
+    let (addr, metrics, _) = spawn_proxy_with_redaction(
+        Vec::new(),
+        Some(audit_path.clone()),
+        selected_tools(),
+        move |stream| async move {
+            let mut stream = BufReader::new(stream);
+            let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            let len = crate::http_transport::content_length(&head.headers)
+                .unwrap()
+                .unwrap();
+            let mut body = vec![0; len as usize];
+            stream.read_exact(&mut body).await.unwrap();
+            stream.write_all(masked_wire.as_bytes()).await.unwrap();
+        },
+    )
+    .await;
+    let resp = send_wire(addr, mcp_post(LOGS_REQUEST).as_bytes()).await;
+    assert!(resp.contains("[REDACTED:openai_api_key]"), "{resp}");
+    assert_eq!(metrics.http_results_masked.load(Ordering::Relaxed), 1);
+
+    // 2. Withheld non-SSE HTTP tool result (-32003) emits `http_result_withheld` with reason.
+    let gzip_wire = json_response(&masked_body, "Content-Encoding: gzip\r\n");
+    let (addr2, metrics2, _) = spawn_proxy_with_redaction(
+        Vec::new(),
+        Some(audit_path.clone()),
+        selected_tools(),
+        move |stream| async move {
+            let mut stream = BufReader::new(stream);
+            let head = read_http_head(&mut stream, 8192, HEADER_TIMEOUT)
+                .await
+                .unwrap();
+            let len = crate::http_transport::content_length(&head.headers)
+                .unwrap()
+                .unwrap();
+            let mut body = vec![0; len as usize];
+            stream.read_exact(&mut body).await.unwrap();
+            stream.write_all(gzip_wire.as_bytes()).await.unwrap();
+        },
+    )
+    .await;
+    let resp2 = send_wire(addr2, mcp_post(LOGS_REQUEST).as_bytes()).await;
+    assert!(resp2.contains("-32003"), "{resp2}");
+    assert_eq!(metrics2.http_results_withheld.load(Ordering::Relaxed), 1);
+
+    let raw = std::fs::read_to_string(&audit_path).unwrap();
+    assert!(!raw.contains(&secret), "raw secret leaked to audit log");
+    let events = audit_events(&audit_path);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["decision"] == "http_result_masked" && e["tool_name"] == "logs.read"),
+        "expected http_result_masked event in {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["decision"] == "http_result_withheld"
+                && e["rule_id"] == "unsupported_http_response"
+                && e["tool_name"] == "logs.read"),
+        "expected http_result_withheld event in {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn suppressed_session_terminate_and_rejected_http_framing_are_audited() {
+    use crate::runtime::mcp_proxy::FailOn;
+
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = upstream.local_addr().unwrap();
+    let upstream_task = tokio::spawn(serve_connections(upstream, |mut stream, _| async move {
+        let mut reader = BufReader::new(&mut stream);
+        let head = read_http_head(&mut reader, 8192, HEADER_TIMEOUT)
+            .await
+            .unwrap();
+        if head.start_line.starts_with("POST ") {
+            let len = crate::http_transport::content_length(&head.headers)
+                .unwrap()
+                .unwrap_or(0);
+            let mut body = vec![0; len as usize];
+            reader.read_exact(&mut body).await.unwrap();
+            let resp = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+            let wire = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                resp.len()
+            );
+            stream.write_all(wire.as_bytes()).await.unwrap();
+        } else {
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        }
+    }));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listen_addr = listener.local_addr().unwrap();
+    let mut cfg = test_config(
+        listen_addr,
+        Url::parse(&format!("http://{upstream_addr}")).unwrap(),
+        Some(audit_path.clone()),
+        vec!["https://allowed.internal".into()],
+    );
+    cfg.policy.tool_overrides = vec![("http.get".into(), FailOn::Never)];
+    let config = Arc::new(cfg);
+    let metrics = Arc::new(AtomicMetrics::new());
+    let sessions = Arc::new(SessionRegistry::new());
+    let metrics_check = Arc::clone(&metrics);
+    let proxy_task = tokio::spawn(serve_connections(listener, move |stream, peer| {
+        let config = Arc::clone(&config);
+        let metrics = Arc::clone(&metrics);
+        let sessions = Arc::clone(&sessions);
+        async move {
+            let _ = handle_connection(stream, peer, config, metrics, sessions, &[]).await;
+        }
+    }));
+
+    // 1. Suppressed rule -> allowed_suppressed
+    let suppressed_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"http.get","arguments":{"url":"http://169.254.169.254/"}}}"#;
+    let resp = post_json_to(listen_addr, suppressed_req).await;
+    assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+
+    // 2. DELETE session termination -> session_terminate
+    let resp = send_wire(
+        listen_addr,
+        b"DELETE /mcp HTTP/1.1\r\nHost: localhost\r\nMcp-Session-Id: sess-term-1\r\n\r\n",
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 204 No Content"), "{resp}");
+
+    // 3. Disallowed Origin -> 403 + rejected_origin
+    let resp = send_wire(
+        listen_addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{resp}");
+
+    // 4. Oversized body -> 413 + rejected_payload_too_large
+    let resp = send_wire(
+        listen_addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20000000\r\n\r\n",
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 413 Payload Too Large"), "{resp}");
+
+    // 5. Unsupported Expect -> 417 + rejected_expectation_failed
+    let resp = send_wire(
+        listen_addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nExpect: 999-custom\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    .await;
+    assert!(
+        resp.starts_with("HTTP/1.1 417 Expectation Failed"),
+        "{resp}"
+    );
+
+    assert_eq!(metrics_check.blocked_requests.load(Ordering::Relaxed), 3);
+
+    let events = audit_events(&audit_path);
+    assert!(
+        events.iter().any(|e| e["decision"] == "allowed_suppressed"
+            && e["rule_id"] == "AGENTSHIELD-RUNTIME-METADATA-SSRF"
+            && e["tool_name"] == "http.get"),
+        "expected allowed_suppressed in {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["decision"] == "session_terminate" && e["session_id"] == "sess-term-1"),
+        "expected session_terminate in {events:?}"
+    );
+    for decision in [
+        "rejected_origin",
+        "rejected_payload_too_large",
+        "rejected_expectation_failed",
+    ] {
+        assert!(
+            events.iter().any(|e| e["decision"] == decision),
+            "expected {decision} in {events:?}"
+        );
+    }
+
+    proxy_task.abort();
+    upstream_task.abort();
+}

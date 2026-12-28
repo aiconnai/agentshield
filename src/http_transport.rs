@@ -19,6 +19,10 @@ pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const MAX_CONNECTIONS: usize = 64;
+/// Fallback byte cap drained when rejecting requests with unknown or oversized framing.
+pub(crate) const REJECT_DRAIN_FALLBACK_BYTES: usize = 64 * 1024;
+/// Bounded wait when draining unread client body bytes after half-closing the write side.
+pub(crate) const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_DNS_QUERIES: usize = 16;
 static ACTIVE_DNS_QUERIES: AtomicUsize = AtomicUsize::new(0);
 
@@ -251,12 +255,70 @@ pub(crate) fn header_values<'a>(
     })
 }
 
+/// Header field names nominated as hop-by-hop via `Connection:` (RFC 9110 §7.6.1).
+///
+/// Message-framing headers (`Content-Length`, `Transfer-Encoding`) are excluded
+/// so a peer cannot desynchronize framing by listing them in `Connection:`.
+pub(crate) fn connection_header_tokens(headers: &[String]) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for value in header_values(headers, "connection") {
+        for raw in value.split(',') {
+            let token = raw.trim_matches([' ', '\t']);
+            if token.is_empty()
+                || token.eq_ignore_ascii_case("content-length")
+                || token.eq_ignore_ascii_case("transfer-encoding")
+            {
+                continue;
+            }
+            if !tokens
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(token))
+            {
+                tokens.push(token.to_ascii_lowercase());
+            }
+        }
+    }
+    tokens
+}
+
+/// Whether `name` is an RFC 9110 hop-by-hop header (excluding `Transfer-Encoding`,
+/// which callers validate and forward/reject explicitly) or named in `Connection:`.
+pub(crate) fn is_hop_by_hop_header(name: &str, connection_tokens: &[String]) -> bool {
+    name.eq_ignore_ascii_case("connection")
+        || name.eq_ignore_ascii_case("keep-alive")
+        || name.eq_ignore_ascii_case("proxy-authenticate")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("proxy-connection")
+        || name.eq_ignore_ascii_case("te")
+        || name.eq_ignore_ascii_case("trailer")
+        || name.eq_ignore_ascii_case("upgrade")
+        || connection_tokens
+            .iter()
+            .any(|token| name.eq_ignore_ascii_case(token))
+}
+
+/// Drain up to `max_bytes` from `reader` with a short timeout after sending an
+/// error response and half-closing the write side, preventing unread client
+/// body bytes in `SO_RCVBUF` from triggering a TCP `RST` (`ECONNRESET`) on close.
+pub(crate) async fn drain_request_body<R: AsyncReadExt + Unpin>(reader: &mut R, max_bytes: usize) {
+    if max_bytes == 0 {
+        return;
+    }
+    let mut limited = reader.take(max_bytes as u64);
+    let _ = tokio::time::timeout(
+        REJECT_DRAIN_TIMEOUT,
+        tokio::io::copy(&mut limited, &mut tokio::io::sink()),
+    )
+    .await;
+}
+
 /// Consume bounded informational responses and return the final response head.
 pub(crate) async fn read_final_response<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     max_bytes: usize,
+    timeout: Duration,
 ) -> Result<(HttpHead, u16), HeadReadError> {
-    tokio::time::timeout(HEADER_TIMEOUT, async {
+    tokio::time::timeout(timeout, async {
         for _ in 0..=4 {
             let head = read_head(reader, max_bytes).await?;
             let (version, rest) = head

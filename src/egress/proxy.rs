@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -21,9 +22,10 @@ use tokio::net::{TcpListener, TcpStream};
 use super::policy::{EgressPolicy, normalize_host};
 use crate::http_transport::{
     BODY_TIMEOUT, CONNECT_TIMEOUT, HEADER_TIMEOUT, HeadReadError, HttpHead, MAX_HTTP_BODY_BYTES,
-    WRITE_TIMEOUT, content_length, copy_body, header_field, header_values, parse_request_line,
-    read_final_response, read_http_head, relay_response_body, resolve_upstream_host,
-    serve_connections, wants_continue, with_timeout,
+    REJECT_DRAIN_FALLBACK_BYTES, WRITE_TIMEOUT, connection_header_tokens, content_length,
+    copy_body, drain_request_body, header_field, header_values, is_hop_by_hop_header,
+    parse_request_line, read_final_response, read_http_head, relay_response_body,
+    resolve_upstream_host, serve_connections, wants_continue, with_timeout,
 };
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
@@ -145,7 +147,9 @@ pub struct EgressProxy {
     policy: EgressPolicy,
     rate_tracker: Arc<Mutex<HashMap<String, RateWindow>>>,
     audit_writer: Option<Arc<Mutex<std::fs::File>>>,
+    audit_degraded: Arc<AtomicBool>,
     log_allowed: bool,
+    upstream_header_timeout: Duration,
 }
 
 impl EgressProxy {
@@ -172,8 +176,16 @@ impl EgressProxy {
             policy,
             rate_tracker: Arc::new(Mutex::new(HashMap::new())),
             audit_writer,
+            audit_degraded: Arc::new(AtomicBool::new(false)),
             log_allowed,
+            upstream_header_timeout: HEADER_TIMEOUT,
         })
+    }
+
+    #[cfg(test)]
+    fn with_upstream_header_timeout(mut self, timeout: Duration) -> Self {
+        self.upstream_header_timeout = timeout;
+        self
     }
 
     /// Bind to a random local port and return `(listener, addr)`.
@@ -210,32 +222,34 @@ impl EgressProxy {
                     }
                     _ => BAD_REQUEST,
                 };
-                send_proxy_response(&mut client, response).await;
+                send_error_and_drain(&mut client, response, REJECT_DRAIN_FALLBACK_BYTES).await;
                 return;
             }
         };
 
         if head.headers.iter().any(|line| header_field(line).is_none()) {
-            send_proxy_response(&mut client, BAD_REQUEST).await;
+            send_error_and_drain(&mut client, BAD_REQUEST, REJECT_DRAIN_FALLBACK_BYTES).await;
             return;
         }
 
         let Some((method, target, _)) = parse_request_line(&head.start_line) else {
-            send_proxy_response(&mut client, BAD_REQUEST).await;
+            send_error_and_drain(&mut client, BAD_REQUEST, REJECT_DRAIN_FALLBACK_BYTES).await;
             return;
         };
         if method == "CONNECT" {
             if let Some((host, port)) = parse_host_port(target, 443) {
                 self.handle_connect(client, host, port).await;
             } else {
-                send_proxy_response(&mut client, BAD_REQUEST).await;
+                send_error_and_drain(&mut client, BAD_REQUEST, REJECT_DRAIN_FALLBACK_BYTES).await;
             }
             return;
         }
 
         match PlainRequest::parse(&head) {
             Ok(request) => self.handle_http_forward(client, request).await,
-            Err(response) => send_proxy_response(&mut client, response).await,
+            Err(response) => {
+                send_error_and_drain(&mut client, response, REJECT_DRAIN_FALLBACK_BYTES).await;
+            }
         }
     }
 
@@ -277,7 +291,9 @@ impl EgressProxy {
             expect_continue,
             is_head,
         } = request;
+        let drain_bytes = body_len.min(REJECT_DRAIN_FALLBACK_BYTES as u64) as usize;
         let Some((addrs, decision)) = self.authorize(&mut client, &host, port).await else {
+            drain_request_body(&mut client, drain_bytes).await;
             return;
         };
         let mut upstream = match with_timeout(CONNECT_TIMEOUT, TcpStream::connect(&addrs[..])).await
@@ -286,6 +302,7 @@ impl EgressProxy {
             Err(_) => {
                 self.send_bad_gateway(&mut client, &host, port, &decision, "connect_failed")
                     .await;
+                drain_request_body(&mut client, drain_bytes).await;
                 return;
             }
         };
@@ -296,6 +313,7 @@ impl EgressProxy {
         {
             self.send_bad_gateway(&mut client, &host, port, &decision, "connect_failed")
                 .await;
+            drain_request_body(&mut client, drain_bytes).await;
             return;
         }
         if expect_continue
@@ -331,7 +349,13 @@ impl EgressProxy {
             return;
         }
 
-        let (response, status) = match read_final_response(&mut upstream, MAX_HEADER_BYTES).await {
+        let (response, status) = match read_final_response(
+            &mut upstream,
+            MAX_HEADER_BYTES,
+            self.upstream_header_timeout,
+        )
+        .await
+        {
             Ok(response) => response,
             Err(HeadReadError::Timeout) => {
                 self.write_audit(&host, port, &decision, "upstream_timeout", 504)
@@ -380,13 +404,10 @@ impl EgressProxy {
 
         self.write_audit(&host, port, &decision, "connected", 200)
             .await;
+        let response_conn_tokens = connection_header_tokens(&response.headers);
         let mut outgoing = response.start_line;
         outgoing.push_str("\r\n");
-        append_http_headers(
-            &mut outgoing,
-            &response.headers,
-            &["connection", "keep-alive"],
-        );
+        append_http_headers(&mut outgoing, &response.headers, &response_conn_tokens, &[]);
         outgoing.push_str("Connection: close\r\n\r\n");
         if with_timeout(WRITE_TIMEOUT, client.write_all(outgoing.as_bytes()))
             .await
@@ -568,15 +589,30 @@ impl EgressProxy {
 
         if let Ok(line) = serde_json::to_string(&entry) {
             let writer = Arc::clone(writer);
+            let degraded = Arc::clone(&self.audit_degraded);
             let _ = tokio::task::spawn_blocking(move || {
                 let mut file = writer.lock();
-                if let Err(e) = writeln!(file, "{}", line) {
-                    eprintln!("agentshield egress audit log write failed: {e}");
+                let outcome = writeln!(file, "{}", line).and_then(|()| file.flush());
+                if let Some(message) = note_egress_audit_outcome(&degraded, outcome) {
+                    eprintln!("{message}");
                 }
-                let _ = file.flush();
             })
             .await;
         }
+    }
+}
+
+fn note_egress_audit_outcome(degraded: &AtomicBool, result: std::io::Result<()>) -> Option<String> {
+    match result {
+        Ok(()) => degraded
+            .swap(false, Ordering::Relaxed)
+            .then(|| "agentshield: egress audit log is writable again".to_owned()),
+        Err(err) => (!degraded.swap(true, Ordering::Relaxed)).then(|| {
+            format!(
+                "agentshield: warning: egress audit log write failed: {err}; \
+                 traffic enforcement continues and further failures are not repeated until it recovers"
+            )
+        }),
     }
 }
 
@@ -633,6 +669,15 @@ async fn send_proxy_response(client: &mut BufReader<TcpStream>, response: &str) 
     .await;
 }
 
+async fn send_error_and_drain(
+    client: &mut BufReader<TcpStream>,
+    response: &str,
+    drain_bytes: usize,
+) {
+    send_proxy_response(client, response).await;
+    drain_request_body(client, drain_bytes).await;
+}
+
 struct PlainRequest {
     host: String,
     port: u16,
@@ -651,21 +696,15 @@ impl PlainRequest {
         let expect_continue = wants_continue(&head.headers).map_err(|()| {
             "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         })?;
+        let conn_tokens = connection_header_tokens(&head.headers);
 
         let mut outgoing =
             format!("{method} {path} {version}\r\nHost: {authority}\r\nConnection: close\r\n");
         append_http_headers(
             &mut outgoing,
             &head.headers,
-            &[
-                "host",
-                "connection",
-                "proxy-connection",
-                "proxy-authorization",
-                "keep-alive",
-                "expect",
-                "content-length",
-            ],
+            &conn_tokens,
+            &["host", "expect", "content-length"],
         );
         if body_len > 0
             || header_values(&head.headers, "content-length")
@@ -704,12 +743,19 @@ fn validate_plain_http_framing(headers: &[String]) -> Result<u64, &'static str> 
     Ok(length)
 }
 
-fn append_http_headers(out: &mut String, headers: &[String], skip: &[&str]) {
+fn append_http_headers(
+    out: &mut String,
+    headers: &[String],
+    connection_tokens: &[String],
+    extra_skip: &[&str],
+) {
     for line in headers {
         let Some((name, _)) = header_field(line) else {
             continue;
         };
-        if skip.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+        if is_hop_by_hop_header(name, connection_tokens)
+            || extra_skip.iter().any(|s| name.eq_ignore_ascii_case(s))
+        {
             continue;
         }
         out.push_str(line);
