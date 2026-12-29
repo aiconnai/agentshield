@@ -1,6 +1,14 @@
 use std::path::PathBuf;
 
-use agentshield::rules::RuleEngine;
+use agentshield::rules::{RuleEngine, RuleMetadata};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct RuleMetadataJson<'a> {
+    #[serde(flatten)]
+    rule: &'a RuleMetadata,
+    autofixable: bool,
+}
 
 pub(super) fn cmd_list_rules(
     format_str: String,
@@ -14,7 +22,14 @@ pub(super) fn cmd_list_rules(
 
     match format_str.as_str() {
         "json" => {
-            let json = serde_json::to_string_pretty(&rules)?;
+            let enriched: Vec<RuleMetadataJson<'_>> = rules
+                .iter()
+                .map(|rule| RuleMetadataJson {
+                    rule,
+                    autofixable: rule.is_autofixable(),
+                })
+                .collect();
+            let json = serde_json::to_string_pretty(&enriched)?;
             println!("{}", json);
         }
         _ => {

@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-use agentshield::ScanOptions;
 use agentshield::config::{Config, ScanPathFilterSummary};
 use agentshield::doctor::DoctorReport;
+use agentshield::egress::policy::EgressPolicy;
 use agentshield::output::OutputFormat;
 use agentshield::rules::Severity;
 use agentshield::ux::{CiInstallOptions, ExplainOptions};
+use agentshield::{ScanOptions, ScanRequest};
 
 pub(super) struct CiInstallRequest {
     pub output: PathBuf,
@@ -70,8 +71,13 @@ pub(super) fn cmd_quickstart(
         include: policy.config.scan.include.clone(),
         exclude: policy.config.scan.exclude.clone(),
     };
-    match agentshield::scan_with_resolved_policy_details(&path, &options, policy, &[], &[]) {
-        Ok((report, coverage)) => {
+    match ScanRequest::new(&path)
+        .options(options)
+        .resolved_policy(policy)
+        .run()
+    {
+        Ok(outcome) => {
+            let (report, coverage) = outcome.into_parts();
             let rendered = agentshield::ux::render_explain_with_coverage(
                 &report,
                 &ExplainOptions { ignore_tests },
@@ -156,16 +162,21 @@ pub(super) fn cmd_doctor(
     Ok(0)
 }
 
-pub(super) fn cmd_init(force: bool) -> Result<i32, agentshield::error::ShieldError> {
-    let path = PathBuf::from(".agentshield.toml");
+pub(super) fn cmd_init(force: bool, egress: bool) -> Result<i32, agentshield::error::ShieldError> {
+    let (filename, contents) = if egress {
+        ("agentshield.egress.toml", EgressPolicy::starter_toml())
+    } else {
+        (".agentshield.toml", Config::starter_toml())
+    };
+    let path = PathBuf::from(filename);
 
     if path.exists() && !force {
-        eprintln!(".agentshield.toml already exists. Use --force to overwrite.");
+        eprintln!("{filename} already exists. Use --force to overwrite.");
         return Ok(1);
     }
 
-    std::fs::write(&path, Config::starter_toml())?;
-    println!("Created .agentshield.toml");
+    std::fs::write(&path, contents)?;
+    println!("Created {filename}");
 
     Ok(0)
 }

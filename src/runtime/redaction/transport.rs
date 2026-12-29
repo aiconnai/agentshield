@@ -4,9 +4,10 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::de::IgnoredAny;
 
+use super::RedactionKind;
+use super::engine::redact_text_cow;
 use super::patterns::TRANSPORT_SECRET_KEY;
 use super::types::replacement_for_key_redacted_value;
-use super::{RedactionKind, redact_text};
 
 // Only used after serde has validated the line. Work on original token spans
 // so replacing one string cannot round numeric IDs, reorder keys, collapse
@@ -44,8 +45,8 @@ pub(crate) fn redact_transport_line(line: &str) -> (Cow<'_, str>, usize) {
     if !line.trim_start().starts_with(['{', '[', '"'])
         || serde_json::from_str::<IgnoredAny>(line).is_err()
     {
-        let report = redact_text(line);
-        return (Cow::Owned(report.redacted_text), report.redactions.len());
+        let (redacted, redactions) = redact_text_cow(line);
+        return (redacted, redactions.len());
     }
 
     let mut output = String::new();
@@ -61,12 +62,12 @@ pub(crate) fn redact_transport_line(line: &str) -> (Cow<'_, str>, usize) {
             continue;
         } else if let Ok(text) = decode_string(raw) {
             next_secret = scalar_secret_kind(&text, &line[token.end()..]);
-            let report = redact_text(&text);
-            if report.redactions.is_empty() {
+            let (redacted, redactions) = redact_text_cow(&text);
+            if redactions.is_empty() {
                 continue;
             }
-            count += report.redactions.len();
-            report.redacted_text
+            count += redactions.len();
+            redacted.into_owned()
         } else {
             // IgnoredAny can skip an unpaired UTF-16 surrogate. Never
             // fall back to inspecting the escaped spelling in that case.
@@ -142,6 +143,8 @@ mod tests {
         let line =
             r#"  {"id":"\u0061","result":{"token":{"type":"string"},"text":"a\\b\nc","n":1.00}} "#;
         assert!(matches!(redact_transport_line(line), (Cow::Borrowed(s), 0) if s == line));
+        let plain = "ordinary status line without secrets\n";
+        assert!(matches!(redact_transport_line(plain), (Cow::Borrowed(s), 0) if s == plain));
     }
 
     #[test]

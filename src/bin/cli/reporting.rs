@@ -2,17 +2,23 @@ use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use agentshield::ScanOptions;
 use agentshield::config::Config;
 use agentshield::config::trust::TARGET_CONFIG_FILE;
 use agentshield::output::OutputFormat;
+use agentshield::{ScanOptions, ScanRequest};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
+
+use crate::ConsoleJsonFormat;
 
 pub(super) fn cmd_suppress(
     fingerprint: String,
     reason: String,
     expires: Option<String>,
     config: Option<PathBuf>,
+    scan_root: Option<PathBuf>,
+    rules_dir: Option<PathBuf>,
+    ignore_tests: bool,
 ) -> Result<i32, agentshield::error::ShieldError> {
     if reason.trim().is_empty() {
         eprintln!("Error: --reason must be a non-empty string");
@@ -31,7 +37,8 @@ pub(super) fn cmd_suppress(
 
     let explicit_config = config.is_some();
     let config_path = config.unwrap_or_else(|| PathBuf::from(TARGET_CONFIG_FILE));
-    let workspace = config_workspace(&config_path);
+    let legacy_root = scan_root.is_none();
+    let workspace = scan_root.unwrap_or_else(|| config_workspace(&config_path));
     let toml_content = match std::fs::read_to_string(&config_path) {
         Ok(content) => Some(content),
         Err(error) if !explicit_config && error.kind() == io::ErrorKind::NotFound => None,
@@ -46,11 +53,10 @@ pub(super) fn cmd_suppress(
         config_path: explicit_config.then(|| config_path.clone()),
         format: OutputFormat::Console,
         fail_on_override: None,
-        ignore_tests: false,
-        custom_rules_dir: None,
-        // The workspace is derived from the config file the user is editing,
-        // so its rules directory belongs to the same (trusted) project.
-        trust_target_config: true,
+        ignore_tests,
+        custom_rules_dir: rules_dir,
+        // An explicit scan root need not belong to the configuration being edited.
+        trust_target_config: legacy_root,
     };
     let policy = agentshield::resolve_scan_policy(&workspace, &options)?;
     if policy
@@ -64,9 +70,12 @@ pub(super) fn cmd_suppress(
         return Ok(0);
     }
 
-    let (report, _) =
-        agentshield::scan_with_resolved_policy(&workspace, &options, policy, &[], &[])?;
-    let matches = report
+    let outcome = ScanRequest::new(&workspace)
+        .options(options)
+        .resolved_policy(policy)
+        .run()?;
+    let matches = outcome
+        .report
         .finding_fingerprints()
         .iter()
         .any(|candidate| candidate == &fingerprint);
@@ -198,14 +207,67 @@ fn display_prefix(value: &str, chars: usize) -> &str {
         .map_or(value, |(end, _)| &value[..end])
 }
 
+#[derive(Serialize)]
+struct SuppressionsJsonReport<'a> {
+    schema_version: &'static str,
+    total: usize,
+    active: usize,
+    expired: usize,
+    suppressions: Vec<SuppressionJsonEntry<'a>>,
+}
+
+#[derive(Serialize)]
+struct SuppressionJsonEntry<'a> {
+    fingerprint: &'a str,
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<&'a str>,
+    status: &'static str,
+}
+
 pub(super) fn cmd_list_suppressions(
     config: Option<PathBuf>,
+    format: ConsoleJsonFormat,
 ) -> Result<i32, agentshield::error::ShieldError> {
     let cfg = match config {
         Some(path) => Config::load_required(&path)?,
         None => Config::load(Path::new(TARGET_CONFIG_FILE))?,
     };
     let suppressions = &cfg.policy.suppressions;
+
+    if format == ConsoleJsonFormat::Json {
+        let mut active = 0usize;
+        let mut expired = 0usize;
+        let entries: Vec<SuppressionJsonEntry<'_>> = suppressions
+            .iter()
+            .map(|s| {
+                let is_expired = s.is_expired();
+                if is_expired {
+                    expired += 1;
+                } else {
+                    active += 1;
+                }
+                SuppressionJsonEntry {
+                    fingerprint: s.fingerprint.as_str(),
+                    reason: s.reason.as_str(),
+                    expires: s.expires.as_deref(),
+                    created_at: s.created_at.as_deref(),
+                    status: if is_expired { "expired" } else { "active" },
+                }
+            })
+            .collect();
+        let report = SuppressionsJsonReport {
+            schema_version: "suppressions-v1",
+            total: entries.len(),
+            active,
+            expired,
+            suppressions: entries,
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(0);
+    }
 
     if suppressions.is_empty() {
         println!("No suppressions configured.");
@@ -242,6 +304,7 @@ pub(super) struct CertifyArgs {
     pub(super) sign_key: Option<PathBuf>,
     pub(super) output: Option<PathBuf>,
     pub(super) config: Option<PathBuf>,
+    pub(super) rules_dir: Option<PathBuf>,
     pub(super) ignore_tests: bool,
     pub(super) trust_target_config: bool,
 }
@@ -250,14 +313,52 @@ pub(super) struct VerifyArgs {
     pub(super) envelope: PathBuf,
     pub(super) trusted_keys: Vec<String>,
     pub(super) source: Option<PathBuf>,
+    pub(super) format: ConsoleJsonFormat,
     pub(super) config: Option<PathBuf>,
+    pub(super) rules_dir: Option<PathBuf>,
     pub(super) ignore_tests: bool,
     pub(super) trust_target_config: bool,
+}
+
+#[derive(Serialize)]
+struct VerifyJsonSubject<'a> {
+    name: &'a str,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct VerifyJsonScanner<'a> {
+    name: &'a str,
+    version: &'a str,
+}
+
+#[derive(Serialize)]
+struct VerifyJsonSuccess<'a> {
+    schema_version: &'static str,
+    verified: bool,
+    version: &'static str,
+    legacy: bool,
+    subject: VerifyJsonSubject<'a>,
+    source_verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    scanner: VerifyJsonScanner<'a>,
+    finding_count: usize,
+    suppression_count: usize,
+    scanned_at: &'a str,
+}
+
+#[derive(Serialize)]
+struct VerifyJsonFailure<'a> {
+    schema_version: &'static str,
+    verified: bool,
+    error: &'a str,
 }
 
 fn scan_for_attestation(
     path: &Path,
     config: Option<PathBuf>,
+    rules_dir: Option<PathBuf>,
     ignore_tests: bool,
     trust_target_config: bool,
     action: &str,
@@ -273,7 +374,7 @@ fn scan_for_attestation(
         format: OutputFormat::Console,
         fail_on_override: None,
         ignore_tests,
-        custom_rules_dir: None,
+        custom_rules_dir: rules_dir,
         trust_target_config,
     };
 
@@ -284,8 +385,11 @@ fn scan_for_attestation(
         eprintln!("{notice}");
     }
     let suppressions = policy.config.policy.suppressions.clone();
-    let (report, coverage) =
-        agentshield::scan_with_resolved_policy_details(path, &options, policy, &[], &[])?;
+    let outcome = ScanRequest::new(path)
+        .options(options)
+        .resolved_policy(policy)
+        .run()?;
+    let (report, coverage) = outcome.into_parts();
     let mut gaps = coverage.gaps();
     if let Some(first) = gaps.next() {
         return Err(agentshield::error::ShieldError::Output(format!(
@@ -307,12 +411,19 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
         sign_key,
         output,
         config,
+        rules_dir,
         ignore_tests,
         trust_target_config,
     } = args;
 
-    let (report, suppressions) =
-        scan_for_attestation(&path, config, ignore_tests, trust_target_config, "certify")?;
+    let (report, suppressions) = scan_for_attestation(
+        &path,
+        config,
+        rules_dir,
+        ignore_tests,
+        trust_target_config,
+        "certify",
+    )?;
 
     let payload = build_attestation_with_fingerprints(
         &report.scan_root,
@@ -357,9 +468,21 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
 }
 
 pub(super) fn cmd_verify(args: VerifyArgs) -> Result<i32, agentshield::error::ShieldError> {
+    let format = args.format;
     match verify_attestation(args) {
         Ok(code) => Ok(code),
         Err(error) => {
+            if format == ConsoleJsonFormat::Json
+                && matches!(error, agentshield::error::VerificationError::Failed(_))
+            {
+                let message = error.to_string();
+                let failure = VerifyJsonFailure {
+                    schema_version: "verify-v1",
+                    verified: false,
+                    error: &message,
+                };
+                println!("{}", serde_json::to_string_pretty(&failure)?);
+            }
             eprintln!("Error: {error}");
             Ok(error.exit_code())
         }
@@ -378,7 +501,9 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
         envelope: envelope_path,
         trusted_keys,
         source,
+        format,
         config,
+        rules_dir,
         ignore_tests,
         trust_target_config,
     } = args;
@@ -463,6 +588,7 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
         let (report, _) = scan_for_attestation(
             source_dir,
             config,
+            rules_dir,
             ignore_tests,
             trust_target_config,
             "verify",
@@ -483,6 +609,34 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
         eprintln!(
             "Warning: verified legacy v1 attestation (non-standard PAE / non-content-bound subject); re-run 'agentshield certify' to produce a v2 attestation."
         );
+    }
+
+    if format == ConsoleJsonFormat::Json {
+        let report = VerifyJsonSuccess {
+            schema_version: "verify-v1",
+            verified: true,
+            version: if is_legacy { "v1_legacy" } else { "v2" },
+            legacy: is_legacy,
+            subject: VerifyJsonSubject {
+                name: &attested_subject.name,
+                sha256: attested_digest.to_ascii_lowercase(),
+            },
+            source_verified: source.is_some(),
+            source: source.as_ref().map(|dir| dir.display().to_string()),
+            scanner: VerifyJsonScanner {
+                name: &payload.predicate.scanner.name,
+                version: &payload.predicate.scanner.version,
+            },
+            finding_count: payload.predicate.findings.len(),
+            suppression_count: payload.predicate.suppressions.len(),
+            scanned_at: &payload.predicate.scanned_at,
+        };
+        let rendered = serde_json::to_string_pretty(&report).map_err(ShieldError::from)?;
+        println!("{rendered}");
+        return Ok(0);
+    }
+
+    if is_legacy {
         println!("Verified DSSE attestation (legacy v1 — signature only)");
     } else {
         println!("Verified DSSE attestation (v2)");

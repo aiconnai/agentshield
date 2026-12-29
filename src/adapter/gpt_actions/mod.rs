@@ -11,13 +11,15 @@ pub mod openapi;
 use std::path::Path;
 
 use crate::config::ScanPathFilter;
+use crate::coverage::ParserOutcome;
 use crate::error::Result;
 use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
 
-use super::walk::{CheckedDir, DetectionRoot};
+use super::walk::{CheckedDir, DetectionRoot, record_unanalyzed_code, source_walker_for};
+use super::workspace::WorkspaceSnapshot;
 
 pub(crate) use endpoints::{extract_openai_tools_json, extract_path_tools, extract_server_urls};
 use openapi::{
@@ -92,24 +94,71 @@ impl super::Adapter for GptActionsAdapter {
 
     fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
         let directory = CheckedDir::open(root)?;
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "gpt-actions".into());
-
-        let mut tools: Vec<ToolSurface> = Vec::new();
-        let mut execution = ExecutionSurface::default();
-
         let source_files = collect_spec_source_files(&directory, filter);
+        for entry in source_walker_for(&directory, directory.path(), filter) {
+            record_unanalyzed_code(filter.coverage(), entry.path(), "GPT Actions");
+        }
+        let dependencies = super::mcp::parse_dependencies(root, filter);
+        let provenance = super::mcp::parse_provenance(root, filter);
+        Ok(vec![assemble_gpt_actions_target(
+            root,
+            source_files,
+            dependencies,
+            provenance,
+            filter,
+        )])
+    }
+}
 
-        // Find the OpenAPI spec (prefer openapi.json, then others) from already-collected source files
-        let spec_file = OPENAPI_FILENAMES.iter().find_map(|filename| {
-            let candidate = root.join(filename);
-            source_files.iter().find(|sf| sf.path == candidate)
-        });
+impl GptActionsAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        let source_files = collect_spec_source_files(workspace.root(), filter);
+        for path in workspace.entries(filter) {
+            record_unanalyzed_code(filter.coverage(), path, "GPT Actions");
+        }
+        let dependencies =
+            super::mcp::dependencies::parse_dependency_surface(root, filter, workspace);
+        let provenance =
+            super::mcp::provenance::parse_provenance_with_inventory(root, filter, workspace);
+        Ok(vec![assemble_gpt_actions_target(
+            root,
+            source_files,
+            dependencies,
+            provenance,
+            filter,
+        )])
+    }
+}
 
-        if let Some(sf) = spec_file {
-            if let Ok(spec) = parse_openapi_content(&sf.path, &sf.content) {
+fn assemble_gpt_actions_target(
+    root: &Path,
+    source_files: Vec<SourceFile>,
+    dependencies: DependencySurface,
+    provenance: ProvenanceSurface,
+    filter: &ScanPathFilter,
+) -> ScanTarget {
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "gpt-actions".into());
+
+    let mut tools: Vec<ToolSurface> = Vec::new();
+    let mut execution = ExecutionSurface::default();
+
+    // Find the OpenAPI spec (prefer openapi.json, then others) from already-collected source files
+    let spec_file = OPENAPI_FILENAMES.iter().find_map(|filename| {
+        let candidate = root.join(filename);
+        source_files.iter().find(|sf| sf.path == candidate)
+    });
+
+    if let Some(sf) = spec_file {
+        match parse_openapi_content(&sf.path, &sf.content) {
+            Ok(spec) => {
                 // Extract server URLs as network operations
                 extract_server_urls(&spec, &sf.path, &mut execution);
 
@@ -119,34 +168,47 @@ impl super::Adapter for GptActionsAdapter {
                 // Extract security schemes
                 auth::extract_security_schemes(&spec, &sf.path, &mut execution);
             }
-        }
-
-        // Extract OpenAI function/tool definitions from already-collected source files
-        for filename in OPENAI_TOOL_FILENAMES {
-            let tool_path = root.join(filename);
-            if let Some(sf) = source_files.iter().find(|sf| sf.path == tool_path) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sf.content) {
-                    extract_openai_tools_json(&val, &sf.path, &mut tools);
-                } else if let Ok(val) = serde_saphyr::from_str::<serde_json::Value>(&sf.content) {
-                    extract_openai_tools_json(&val, &sf.path, &mut tools);
-                }
+            Err(error) => {
+                filter.coverage().record_parser(
+                    &sf.path,
+                    "OpenAPI",
+                    ParserOutcome::Failed,
+                    Some(format!("invalid OpenAPI spec: {error}")),
+                );
             }
         }
-        let dependencies = super::mcp::parse_dependencies(root, filter);
-        let provenance = super::mcp::parse_provenance(root, filter);
-        let data = build_data_surface(&tools, &execution);
+    }
 
-        Ok(vec![ScanTarget {
-            name,
-            framework: Framework::GptActions,
-            root_path: root.to_path_buf(),
-            tools,
-            execution,
-            data,
-            dependencies,
-            provenance,
-            source_files,
-        }])
+    // Extract OpenAI function/tool definitions from already-collected source files
+    for filename in OPENAI_TOOL_FILENAMES {
+        let tool_path = root.join(filename);
+        if let Some(sf) = source_files.iter().find(|sf| sf.path == tool_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sf.content) {
+                extract_openai_tools_json(&val, &sf.path, &mut tools);
+            } else if let Ok(val) = serde_saphyr::from_str::<serde_json::Value>(&sf.content) {
+                extract_openai_tools_json(&val, &sf.path, &mut tools);
+            } else {
+                filter.coverage().record_parser(
+                    &sf.path,
+                    "JSON",
+                    ParserOutcome::Failed,
+                    Some("failed to parse OpenAI tool definition manifest".into()),
+                );
+            }
+        }
+    }
+    let data = build_data_surface(&tools, &execution);
+
+    ScanTarget {
+        name,
+        framework: Framework::GptActions,
+        root_path: root.to_path_buf(),
+        tools,
+        execution,
+        data,
+        dependencies,
+        provenance,
+        source_files,
     }
 }
 

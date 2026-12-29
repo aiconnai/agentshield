@@ -20,6 +20,7 @@ use crate::ir::*;
 use super::walk::{
     CheckedDir, DetectionRoot, read_source_file, record_unanalyzed_code, source_walker_for,
 };
+use super::workspace::WorkspaceSnapshot;
 
 /// Cursor Rules adapter.
 ///
@@ -111,6 +112,83 @@ impl super::Adapter for CursorRulesAdapter {
 
         let dependencies = super::mcp::parse_dependencies(root, filter);
         let provenance = super::mcp::parse_provenance(root, filter);
+        let data = build_data_surface(&tools, &execution);
+
+        Ok(vec![ScanTarget {
+            name,
+            framework: Framework::CursorRules,
+            root_path: root.to_path_buf(),
+            tools,
+            execution,
+            data,
+            dependencies,
+            provenance,
+            source_files,
+        }])
+    }
+}
+
+impl CursorRulesAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "cursor-project".into());
+
+        let mut tools: Vec<ToolSurface> = Vec::new();
+        let mut execution = ExecutionSurface::default();
+        let mut source_files: Vec<SourceFile> = Vec::new();
+
+        let cursorrules_path = root.join(".cursorrules");
+        if filter.allows_path(root, &cursorrules_path)
+            && let Some(sf) = workspace.read_source_cached(
+                &cursorrules_path,
+                Language::Markdown,
+                filter.coverage(),
+                true,
+            )
+        {
+            source_files.push(sf);
+        }
+
+        let mcp_json_path = root.join(".cursor").join("mcp.json");
+        if filter.allows_path(root, &mcp_json_path)
+            && let Some(sf) = workspace.read_source_cached(
+                &mcp_json_path,
+                Language::Json,
+                filter.coverage(),
+                true,
+            )
+        {
+            match serde_json::from_str::<serde_json::Value>(&sf.content) {
+                Ok(value) => {
+                    parse_mcp_servers(&value, &mcp_json_path, &mut tools, &mut execution);
+                }
+                Err(error) => {
+                    filter.coverage().record_parser(
+                        &mcp_json_path,
+                        "JSON",
+                        ParserOutcome::Failed,
+                        Some(format!("invalid JSON: {error}")),
+                    );
+                }
+            }
+            source_files.push(sf);
+        }
+
+        for path in workspace.entries(filter) {
+            record_unanalyzed_code(filter.coverage(), path, "Cursor Rules");
+        }
+
+        let dependencies =
+            super::mcp::dependencies::parse_dependency_surface(root, filter, workspace);
+        let provenance =
+            super::mcp::provenance::parse_provenance_with_inventory(root, filter, workspace);
         let data = build_data_surface(&tools, &execution);
 
         Ok(vec![ScanTarget {

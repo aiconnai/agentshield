@@ -368,3 +368,119 @@ fn scoped_patch_refuses_to_overwrite_an_intervening_edit() {
     assert!(error.to_string().contains("changed during remediation"));
     assert_eq!(std::fs::read_to_string(file).unwrap(), edited);
 }
+
+#[test]
+fn fix_accepts_policy_flags_without_fingerprint_and_emits_json() {
+    let dir = workspace();
+    let cwd = dir.path();
+    let custom_cfg = cwd.join("custom.toml");
+    std::fs::write(&custom_cfg, "[policy]\nfail_on = \"high\"\n").unwrap();
+    std::fs::write(
+        cwd.join(".agentshield.toml"),
+        "[policy]\nignore_rules = [\"SHIELD-009\"]\n",
+    )
+    .unwrap();
+
+    // Baseline one finding in requirements.txt so only the remaining one is fixed.
+    let fingerprints = file_fingerprints_with_options(
+        cwd,
+        "requirements.txt",
+        "SHIELD-009",
+        &["--config", "custom.toml"],
+    );
+    assert_eq!(fingerprints.len(), 2);
+    let baseline = cwd.join("baseline.json");
+    BaselineFile::new(vec![BaselineEntry {
+        fingerprint: fingerprints[0].clone(),
+        rule_id: "SHIELD-009".into(),
+        first_seen: "2026-01-01T00:00:00Z".into(),
+    }])
+    .save(&baseline)
+    .unwrap();
+
+    let preview_json = stdout(run(
+        cwd,
+        &[
+            "fix",
+            "requirements.txt",
+            "--dry-run",
+            "--format",
+            "json",
+            "--config",
+            "custom.toml",
+            "--ignore-tests",
+            "--baseline",
+            "baseline.json",
+            "--trust-target-config",
+        ],
+    ));
+    let preview: serde_json::Value = serde_json::from_str(&preview_json).unwrap();
+    assert_eq!(preview["schema_version"], "fix-v1");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["files_modified"], 1);
+    assert_eq!(preview["total_fixes"], 1);
+    let workspace_preview = stdout(run(
+        cwd,
+        &[
+            "fix",
+            ".",
+            "--dry-run",
+            "--config",
+            "custom.toml",
+            "--baseline",
+            "baseline.json",
+            "--trust-target-config",
+        ],
+    ));
+    assert!(!workspace_preview.contains("urllib3=="));
+    assert!(workspace_preview.contains("idna==3.0.0"));
+    assert!(
+        preview["patches"][0]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("idna==3.0.0")
+    );
+    assert_eq!(read(cwd, "requirements.txt"), REQUIREMENTS);
+
+    // Local-rule single-file scoping with --fingerprint + --rules preserves v2 fingerprint.
+    let scoped_json = stdout(run(
+        cwd,
+        &[
+            "fix",
+            "requirements.txt",
+            "--fingerprint",
+            &fingerprints[1],
+            "--rules",
+            "SHIELD-009",
+            "--config",
+            "custom.toml",
+            "--format",
+            "json",
+        ],
+    ));
+    let applied: serde_json::Value = serde_json::from_str(&scoped_json).unwrap();
+    assert_eq!(applied["schema_version"], "fix-v1");
+    assert_eq!(applied["dry_run"], false);
+    assert_eq!(applied["total_fixes"], 1);
+    assert_eq!(
+        read(cwd, "requirements.txt"),
+        "urllib3>=2.0.0\r\nidna==3.0.0\r\n"
+    );
+}
+
+#[test]
+fn workspace_fixes_keep_original_lines_until_import_is_inserted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("mcp.json"), "{}").unwrap();
+    std::fs::write(
+        root.join("app.py"),
+        "import yaml\na = yaml.load(x)\nimport pickle\nb = pickle.loads(y)\nc = pickle.loads(z)\n",
+    )
+    .unwrap();
+    stdout(run(root, &["fix", "."]));
+    assert_eq!(
+        read(root, "app.py"),
+        "import yaml\na = yaml.safe_load(x)\nimport json\nimport pickle\nb = json.loads(y)\nc = json.loads(z)\n"
+    );
+}

@@ -71,6 +71,25 @@ impl super::Adapter for CrewAiAdapter {
     }
 }
 
+impl CrewAiAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut super::workspace::WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        super::pipeline::load_framework_target_with_workspace(
+            root,
+            filter,
+            Framework::CrewAi,
+            "crewai-project",
+            |lang| matches!(lang, Language::Python),
+            None,
+            workspace,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

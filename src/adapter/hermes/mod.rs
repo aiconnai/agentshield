@@ -12,6 +12,7 @@ use std::path::Path;
 
 use super::pipeline::parse_source_files;
 use super::walk::{CheckedDir, DetectionRoot};
+use super::workspace::WorkspaceSnapshot;
 use crate::analysis::cross_file::apply_cross_file_sanitization;
 use crate::config::ScanPathFilter;
 use crate::error::Result;
@@ -105,6 +106,65 @@ impl super::Adapter for HermesAgentAdapter {
 
         let dependencies = super::mcp::parse_dependencies(root, filter);
         let provenance = super::mcp::parse_provenance(root, filter);
+        let data = build_data_surface(&tools, &execution);
+
+        Ok(vec![ScanTarget {
+            name,
+            framework: Framework::HermesAgent,
+            root_path: root.to_path_buf(),
+            tools,
+            execution,
+            data,
+            dependencies,
+            provenance,
+            source_files,
+        }])
+    }
+}
+
+impl HermesAgentAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "hermes-agent".into());
+
+        let mut tools: Vec<ToolSurface> = Vec::new();
+        let mut execution = ExecutionSurface::default();
+        let mut source_files: Vec<SourceFile> = Vec::new();
+
+        collect_hermes_source_files(workspace.root(), filter, &mut source_files);
+
+        for sf in &source_files {
+            if is_yaml_file(&sf.path) {
+                parse_mcp_servers_from_yaml(&sf.content, &sf.path, &mut tools, &mut execution);
+            }
+        }
+
+        let mut parsed_files = workspace.parse_source_files(&source_files, filter.coverage());
+
+        crate::adapter::entry_points::mark_framework_entry_points(&source_files, &mut parsed_files);
+        apply_cross_file_sanitization(&mut parsed_files);
+
+        for (_, parsed) in parsed_files {
+            execution.commands.extend(parsed.commands);
+            execution.file_operations.extend(parsed.file_operations);
+            execution
+                .network_operations
+                .extend(parsed.network_operations);
+            execution.env_accesses.extend(parsed.env_accesses);
+            execution.dynamic_exec.extend(parsed.dynamic_exec);
+        }
+
+        let dependencies =
+            super::mcp::dependencies::parse_dependency_surface(root, filter, workspace);
+        let provenance =
+            super::mcp::provenance::parse_provenance_with_inventory(root, filter, workspace);
         let data = build_data_surface(&tools, &execution);
 
         Ok(vec![ScanTarget {

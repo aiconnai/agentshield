@@ -66,6 +66,8 @@ The extension shells out to the local AgentShield CLI instead of reimplementing 
 agentshield scan <workspace> --format json
 ```
 
+Scanning requires `scan --status-file` (available in v1.2.4). For suppression and workspace fixes, use the CLI built from this checkout. The v1.2.4 release lacks `suppress --scan-root` and requires a fingerprint for policy flags on `fix`. The extension reports an upgrade requirement and never retries a write with fewer policy flags.
+
 When `agentshield.ignoreTests` is enabled, the extension also passes `--ignore-tests`.
 
 The extension expects JSON output containing a top-level `findings` array. Each finding should include rule IDs, severity, location, message, remediation, and fingerprint fields so diagnostics can be displayed consistently and suppression state can remain stable across scans.

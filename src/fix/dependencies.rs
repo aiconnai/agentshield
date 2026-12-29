@@ -34,6 +34,36 @@ pub fn fix_unpinned_dependencies(content: &str, path: &Path) -> Option<FixOutput
     }
 }
 
+pub(super) fn supports(file: &str, description: &str) -> bool {
+    if is_requirements_file(file) {
+        let Some(spec) = description.strip_suffix(" on pypi") else {
+            return false;
+        };
+        let (spec, op) = spec
+            .strip_suffix(" (no version specified)")
+            .map_or((spec, ">="), |s| (s, "~="));
+        return REQUIREMENT_RANGE
+            .captures(spec)
+            .is_some_and(|c| &c[2] == op && valid_suffix(&c[4]));
+    }
+    file == "package.json"
+        && description
+            .strip_suffix(" on npm")
+            .and_then(|s| s.split_once(' '))
+            .is_some_and(|(name, range)| {
+                NPM_RANGE
+                    .captures(&format!(r#""{name}":"{range}""#))
+                    .is_some_and(|c| {
+                        &c[3] == range
+                            && matches!(range.strip_suffix(&c[4]), Some("^" | "~" | ">="))
+                    })
+            })
+}
+
+fn valid_suffix(suffix: &str) -> bool {
+    suffix.trim_start().starts_with(['#', ';']) || suffix.trim().is_empty()
+}
+
 pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Option<FixOutput> {
     let file_name = path.file_name()?.to_str()?;
     let line_number = finding.location.as_ref()?.line;
@@ -45,9 +75,7 @@ pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Opt
         let captures = REQUIREMENT_RANGE.captures(trimmed)?;
         let (name, operator, version, suffix) =
             (&captures[1], &captures[2], &captures[3], &captures[4]);
-        if !matches!(operator, ">=" | "~=")
-            || !suffix.trim_start().starts_with(['#', ';']) && !suffix.trim().is_empty()
-        {
+        if !matches!(operator, ">=" | "~=") || !valid_suffix(suffix) {
             return None;
         }
         let expected = if operator == ">=" {

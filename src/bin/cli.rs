@@ -18,7 +18,7 @@ mod scan;
 #[path = "cli/setup.rs"]
 mod setup;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use discover::cmd_discover;
 use reporting::{
@@ -33,6 +33,83 @@ use runtime::cmd_wrap;
 use runtime::{cmd_guard, cmd_mcp_proxy, cmd_mcp_proxy_transport};
 use scan::{ScanArgs, cmd_scan};
 use setup::{CiInstallRequest, cmd_ci_install, cmd_doctor, cmd_init, cmd_quickstart};
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ConsoleJsonFormat {
+    #[default]
+    Console,
+    Json,
+}
+
+/// Shared scan policy flags used across `scan`, `fix`, and `certify`.
+#[derive(Args, Debug, Clone, Default)]
+struct ScanPolicyArgs {
+    /// Config file path
+    #[arg(long, short = 'c')]
+    config: Option<PathBuf>,
+
+    /// Skip test files (test/, tests/, __tests__/, *.test.ts, *.spec.ts, etc.)
+    #[arg(long)]
+    ignore_tests: bool,
+
+    /// Directory containing custom declarative rules (*.yaml, *.yml, *.json)
+    #[arg(long, value_name = "PATH")]
+    rules_dir: Option<PathBuf>,
+
+    /// Apply the target's own .agentshield.toml and .agentshield/rules even
+    /// when PATH is not the current directory. Use only for code you own.
+    #[arg(long)]
+    trust_target_config: bool,
+}
+
+impl ScanPolicyArgs {
+    fn into_scan_options(
+        self,
+        format: agentshield::output::OutputFormat,
+        fail_on_override: Option<agentshield::rules::Severity>,
+    ) -> agentshield::ScanOptions {
+        agentshield::ScanOptions {
+            config_path: self.config,
+            format,
+            fail_on_override,
+            ignore_tests: self.ignore_tests,
+            custom_rules_dir: self.rules_dir,
+            trust_target_config: self.trust_target_config,
+        }
+    }
+}
+
+/// Source re-scan policy flags for `verify`, all gated on `--source`.
+#[derive(Args, Debug, Clone, Default)]
+struct VerifySourcePolicyArgs {
+    /// Config file path used when re-scanning --source
+    #[arg(long, short = 'c', requires = "source")]
+    config: Option<PathBuf>,
+
+    /// Skip test files when re-scanning --source
+    #[arg(long, requires = "source")]
+    ignore_tests: bool,
+
+    /// Directory containing custom rules used when re-scanning --source
+    #[arg(long, value_name = "PATH", requires = "source")]
+    rules_dir: Option<PathBuf>,
+
+    /// Apply the --source target's own .agentshield.toml and .agentshield/rules even
+    /// when DIR is not the current directory. Use only for code you own.
+    #[arg(long, requires = "source")]
+    trust_target_config: bool,
+}
+
+impl VerifySourcePolicyArgs {
+    fn into_policy_args(self) -> ScanPolicyArgs {
+        ScanPolicyArgs {
+            config: self.config,
+            ignore_tests: self.ignore_tests,
+            rules_dir: self.rules_dir,
+            trust_target_config: self.trust_target_config,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -77,9 +154,8 @@ enum Commands {
         #[arg(default_value = ".")]
         path: PathBuf,
 
-        /// Config file path
-        #[arg(long, short = 'c')]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        policy: ScanPolicyArgs,
 
         /// Output format (console, json, sarif, html)
         #[arg(long, short = 'f', default_value = "console")]
@@ -96,10 +172,6 @@ enum Commands {
         /// Write versioned scan status to a new JSON file
         #[arg(long, value_name = "PATH")]
         status_file: Option<PathBuf>,
-
-        /// Skip test files (test/, tests/, __tests__/, *.test.ts, *.spec.ts, etc.)
-        #[arg(long)]
-        ignore_tests: bool,
 
         /// Filter out findings that match a previously written baseline file
         #[arg(long, value_name = "PATH")]
@@ -138,15 +210,6 @@ enum Commands {
         /// Add an experimental informational risk index (console or JSON only)
         #[arg(long)]
         experimental_risk: bool,
-
-        /// Directory containing custom declarative rules (*.yaml, *.yml, *.json)
-        #[arg(long, value_name = "PATH")]
-        rules_dir: Option<PathBuf>,
-
-        /// Apply the target's own .agentshield.toml and .agentshield/rules even
-        /// when PATH is not the current directory. Use only for code you own.
-        #[arg(long)]
-        trust_target_config: bool,
     },
 
     /// First-run setup: create config, inspect coverage, and run an explained scan
@@ -185,11 +248,15 @@ enum Commands {
         rules_dir: Option<PathBuf>,
     },
 
-    /// Generate a starter .agentshield.toml config file
+    /// Generate a starter .agentshield.toml (or agentshield.egress.toml with --egress)
     Init {
         /// Overwrite existing config file
         #[arg(long)]
         force: bool,
+
+        /// Generate a starter agentshield.egress.toml egress policy file
+        #[arg(long)]
+        egress: bool,
     },
 
     /// Add a suppression entry to .agentshield.toml for a specific finding
@@ -208,6 +275,16 @@ enum Commands {
         /// Config file path (defaults to .agentshield.toml in the current directory)
         #[arg(long, short = 'c')]
         config: Option<PathBuf>,
+
+        /// Project root used to validate the fingerprint, independent of --config
+        #[arg(long, value_name = "PATH")]
+        scan_root: Option<PathBuf>,
+        /// Load the same custom rules used for the original scan
+        #[arg(long, value_name = "DIR")]
+        rules_dir: Option<PathBuf>,
+        /// Exclude test files when validating the fingerprint
+        #[arg(long)]
+        ignore_tests: bool,
     },
 
     /// List all suppressions in .agentshield.toml
@@ -215,6 +292,10 @@ enum Commands {
         /// Config file path (defaults to .agentshield.toml in the current directory)
         #[arg(long, short = 'c')]
         config: Option<PathBuf>,
+
+        /// Output format (console, json)
+        #[arg(long, short = 'f', value_enum, default_value_t = ConsoleJsonFormat::Console)]
+        format: ConsoleJsonFormat,
     },
 
     /// Print environment and configuration diagnostics
@@ -227,8 +308,12 @@ enum Commands {
         #[arg(long, short = 'c')]
         config: Option<PathBuf>,
 
-        /// Emit diagnostics as JSON
-        #[arg(long)]
+        /// Output format (console, json)
+        #[arg(long, short = 'f', value_enum, default_value_t = ConsoleJsonFormat::Console)]
+        format: ConsoleJsonFormat,
+
+        /// Hidden legacy alias for `--format json`
+        #[arg(long, hide = true)]
         json: bool,
 
         /// Skip test files in effective scan settings
@@ -236,51 +321,47 @@ enum Commands {
         ignore_tests: bool,
     },
 
-    /// Evaluate one runtime event from stdin as JSON or start an MCP proxy guard
+    /// Runtime guard and MCP proxy (`guard eval`, `guard stdio`, `guard http`)
     #[cfg(feature = "runtime-guard")]
+    #[command(subcommand_negates_reqs = true)]
     Guard {
-        /// Read a RuntimeEvent JSON document from stdin
-        #[arg(long)]
+        #[command(subcommand)]
+        mode: Option<GuardSubcommand>,
+
+        /// Legacy alias for `guard eval`: read a RuntimeEvent JSON document from stdin
+        #[arg(long, hide = true)]
         stdin: bool,
 
-        /// Reject unknown top-level fields in the runtime event
-        #[arg(long, requires = "stdin")]
+        /// Legacy flag for `guard --stdin`: reject unknown top-level fields
+        #[arg(long, requires = "stdin", hide = true)]
         strict_schema: bool,
 
-        /// EXPERIMENTAL: run an MCP JSON-RPC proxy guard. Reads JSON-RPC
-        /// messages (one per line) on stdin, evaluates `tools/call` against
-        /// runtime policy, and emits a forward marker or a block error.
-        #[arg(long)]
+        /// Legacy alias for `guard stdio`: run an MCP JSON-RPC stdio proxy guard
+        #[arg(long, hide = true)]
         mcp_proxy: bool,
 
-        /// Listen address for HTTP/SSE & Streamable HTTP MCP proxy guard (e.g. 127.0.0.1:8080)
-        #[arg(long)]
+        /// Legacy flag for `guard http`: listen address (e.g. 127.0.0.1:8080)
+        #[arg(long, hide = true)]
         listen: Option<String>,
 
-        /// Target URL of the upstream HTTP/SSE or Streamable HTTP MCP server (e.g. http://127.0.0.1:3000)
-        #[arg(long)]
+        /// Legacy flag for `guard http`: upstream target URL (e.g. http://127.0.0.1:3000)
+        #[arg(long, hide = true)]
         target: Option<String>,
 
-        /// Optional audit log path for HTTP/SSE proxy requests
-        #[arg(long)]
+        /// Legacy flag for `guard stdio`/`guard http`: optional audit log path
+        #[arg(long, hide = true)]
         audit_log: Option<std::path::PathBuf>,
 
-        /// Allowed Origin header value(s) for MCP Streamable HTTP DNS-rebinding checks
-        /// (loopback origins http://localhost, 127.0.0.1, [::1] are permitted by default)
-        #[arg(long = "allowed-origin")]
+        /// Legacy flag for `guard http`: allowed Origin header value(s)
+        #[arg(long = "allowed-origin", hide = true)]
         allowed_origins: Vec<String>,
 
-        /// Path to .agentshield.toml for the `[runtime.proxy]` policy
-        /// (defaults to ./.agentshield.toml).
-        #[arg(long)]
+        /// Legacy flag for `guard stdio`/`guard http`: path to .agentshield.toml
+        #[arg(long, hide = true)]
         config: Option<std::path::PathBuf>,
 
-        /// EXPERIMENTAL: with --mcp-proxy, the command after `--` is spawned as
-        /// the downstream MCP server and stdio is bridged both ways. Forwarded
-        /// `tools/call` requests reach the server and its real response is
-        /// returned; blocked ones are not forwarded. With no command, the proxy
-        /// runs in line mode (emits `{"forward": ...}` envelopes).
-        #[arg(last = true)]
+        /// Legacy downstream MCP server command for `guard --mcp-proxy -- <server>`
+        #[arg(last = true, hide = true)]
         server: Vec<String>,
     },
 
@@ -293,6 +374,10 @@ enum Commands {
         /// Preview proposed fixes as a unified diff without writing to disk
         #[arg(long)]
         dry_run: bool,
+
+        /// Output format (console, json)
+        #[arg(long, short = 'f', value_enum, default_value_t = ConsoleJsonFormat::Console)]
+        format: ConsoleJsonFormat,
 
         /// Limit fixes to specific rule IDs (e.g., SHIELD-016, SHIELD-009)
         #[arg(long, value_name = "RULE")]
@@ -310,20 +395,11 @@ enum Commands {
         #[arg(long, value_name = "DIR", requires = "fingerprint")]
         scan_root: Option<PathBuf>,
 
-        /// Configuration file used for the original scan
-        #[arg(long, value_name = "PATH", requires = "fingerprint")]
-        config: Option<PathBuf>,
+        #[command(flatten)]
+        policy: ScanPolicyArgs,
 
-        /// Directory containing custom rules used for the original scan
-        #[arg(long, value_name = "DIR", requires = "fingerprint")]
-        rules_dir: Option<PathBuf>,
-
-        /// Exclude test files when revalidating the selected finding
-        #[arg(long, requires = "fingerprint")]
-        ignore_tests: bool,
-
-        /// Omit findings recorded in the original scan's baseline
-        #[arg(long, value_name = "PATH", requires = "fingerprint")]
+        /// Omit findings recorded in the given baseline file
+        #[arg(long, value_name = "PATH")]
         baseline: Option<PathBuf>,
     },
 
@@ -341,18 +417,8 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
-        /// Config file path
-        #[arg(long, short = 'c')]
-        config: Option<PathBuf>,
-
-        /// Skip test files
-        #[arg(long)]
-        ignore_tests: bool,
-
-        /// Apply the target's own .agentshield.toml and .agentshield/rules even
-        /// when PATH is not the current directory. Use only for code you own.
-        #[arg(long)]
-        trust_target_config: bool,
+        #[command(flatten)]
+        policy: ScanPolicyArgs,
     },
 
     /// Verify a DSSE attestation envelope against trusted Ed25519 public keys
@@ -368,18 +434,12 @@ enum Commands {
         #[arg(long, value_name = "DIR")]
         source: Option<PathBuf>,
 
-        /// Config file path used when re-scanning --source
-        #[arg(long, short = 'c', requires = "source")]
-        config: Option<PathBuf>,
+        /// Output format (console, json)
+        #[arg(long, short = 'f', value_enum, default_value_t = ConsoleJsonFormat::Console)]
+        format: ConsoleJsonFormat,
 
-        /// Skip test files when re-scanning --source
-        #[arg(long, requires = "source")]
-        ignore_tests: bool,
-
-        /// Apply the --source target's own .agentshield.toml and .agentshield/rules even
-        /// when DIR is not the current directory. Use only for code you own.
-        #[arg(long, requires = "source")]
-        trust_target_config: bool,
+        #[command(flatten)]
+        policy: VerifySourcePolicyArgs,
     },
 
     /// Enforce egress policy on a command via a local HTTP proxy
@@ -400,6 +460,58 @@ enum Commands {
         /// The command to wrap (use -- before the command)
         #[arg(last = true, required = true)]
         command: Vec<String>,
+    },
+}
+
+#[cfg(feature = "runtime-guard")]
+#[derive(Subcommand, Debug)]
+enum GuardSubcommand {
+    /// Evaluate one RuntimeEvent JSON document from stdin
+    Eval {
+        /// Reject unknown top-level fields in the runtime event
+        #[arg(long)]
+        strict_schema: bool,
+    },
+
+    /// Run an MCP JSON-RPC stdio proxy guard (line mode, or bridge `-- <server>...`)
+    Stdio {
+        /// Path to .agentshield.toml for the `[runtime.proxy]` policy
+        /// (defaults to ./.agentshield.toml)
+        #[arg(long, short = 'c')]
+        config: Option<PathBuf>,
+
+        /// Optional JSONL audit log path for stdio proxy decisions
+        #[arg(long)]
+        audit_log: Option<PathBuf>,
+
+        /// Downstream MCP server command to spawn and bridge over stdio
+        #[arg(last = true)]
+        server: Vec<String>,
+    },
+
+    /// Run an HTTP/SSE & Streamable HTTP MCP proxy guard
+    Http {
+        /// Listen address for HTTP/SSE & Streamable HTTP MCP proxy guard (e.g. 127.0.0.1:8080)
+        #[arg(long)]
+        listen: String,
+
+        /// Target URL of the upstream HTTP/SSE or Streamable HTTP MCP server (e.g. http://127.0.0.1:3000)
+        #[arg(long)]
+        target: String,
+
+        /// Path to .agentshield.toml for the `[runtime.proxy]` policy
+        /// (defaults to ./.agentshield.toml)
+        #[arg(long, short = 'c')]
+        config: Option<PathBuf>,
+
+        /// Optional JSONL audit log path for HTTP/SSE proxy requests
+        #[arg(long)]
+        audit_log: Option<PathBuf>,
+
+        /// Allowed Origin header value(s) for MCP Streamable HTTP DNS-rebinding checks
+        /// (loopback origins http://localhost, 127.0.0.1, [::1] are permitted by default)
+        #[arg(long = "allowed-origin")]
+        allowed_origins: Vec<String>,
     },
 }
 
@@ -453,12 +565,11 @@ fn main() {
         } => cmd_discover(!no_default_paths, root, format, explain),
         Commands::Scan {
             path,
-            config,
+            policy,
             format,
             fail_on,
             output,
             status_file,
-            ignore_tests,
             baseline,
             include: include_patterns,
             exclude: exclude_patterns,
@@ -468,16 +579,14 @@ fn main() {
             coverage_report,
             require_complete_coverage,
             experimental_risk,
-            rules_dir,
-            trust_target_config,
         } => cmd_scan(ScanArgs {
             path,
-            config,
+            config: policy.config,
             format_str: format,
             fail_on_str: fail_on,
             output_path: output,
             status_path: status_file,
-            ignore_tests,
+            ignore_tests: policy.ignore_tests,
             baseline_path: baseline,
             include_patterns,
             exclude_patterns,
@@ -487,8 +596,8 @@ fn main() {
             coverage_report,
             require_complete_coverage,
             experimental_risk,
-            rules_dir,
-            trust_target_config,
+            rules_dir: policy.rules_dir,
+            trust_target_config: policy.trust_target_config,
         }),
         Commands::Quickstart {
             path,
@@ -518,48 +627,62 @@ fn main() {
             }),
         },
         Commands::ListRules { format, rules_dir } => cmd_list_rules(format, rules_dir),
-        Commands::Init { force } => cmd_init(force),
+        Commands::Init { force, egress } => cmd_init(force, egress),
         Commands::Suppress {
             fingerprint,
             reason,
             expires,
             config,
-        } => cmd_suppress(fingerprint, reason, expires, config),
-        Commands::ListSuppressions { config } => cmd_list_suppressions(config),
+            scan_root,
+            rules_dir,
+            ignore_tests,
+        } => cmd_suppress(
+            fingerprint,
+            reason,
+            expires,
+            config,
+            scan_root,
+            rules_dir,
+            ignore_tests,
+        ),
+        Commands::ListSuppressions { config, format } => cmd_list_suppressions(config, format),
         Commands::Doctor {
             path,
             config,
+            format,
             json,
             ignore_tests,
-        } => cmd_doctor(path, config, json, ignore_tests),
+        } => cmd_doctor(
+            path,
+            config,
+            json || format == ConsoleJsonFormat::Json,
+            ignore_tests,
+        ),
         Commands::Fix {
             path,
             dry_run,
+            format,
             rules,
             fingerprint,
             line,
             scan_root,
-            config,
-            rules_dir,
-            ignore_tests,
+            policy,
             baseline,
         } => fix::cmd_fix(fix::FixArgs {
             path,
             dry_run,
+            format,
             rules,
             fingerprint,
             expected_line: line.map(std::num::NonZeroUsize::get),
             scan_root,
             baseline_path: baseline,
-            scan_options: agentshield::ScanOptions {
-                config_path: config,
-                custom_rules_dir: rules_dir,
-                ignore_tests,
-                ..Default::default()
-            },
+            scan_options: policy
+                .into_scan_options(agentshield::output::OutputFormat::Console, None),
         }),
         #[cfg(feature = "runtime-guard")]
         Commands::Guard {
+            mode,
             stdin,
             strict_schema,
             mcp_proxy,
@@ -569,21 +692,29 @@ fn main() {
             allowed_origins,
             config,
             server,
-        } => match validate_guard_mode(
+        } => match resolve_guard_dispatch(
+            mode,
             stdin,
+            strict_schema,
             mcp_proxy,
             listen,
             target,
             audit_log,
             allowed_origins,
+            config,
             server,
         ) {
             Err(err) => Err(err),
-            Ok(GuardMode::HttpSse {
-                listen,
-                target,
-                audit_log,
-                allowed_origins,
+            Ok(GuardDispatch {
+                mode:
+                    GuardMode::HttpSse {
+                        listen,
+                        target,
+                        audit_log,
+                        allowed_origins,
+                    },
+                config,
+                ..
             }) => {
                 #[cfg(feature = "runtime")]
                 {
@@ -597,40 +728,55 @@ fn main() {
                     ))
                 }
             }
-            Ok(GuardMode::McpProxyLine) => cmd_mcp_proxy(config),
-            Ok(GuardMode::McpProxyTransport { server }) => cmd_mcp_proxy_transport(config, server),
-            Ok(GuardMode::Stdin { explicit }) => cmd_guard(explicit, strict_schema),
+            Ok(GuardDispatch {
+                mode: GuardMode::McpProxyLine { audit_log },
+                config,
+                ..
+            }) => cmd_mcp_proxy(config, audit_log),
+            Ok(GuardDispatch {
+                mode: GuardMode::McpProxyTransport { server, audit_log },
+                config,
+                ..
+            }) => cmd_mcp_proxy_transport(config, server, audit_log),
+            Ok(GuardDispatch {
+                mode: GuardMode::Stdin { explicit },
+                strict_schema,
+                ..
+            }) => cmd_guard(explicit, strict_schema),
         },
         Commands::Certify {
             path,
             sign_key,
             output,
-            config,
-            ignore_tests,
-            trust_target_config,
+            policy,
         } => cmd_certify(CertifyArgs {
             path,
             sign_key,
             output,
-            config,
-            ignore_tests,
-            trust_target_config,
+            config: policy.config,
+            rules_dir: policy.rules_dir,
+            ignore_tests: policy.ignore_tests,
+            trust_target_config: policy.trust_target_config,
         }),
         Commands::Verify {
             envelope,
             trusted_keys,
             source,
-            config,
-            ignore_tests,
-            trust_target_config,
-        } => cmd_verify(VerifyArgs {
-            envelope,
-            trusted_keys,
-            source,
-            config,
-            ignore_tests,
-            trust_target_config,
-        }),
+            format,
+            policy,
+        } => {
+            let policy = policy.into_policy_args();
+            cmd_verify(VerifyArgs {
+                envelope,
+                trusted_keys,
+                source,
+                format,
+                config: policy.config,
+                rules_dir: policy.rules_dir,
+                ignore_tests: policy.ignore_tests,
+                trust_target_config: policy.trust_target_config,
+            })
+        }
         #[cfg(feature = "runtime")]
         Commands::Wrap {
             policy,
@@ -651,6 +797,98 @@ fn main() {
 
 #[cfg(feature = "runtime-guard")]
 #[derive(Debug, PartialEq, Eq)]
+struct GuardDispatch {
+    mode: GuardMode,
+    config: Option<PathBuf>,
+    strict_schema: bool,
+}
+
+#[cfg(feature = "runtime-guard")]
+#[allow(clippy::too_many_arguments)]
+fn resolve_guard_dispatch(
+    subcommand: Option<GuardSubcommand>,
+    stdin: bool,
+    strict_schema: bool,
+    mcp_proxy: bool,
+    listen: Option<String>,
+    target: Option<String>,
+    audit_log: Option<PathBuf>,
+    allowed_origins: Vec<String>,
+    config: Option<PathBuf>,
+    server: Vec<String>,
+) -> Result<GuardDispatch, agentshield::error::ShieldError> {
+    if let Some(sub) = subcommand {
+        let has_legacy = stdin
+            || strict_schema
+            || mcp_proxy
+            || listen.is_some()
+            || target.is_some()
+            || audit_log.is_some()
+            || !allowed_origins.is_empty()
+            || config.is_some()
+            || !server.is_empty();
+        if has_legacy {
+            return Err(agentshield::error::ShieldError::Config(
+                "cannot combine `guard` subcommands (`eval`, `stdio`, `http`) with legacy top-level flags"
+                    .into(),
+            ));
+        }
+        return Ok(match sub {
+            GuardSubcommand::Eval { strict_schema } => GuardDispatch {
+                mode: GuardMode::Stdin { explicit: true },
+                config: None,
+                strict_schema,
+            },
+            GuardSubcommand::Stdio {
+                config,
+                audit_log,
+                server,
+            } => GuardDispatch {
+                mode: if server.is_empty() {
+                    GuardMode::McpProxyLine { audit_log }
+                } else {
+                    GuardMode::McpProxyTransport { server, audit_log }
+                },
+                config,
+                strict_schema: false,
+            },
+            GuardSubcommand::Http {
+                listen,
+                target,
+                config,
+                audit_log,
+                allowed_origins,
+            } => GuardDispatch {
+                mode: GuardMode::HttpSse {
+                    listen,
+                    target,
+                    audit_log,
+                    allowed_origins,
+                },
+                config,
+                strict_schema: false,
+            },
+        });
+    }
+
+    let mode = validate_guard_mode(
+        stdin,
+        mcp_proxy,
+        listen,
+        target,
+        audit_log,
+        allowed_origins,
+        server,
+    )?;
+    Ok(GuardDispatch {
+        mode,
+        config,
+        strict_schema,
+    })
+}
+
+#[cfg(feature = "runtime-guard")]
+#[derive(Debug, PartialEq, Eq)]
 enum GuardMode {
     HttpSse {
         listen: String,
@@ -658,9 +896,12 @@ enum GuardMode {
         audit_log: Option<PathBuf>,
         allowed_origins: Vec<String>,
     },
-    McpProxyLine,
+    McpProxyLine {
+        audit_log: Option<PathBuf>,
+    },
     McpProxyTransport {
         server: Vec<String>,
+        audit_log: Option<PathBuf>,
     },
     Stdin {
         explicit: bool,
@@ -704,9 +945,9 @@ fn validate_guard_mode(
         });
     }
 
-    if audit_log.is_some() || !allowed_origins.is_empty() {
+    if !allowed_origins.is_empty() {
         return Err(ShieldError::Config(
-            "`--audit-log` and `--allowed-origin` require `--listen` and `--target`".into(),
+            "`--allowed-origin` requires `--listen` and `--target`".into(),
         ));
     }
 
@@ -717,10 +958,16 @@ fn validate_guard_mode(
             ));
         }
         return if server.is_empty() {
-            Ok(GuardMode::McpProxyLine)
+            Ok(GuardMode::McpProxyLine { audit_log })
         } else {
-            Ok(GuardMode::McpProxyTransport { server })
+            Ok(GuardMode::McpProxyTransport { server, audit_log })
         };
+    }
+
+    if audit_log.is_some() {
+        return Err(ShieldError::Config(
+            "`--audit-log` requires `--listen`/`--target` or `--mcp-proxy`".into(),
+        ));
     }
 
     if !server.is_empty() {
@@ -812,13 +1059,22 @@ mod guard_cli_tests {
         );
         assert_eq!(
             validate_guard_mode(false, true, None, None, None, vec![], vec![]).unwrap(),
-            GuardMode::McpProxyLine
+            GuardMode::McpProxyLine { audit_log: None }
         );
         assert_eq!(
-            validate_guard_mode(false, true, None, None, None, vec![], vec!["node".into()],)
-                .unwrap(),
+            validate_guard_mode(
+                false,
+                true,
+                None,
+                None,
+                Some(PathBuf::from("stdio-audit.jsonl")),
+                vec![],
+                vec!["node".into()],
+            )
+            .unwrap(),
             GuardMode::McpProxyTransport {
                 server: vec!["node".into()],
+                audit_log: Some(PathBuf::from("stdio-audit.jsonl")),
             }
         );
         assert_eq!(
@@ -839,5 +1095,132 @@ mod guard_cli_tests {
                 allowed_origins: vec!["http://localhost:5173".into()],
             }
         );
+    }
+
+    #[test]
+    fn guard_subcommands_parse_and_resolve_cleanly() {
+        let parse_dispatch = |argv: &[&str]| {
+            let cli = Cli::try_parse_from(argv).expect("cli parse");
+            match cli.command {
+                Commands::Guard {
+                    mode,
+                    stdin,
+                    strict_schema,
+                    mcp_proxy,
+                    listen,
+                    target,
+                    audit_log,
+                    allowed_origins,
+                    config,
+                    server,
+                } => resolve_guard_dispatch(
+                    mode,
+                    stdin,
+                    strict_schema,
+                    mcp_proxy,
+                    listen,
+                    target,
+                    audit_log,
+                    allowed_origins,
+                    config,
+                    server,
+                ),
+                _ => panic!("expected Guard command"),
+            }
+        };
+
+        assert_eq!(
+            parse_dispatch(&["agentshield", "guard", "eval", "--strict-schema"]).unwrap(),
+            GuardDispatch {
+                mode: GuardMode::Stdin { explicit: true },
+                config: None,
+                strict_schema: true,
+            }
+        );
+
+        assert_eq!(
+            parse_dispatch(&[
+                "agentshield",
+                "guard",
+                "stdio",
+                "--config",
+                "p.toml",
+                "--audit-log",
+                "a.jsonl",
+            ])
+            .unwrap(),
+            GuardDispatch {
+                mode: GuardMode::McpProxyLine {
+                    audit_log: Some(PathBuf::from("a.jsonl")),
+                },
+                config: Some(PathBuf::from("p.toml")),
+                strict_schema: false,
+            }
+        );
+
+        assert_eq!(
+            parse_dispatch(&[
+                "agentshield",
+                "guard",
+                "stdio",
+                "--audit-log",
+                "a.jsonl",
+                "--",
+                "node",
+                "server.js",
+            ])
+            .unwrap(),
+            GuardDispatch {
+                mode: GuardMode::McpProxyTransport {
+                    server: vec!["node".into(), "server.js".into()],
+                    audit_log: Some(PathBuf::from("a.jsonl")),
+                },
+                config: None,
+                strict_schema: false,
+            }
+        );
+
+        assert_eq!(
+            parse_dispatch(&[
+                "agentshield",
+                "guard",
+                "http",
+                "--listen",
+                "127.0.0.1:8080",
+                "--target",
+                "http://127.0.0.1:3000",
+                "-c",
+                "p.toml",
+                "--audit-log",
+                "h.jsonl",
+                "--allowed-origin",
+                "http://localhost:5173",
+            ])
+            .unwrap(),
+            GuardDispatch {
+                mode: GuardMode::HttpSse {
+                    listen: "127.0.0.1:8080".into(),
+                    target: "http://127.0.0.1:3000".into(),
+                    audit_log: Some(PathBuf::from("h.jsonl")),
+                    allowed_origins: vec!["http://localhost:5173".into()],
+                },
+                config: Some(PathBuf::from("p.toml")),
+                strict_schema: false,
+            }
+        );
+
+        // Legacy bare guard still resolves to Stdin { explicit: false } (exit 3)
+        assert_eq!(
+            parse_dispatch(&["agentshield", "guard"]).unwrap(),
+            GuardDispatch {
+                mode: GuardMode::Stdin { explicit: false },
+                config: None,
+                strict_schema: false,
+            }
+        );
+
+        // Combining legacy top-level flags with a subcommand is rejected (exit 2)
+        let mixed = parse_dispatch(&["agentshield", "guard", "--stdin", "eval"]).unwrap_err();
+        assert_eq!(mixed.exit_code(), 2);
     }
 }

@@ -49,15 +49,24 @@ interface DiagnosticContext {
 let nextDiagnosticId = 0;
 export const diagnosticContext = new WeakMap<vscode.Diagnostic, DiagnosticContext>();
 
+export interface DiagnosticsUpdateSummary {
+  publishedCount: number;
+  locationlessCount: number;
+  locationlessFindings: Finding[];
+}
+
 /**
  * Convert a single Finding into a VS Code Diagnostic.
  */
 export function findingToDiagnostic(
   finding: Finding,
-  document?: vscode.TextDocument
+  document?: vscode.TextDocument,
+  fallbackFile?: string
 ): vscode.Diagnostic {
-  const loc = finding.location!;
-  const range = makeRange(loc.line, loc.column, loc.end_line, loc.end_column);
+  const loc = finding.location;
+  const range = loc
+    ? makeRange(loc.line, loc.column, loc.end_line, loc.end_column)
+    : new vscode.Range(0, 0, 0, 0);
 
   const diag = new vscode.Diagnostic(
     range,
@@ -77,12 +86,13 @@ export function findingToDiagnostic(
   };
 
   // Attach remediation as related information
-  if (finding.remediation) {
+  const remediationFile = loc?.file ?? fallbackFile;
+  if (finding.remediation && remediationFile) {
     diag.relatedInformation = [
       new vscode.DiagnosticRelatedInformation(
         new vscode.Location(
-          vscode.Uri.file(loc.file),
-          new vscode.Position(Math.max(0, loc.line - 1), loc.column)
+          vscode.Uri.file(remediationFile),
+          new vscode.Position(loc ? Math.max(0, loc.line - 1) : 0, loc ? loc.column : 0)
         ),
         `Fix: ${finding.remediation}`
       ),
@@ -113,6 +123,10 @@ export function findingToDiagnostic(
 
 /**
  * Update the diagnostic collection with findings from a scan report.
+ *
+ * Locationless workspace-level findings (e.g. SHIELD-008) are published on the
+ * workspace URI without an editor revision so the Problems panel stays
+ * reconciled with the status bar count.
  */
 export function updateDiagnostics(
   report: AgentShieldReport,
@@ -120,7 +134,7 @@ export function updateDiagnostics(
   workspacePath: string,
   scannedVersions: ReadonlyMap<vscode.TextDocument, number>,
   invalidatedPaths: ReadonlySet<string>
-): void {
+): DiagnosticsUpdateSummary {
   collection.clear();
 
   // Group findings by absolute file path
@@ -128,9 +142,18 @@ export function updateDiagnostics(
   const documents = new Map(vscode.workspace.textDocuments
     .filter((document) => document.uri.scheme === "file")
     .map((document) => [document.uri.fsPath, document]));
+  const locationlessFindings: Finding[] = [];
+  let publishedCount = 0;
 
   for (const finding of report.findings) {
     if (!finding.location) {
+      const workspaceAbs = vscode.Uri.file(workspacePath).fsPath;
+      const diag = findingToDiagnostic(finding, undefined, workspaceAbs);
+      const existing = byFile.get(workspaceAbs) || [];
+      existing.push(diag);
+      byFile.set(workspaceAbs, existing);
+      locationlessFindings.push(finding);
+      publishedCount++;
       continue;
     }
 
@@ -152,9 +175,16 @@ export function updateDiagnostics(
     const existing = byFile.get(absPath) || [];
     existing.push(diag);
     byFile.set(absPath, existing);
+    publishedCount++;
   }
 
   for (const [file, diags] of byFile) {
     collection.set(vscode.Uri.file(file), diags);
   }
+
+  return {
+    publishedCount,
+    locationlessCount: locationlessFindings.length,
+    locationlessFindings,
+  };
 }

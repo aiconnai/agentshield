@@ -396,16 +396,20 @@ impl Scope {
     }
 }
 
-pub(super) fn scopes_for_file(file: &SourceFile) -> Vec<Scope> {
+pub(super) fn scopes_for_file(
+    file: &SourceFile,
+    syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<Scope> {
     match file.language {
         Language::Python => python::scopes(file),
         Language::TypeScript | Language::JavaScript => {
             #[cfg(feature = "typescript")]
             {
-                typescript::scopes(file)
+                typescript::scopes(file, syntax_cache)
             }
             #[cfg(not(feature = "typescript"))]
             {
+                let _ = syntax_cache;
                 typescript_fallback::scopes(file)
             }
         }
@@ -425,11 +429,12 @@ pub(super) fn may_declare_tool(file: &SourceFile) -> bool {
 
 /// Locations where a registered tool renders one of its untrusted input bindings.
 pub(crate) fn reflected_tool_returns(target: &ScanTarget) -> Vec<SourceLocation> {
+    let mut cache = crate::parser::syntax_cache::SyntaxTreeCache::new();
     target
         .source_files
         .iter()
         .filter(|file| may_declare_tool(file))
-        .flat_map(scopes_for_file)
+        .flat_map(|file| scopes_for_file(file, Some(&mut cache)))
         .flat_map(|scope| {
             scope.returns.into_iter().filter_map(move |(location, value)| {
                 value

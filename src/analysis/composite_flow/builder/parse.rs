@@ -1,8 +1,5 @@
 use tree_sitter::Node;
 
-#[cfg(feature = "typescript")]
-use tree_sitter::Parser;
-
 use crate::ir::SourceLocation;
 
 use super::super::ast::{
@@ -14,28 +11,19 @@ use super::types::{FunctionMatch, Imports, ParsedUnit, RelativeImport};
 
 #[cfg(feature = "typescript")]
 pub(crate) fn parse_units<'a>(sources: &[SourceUnit<'a>]) -> Vec<ParsedUnit<'a>> {
-    let mut parser = Parser::new();
-    let mut current_lang: Option<tree_sitter::Language> = None;
+    let mut local = crate::parser::syntax_cache::SyntaxTreeCache::new();
+    parse_units_with_cache(sources, &mut local)
+}
 
+#[cfg(feature = "typescript")]
+pub(crate) fn parse_units_with_cache<'a>(
+    sources: &[SourceUnit<'a>],
+    cache: &mut crate::parser::syntax_cache::SyntaxTreeCache,
+) -> Vec<ParsedUnit<'a>> {
     sources
         .iter()
         .filter_map(|source| {
-            let is_tsx = source
-                .path
-                .extension()
-                .is_some_and(|extension| extension == "tsx");
-            let target_lang: tree_sitter::Language = if is_tsx {
-                tree_sitter_typescript::LANGUAGE_TSX.into()
-            } else {
-                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
-            };
-
-            if current_lang.as_ref() != Some(&target_lang) {
-                parser.set_language(&target_lang).ok()?;
-                current_lang = Some(target_lang);
-            }
-
-            let tree = parser.parse(source.content, None)?;
+            let tree = cache.parse_ts(source.path, source.content)?;
             Some(ParsedUnit {
                 path: source.path,
                 content: source.content,
@@ -48,6 +36,14 @@ pub(crate) fn parse_units<'a>(sources: &[SourceUnit<'a>]) -> Vec<ParsedUnit<'a>>
 
 #[cfg(not(feature = "typescript"))]
 pub(crate) fn parse_units<'a>(_sources: &[SourceUnit<'a>]) -> Vec<ParsedUnit<'a>> {
+    Vec::new()
+}
+
+#[cfg(not(feature = "typescript"))]
+pub(crate) fn parse_units_with_cache<'a>(
+    _sources: &[SourceUnit<'a>],
+    _cache: &mut crate::parser::syntax_cache::SyntaxTreeCache,
+) -> Vec<ParsedUnit<'a>> {
     Vec::new()
 }
 

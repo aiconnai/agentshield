@@ -77,3 +77,16 @@ test("converts a finding into a complete VS Code diagnostic", () => {
   assert.equal((diagnostic.code as { value: string }).value, "AS-001");
   assert.equal(diagnostic.relatedInformation?.length, 2);
 });
+
+test("converts a locationless finding into a workspace-level diagnostic", () => {
+  const locationless = {
+    ...finding,
+    rule_id: "SHIELD-008",
+    location: null,
+    evidence: [],
+  };
+  const diagnostic = findingToDiagnostic(locationless, undefined, "/workspace");
+  assert.deepEqual(diagnostic.range, new Range(0, 0, 0, 0));
+  assert.equal(diagnostic.message, "[SHIELD-008] Unsafe command");
+  assert.equal(diagnostic.relatedInformation?.length, 1);
+});

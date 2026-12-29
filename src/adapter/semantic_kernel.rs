@@ -72,6 +72,25 @@ impl super::Adapter for SemanticKernelAdapter {
     }
 }
 
+impl SemanticKernelAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut super::workspace::WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        super::pipeline::load_framework_target_with_workspace(
+            root,
+            filter,
+            Framework::SemanticKernel,
+            "semantic-kernel-project",
+            |lang| lang == Language::Python,
+            Some(extract_semantic_kernel_tools_from_source),
+            workspace,
+        )
+    }
+}
+
 pub(crate) fn extract_semantic_kernel_tools_from_source(
     path: &Path,
     content: &str,

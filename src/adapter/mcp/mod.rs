@@ -20,10 +20,11 @@ pub use filter::{is_test_file, is_test_file_in};
 pub use provenance::parse_provenance;
 pub use tools::extract_mcp_tools_from_source;
 
-use loader::{load_mcp_analysis, load_mcp_target};
+use loader::{load_mcp_analysis_with_workspace, load_mcp_target};
 
 use super::mcp_metadata::McpProject;
 use super::python_probe::PythonImportProbe;
+use super::workspace::WorkspaceSnapshot;
 
 #[cfg(test)]
 use binding::bind_mcp_tool_operations;
@@ -73,7 +74,9 @@ impl super::AnalysisAdapter for McpAnalysisAdapter {
         root: &Path,
         filter: &ScanPathFilter,
         _python: &PythonImportProbe<'_>,
+        workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>> {
-        McpProject::detect(root, filter).map(|project| Ok(load_mcp_analysis(project, filter)))
+        McpProject::detect(root, filter)
+            .map(|project| Ok(load_mcp_analysis_with_workspace(project, filter, workspace)))
     }
 }

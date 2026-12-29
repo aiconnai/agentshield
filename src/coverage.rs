@@ -239,6 +239,43 @@ pub struct ParserEntry {
     pub outcome: ParserOutcome,
 }
 
+/// Full machine-readable coverage report (`scan-coverage-v1`).
+#[derive(Debug, Serialize)]
+pub struct CoverageReport<'a> {
+    pub schema_version: &'static str,
+    pub coverage: &'a ScanCoverageDetails,
+    pub inventory: &'a [ParserEntry],
+    pub by_language: BTreeMap<&'static str, usize>,
+    pub gaps_by_reason: BTreeMap<&'static str, usize>,
+    pub gaps_by_directory: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> CoverageReport<'a> {
+    /// Build a full coverage report summarizing parser inventory and coverage gaps.
+    pub fn new(coverage: &'a ScanCoverageDetails, inventory: &'a [ParserEntry]) -> Self {
+        let mut report = Self {
+            schema_version: "scan-coverage-v1",
+            coverage,
+            inventory,
+            by_language: BTreeMap::new(),
+            gaps_by_reason: BTreeMap::new(),
+            gaps_by_directory: BTreeMap::new(),
+        };
+        for entry in inventory {
+            *report.by_language.entry(entry.language).or_default() += 1;
+        }
+        for gap in coverage.gaps() {
+            *report
+                .gaps_by_reason
+                .entry(gap.reason.as_str())
+                .or_default() += 1;
+            let dir = gap.path.split_once('/').map_or(".", |(dir, _)| dir);
+            *report.gaps_by_directory.entry(dir).or_default() += 1;
+        }
+        report
+    }
+}
+
 #[derive(Debug, Default)]
 struct CoverageEvents {
     skipped: BTreeMap<(PathBuf, DetailedCoverageReason), Option<String>>,

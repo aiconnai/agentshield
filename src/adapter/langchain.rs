@@ -90,6 +90,30 @@ impl super::Adapter for LangChainAdapter {
     }
 }
 
+impl LangChainAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut super::workspace::WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        super::pipeline::load_framework_target_with_workspace(
+            root,
+            filter,
+            Framework::LangChain,
+            "langchain-project",
+            |lang| {
+                matches!(
+                    lang,
+                    Language::Python | Language::TypeScript | Language::JavaScript
+                )
+            },
+            None,
+            workspace,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

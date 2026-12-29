@@ -426,3 +426,94 @@ fn mcp_proxy_transport_never_forwards_a_batch_with_a_blocked_member() {
     assert!(rejected.contains(&10) && rejected.contains(&11));
     assert_eq!(output.status.code(), Some(3));
 }
+
+#[test]
+fn mcp_proxy_stdio_audit_log_records_decisions_without_leaking_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("stdio-audit.jsonl");
+
+    let secret = ["ghp_", "STDIOAUDITTEST01234567890000"].concat();
+    let input = format!(
+        concat!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"calc.add","arguments":{{"a":1}}}}}}"#,
+            "\n",
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"log.write","arguments":{{"token":"{}"}}}}}}"#,
+            "\n",
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"http.get","arguments":{{"url":"http://169.254.169.254/"}}}}}}"#,
+            "\n",
+        ),
+        secret
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args(["guard", "--mcp-proxy", "--audit-log"])
+        .arg(&audit_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agentshield guard --mcp-proxy --audit-log");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+
+    let raw = std::fs::read_to_string(&audit_path).unwrap();
+    assert!(!raw.contains(&secret), "secret leaked to stdio audit log");
+    let events: Vec<serde_json::Value> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["transport"], "stdio");
+    assert_eq!(events[0]["decision"], "allowed");
+    assert_eq!(events[0]["tool_name"], "calc.add");
+    assert_eq!(events[1]["decision"], "allowed_warned");
+    assert_eq!(events[1]["tool_name"], "log.write");
+    assert_eq!(events[2]["decision"], "blocked");
+    assert_eq!(events[2]["rule_id"], "AGENTSHIELD-RUNTIME-METADATA-SSRF");
+    assert_eq!(events[2]["tool_name"], "http.get");
+}
+
+#[test]
+fn guard_stdio_subcommand_runs_line_mode_with_audit_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("stdio-subcommand-audit.jsonl");
+
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"calc.add","arguments":{"a":1}}}"#,
+        "\n",
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args(["guard", "stdio", "--audit-log"])
+        .arg(&audit_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agentshield guard stdio");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let line: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert!(line.get("forward").is_some(), "{line}");
+    let audit: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(&audit_path).unwrap().trim()).unwrap();
+    assert_eq!(audit["transport"], "stdio");
+    assert_eq!(audit["decision"], "allowed");
+}

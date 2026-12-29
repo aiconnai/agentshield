@@ -1,6 +1,7 @@
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader};
@@ -10,7 +11,8 @@ use url::Url;
 use super::response_redaction::{InspectedBody, inspect_body, withheld_response};
 use super::sse::stream_sse_body;
 use super::types::{
-    AtomicMetrics, HttpAuditEvent, MAX_HTTP_HEAD_BYTES, SessionRegistry, is_valid_session_id,
+    AtomicMetrics, AuditFileHandle, HttpAuditEvent, MAX_HTTP_HEAD_BYTES, SessionRegistry,
+    TargetAddrCache, is_valid_session_id,
 };
 use crate::error::ShieldError;
 use crate::http_transport::{
@@ -18,12 +20,14 @@ use crate::http_transport::{
     content_length, header_field, header_values, http_authority, is_hop_by_hop_header,
     read_final_response, relay_response_body, resolve_upstream_host, with_timeout,
 };
+use crate::runtime::audit_sink::append_record;
 
 pub(crate) const MAX_GET_SSE_CONNECTIONS: u64 = 32;
 pub(crate) const MAX_POST_SSE_CONNECTIONS: u64 = 16;
 
 pub(crate) struct ForwardAudit<'a> {
     pub(crate) audit_log: &'a Option<PathBuf>,
+    pub(crate) audit_file: Option<&'a Arc<AuditFileHandle>>,
     pub(crate) peer_addr: &'a SocketAddr,
     pub(crate) method: &'a str,
     pub(crate) path: &'a str,
@@ -39,6 +43,7 @@ pub(crate) struct ForwardRequest<'a> {
     pub(crate) session_id: Option<&'a str>,
     pub(crate) redact_response_id: Option<serde_json::Value>,
     pub(crate) audit: Option<ForwardAudit<'a>>,
+    pub(crate) target_cache: Option<&'a TargetAddrCache>,
 }
 
 pub(crate) async fn forward_http_request(
@@ -182,6 +187,7 @@ pub(crate) async fn forward_http_request(
                         if let Some(audit) = &request.audit {
                             log_audit(
                                 audit.audit_log,
+                                audit.audit_file,
                                 metrics,
                                 AuditRecord {
                                     client_addr: audit.peer_addr,
@@ -192,7 +198,8 @@ pub(crate) async fn forward_http_request(
                                     tool_name: audit.tool_name,
                                     session_id: request.session_id,
                                 },
-                            );
+                            )
+                            .await;
                         }
                         &metrics.http_results_masked
                     }
@@ -306,6 +313,7 @@ async fn send_withheld_response(
     if let Some(audit) = audit {
         log_audit(
             audit.audit_log,
+            audit.audit_file,
             metrics,
             AuditRecord {
                 client_addr: audit.peer_addr,
@@ -316,7 +324,8 @@ async fn send_withheld_response(
                 tool_name: audit.tool_name,
                 session_id: audit.session_id,
             },
-        );
+        )
+        .await;
     }
     let body = withheld_response(id, reason).to_string();
     send_http_response(client_write, 200, "OK", "application/json", body.as_bytes()).await
@@ -411,6 +420,24 @@ async fn sse_over_capacity(
     .await
 }
 
+async fn resolve_before(
+    deadline: tokio::time::Instant,
+    host: &str,
+    port: u16,
+) -> io::Result<Vec<SocketAddr>> {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    with_timeout(remaining, resolve_upstream_host(host, port)).await
+}
+
+#[tokio::test]
+async fn expired_connect_budget_prevents_even_immediate_resolution() {
+    let result = resolve_before(tokio::time::Instant::now(), "127.0.0.1", 80).await;
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+}
+
 async fn open_upstream(target_url: &Url, request: &ForwardRequest<'_>) -> io::Result<TcpStream> {
     let host = target_url
         .host_str()
@@ -420,12 +447,40 @@ async fn open_upstream(target_url: &Url, request: &ForwardRequest<'_>) -> io::Re
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing upstream port"))?;
     let host = host.trim_matches(['[', ']']);
     let connect_deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
-    let addrs = resolve_upstream_host(host, port).await?;
-    let mut upstream = with_timeout(
+    let is_ip_literal = host.parse::<IpAddr>().is_ok();
+    let (addrs, used_cache) = if is_ip_literal {
+        (resolve_before(connect_deadline, host, port).await?, false)
+    } else if let Some(cached) = request.target_cache.and_then(TargetAddrCache::get) {
+        (cached, true)
+    } else {
+        let resolved = resolve_before(connect_deadline, host, port).await?;
+        if let Some(cache) = request.target_cache {
+            cache.set(resolved.clone());
+        }
+        (resolved, false)
+    };
+    let mut upstream = match with_timeout(
         connect_deadline.saturating_duration_since(tokio::time::Instant::now()),
         TcpStream::connect(&addrs[..]),
     )
-    .await?;
+    .await
+    {
+        Ok(stream) => stream,
+        Err(err) => {
+            if used_cache && let Some(cache) = request.target_cache {
+                cache.invalidate();
+                let refreshed = resolve_before(connect_deadline, host, port).await?;
+                cache.set(refreshed.clone());
+                with_timeout(
+                    connect_deadline.saturating_duration_since(tokio::time::Instant::now()),
+                    TcpStream::connect(&refreshed[..]),
+                )
+                .await?
+            } else {
+                return Err(err);
+            }
+        }
+    };
 
     let mut req_header = format!(
         "{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept-Encoding: identity\r\n",
@@ -523,11 +578,13 @@ pub(crate) struct AuditRecord<'a> {
 
 /// Append one JSONL event to the audit log, if one is configured.
 ///
-/// Auditing never stops the proxy: a failure to open or write the file is
-/// counted in `metrics` and reported on stderr when an outage starts and when
-/// it ends, not once per request.
-pub(crate) fn log_audit(
+/// Offloads file I/O to Tokio's blocking pool with a shared writer lock
+/// (when available) so Tokio worker threads never block on disk I/O. Auditing
+/// never stops the proxy: a failure to open or write the file is counted in
+/// `metrics` and reported on stderr when an outage starts and when it ends.
+pub(crate) async fn log_audit(
     audit_path: &Option<PathBuf>,
+    audit_file: Option<&Arc<AuditFileHandle>>,
     metrics: &AtomicMetrics,
     record: AuditRecord<'_>,
 ) {
@@ -544,9 +601,19 @@ pub(crate) fn log_audit(
         tool_name: record.tool_name.map(String::from),
         session_id: record.session_id.map(String::from),
     };
-    let result = serde_json::to_string(&event)
-        .map_err(io::Error::from)
-        .and_then(|json_line| append_audit_line(path_buf, &json_line));
+    let result = match serde_json::to_string(&event) {
+        Ok(json_line) => {
+            let handle = audit_file.cloned();
+            let path = path_buf.clone();
+            tokio::task::spawn_blocking(move || match handle {
+                Some(h) => append_record(&h.path, &h.lock, &json_line),
+                None => append_audit_line(&path, &json_line),
+            })
+            .await
+            .unwrap_or_else(|err| Err(io::Error::other(err)))
+        }
+        Err(err) => Err(io::Error::from(err)),
+    };
     if let Some(message) = note_audit_outcome(metrics, path_buf, result) {
         eprintln!("{message}");
     }
@@ -595,4 +662,42 @@ pub(crate) fn note_audit_outcome(
             })
         }
     }
+}
+
+#[tokio::test]
+async fn http_audit_follows_rotated_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let rotated = dir.path().join("old");
+    let handle = Arc::new(AuditFileHandle::new(path.clone()));
+    let metrics = AtomicMetrics::new();
+    let peer = "127.0.0.1:1".parse().unwrap();
+    for event in ["first", "second", "third"] {
+        log_audit(
+            &Some(path.clone()),
+            Some(&handle),
+            &metrics,
+            AuditRecord {
+                client_addr: &peer,
+                method: "POST",
+                path: "/mcp",
+                decision: event,
+                rule_id: None,
+                tool_name: None,
+                session_id: None,
+            },
+        )
+        .await;
+        let record = std::fs::read_to_string(&path).unwrap();
+        assert!(record.contains(event));
+        assert_eq!(record.lines().count(), 1);
+        if event == "first" {
+            std::fs::rename(&path, &rotated).unwrap();
+            std::fs::write(&path, "").unwrap();
+        }
+        if event == "second" {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+    assert_eq!(std::fs::read_to_string(rotated).unwrap().lines().count(), 1);
 }

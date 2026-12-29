@@ -1,3 +1,4 @@
+pub(crate) mod audit_sink;
 pub mod event;
 pub mod guard;
 pub mod mcp_proxy;

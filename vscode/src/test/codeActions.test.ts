@@ -184,3 +184,26 @@ test("opening a file cannot bind a diagnostic that lacks a scanned editor revisi
   assert.deepEqual(actions, []);
   assert.equal(diagnosticContext.get(diagnostic as never)?.revision, undefined);
 });
+
+test("compact npm entries keep suppression without an unusable Quick Fix", () => {
+  const provider = new AgentShieldCodeActionProvider();
+  const range = new vscodeMock.Range(0, 0, 0, 20);
+  for (const [text, count] of [
+    ['{"dependencies":{"pkg":"^1"}}', 1],
+    ['"pkg":"^1", "other":"^2"', 1],
+    ['  "pkg": "^1",', 2],
+  ] as const) {
+    const document = { uri: { fsPath: "/workspace/package.json" }, version: 1, lineCount: 1, lineAt: () => ({ text }) };
+    const diagnostic = new vscodeMock.Diagnostic(range, "Unpinned", vscodeMock.DiagnosticSeverity.Warning);
+    diagnostic.source = "AgentShield";
+    diagnostic.code = { value: "SHIELD-009" };
+    diagnosticContext.set(diagnostic as never, {
+      id: 1,
+      finding: { autofixable: true, fingerprint: "a".repeat(64), location: { line: 1 } } as never,
+      revision: { document: document as never, version: 1 },
+    });
+    const actions = provider.provideCodeActions(document as never, range as never, { diagnostics: [diagnostic] } as never, {} as never);
+    assert.equal(actions.length, count);
+    assert.ok(actions.some(action => action.command?.command === "agentshield.suppressFinding"));
+  }
+});

@@ -333,4 +333,161 @@ fn list_suppressions_handles_multibyte_fingerprints() {
         "{stdout}"
     );
     assert!(!stdout.contains(&fingerprint), "{stdout}");
+
+    // JSON output must never truncate fingerprints or long reasons.
+    let json_out = run(
+        temp.path(),
+        &[
+            "list-suppressions",
+            "--config",
+            "custom.toml",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(json_out.status.code(), Some(0));
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(parsed["schema_version"], "suppressions-v1");
+    assert_eq!(parsed["total"], 1);
+    assert_eq!(parsed["active"], 1);
+    assert_eq!(parsed["expired"], 0);
+    assert_eq!(parsed["suppressions"][0]["fingerprint"], fingerprint);
+    assert_eq!(parsed["suppressions"][0]["reason"], "Reviewed");
+    assert_eq!(parsed["suppressions"][0]["status"], "active");
+}
+
+#[test]
+fn doctor_format_json_init_egress_and_list_rules_autofixable() {
+    let temp = tempfile::tempdir().unwrap();
+
+    // `doctor --format json` matches legacy `doctor --json`
+    let via_format = run(temp.path(), &["doctor", "--format", "json"]);
+    let via_flag = run(temp.path(), &["doctor", "--json"]);
+    assert_eq!(via_format.status.code(), Some(0));
+    assert_eq!(via_flag.status.code(), Some(0));
+    assert_eq!(via_format.stdout, via_flag.stdout);
+
+    // `init --egress` writes a valid, loadable starter egress policy and respects --force
+    let created = run(temp.path(), &["init", "--egress"]);
+    assert_eq!(created.status.code(), Some(0));
+    let egress_path = temp.path().join("agentshield.egress.toml");
+    assert!(egress_path.is_file());
+    let policy = agentshield::egress::policy::EgressPolicy::load(&egress_path)
+        .expect("starter egress policy must parse and validate cleanly");
+    assert_eq!(policy.schema_version, 1);
+
+    let refused = run(temp.path(), &["init", "--egress"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("already exists"),
+        "expected overwrite guard"
+    );
+
+    let forced = run(temp.path(), &["init", "--egress", "--force"]);
+    assert_eq!(forced.status.code(), Some(0));
+
+    // `list-rules --format json` exposes additive `autofixable` flag
+    let rules_out = run(temp.path(), &["list-rules", "--format", "json"]);
+    assert_eq!(rules_out.status.code(), Some(0));
+    let rules: Vec<serde_json::Value> = serde_json::from_slice(&rules_out.stdout).unwrap();
+    let find_rule = |id: &str| rules.iter().find(|r| r["id"] == id).unwrap();
+    assert_eq!(find_rule("SHIELD-009")["autofixable"], true);
+    assert_eq!(find_rule("SHIELD-016")["autofixable"], true);
+    assert_eq!(find_rule("SHIELD-001")["autofixable"], false);
+}
+
+#[test]
+fn baseline_scan_warns_about_expired_suppression_only_once() {
+    let temp = workspace_with_marker();
+    let root = temp.path();
+    std::fs::write(
+        root.join(".agentshield.toml"),
+        "[[policy.suppressions]]\nfingerprint = \"0000000000000000000000000000000000000000000000000000000000000000\"\nreason = \"expired\"\nexpires = \"2020-01-01\"\n",
+    )
+    .unwrap();
+    BaselineFile::new(vec![])
+        .save(&root.join("baseline.json"))
+        .unwrap();
+
+    let output = run(
+        root,
+        &[
+            "scan",
+            ".",
+            "--format",
+            "json",
+            "--baseline",
+            "baseline.json",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expired_count = stderr
+        .lines()
+        .filter(|line| line.contains("has expired"))
+        .count();
+    assert_eq!(
+        expired_count, 1,
+        "expired suppression warning must only appear once under --baseline, stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn suppress_validates_workspace_independently_of_policy_location() {
+    for config in ["policy.toml", "settings/policy.toml"] {
+        let temp = workspace_with_marker();
+        let root = temp.path();
+        std::fs::create_dir(root.join("settings")).unwrap();
+        std::fs::rename(root.join(".agentshield/rules"), root.join("custom")).unwrap();
+        std::fs::write(root.join(config), "").unwrap();
+        let scan = || {
+            let output = run(
+                root,
+                &[
+                    "scan",
+                    ".",
+                    "--format",
+                    "json",
+                    "--config",
+                    config,
+                    "--rules-dir",
+                    "custom",
+                    "--ignore-tests",
+                ],
+            );
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        let before = scan();
+        let fp = before["findings"][0]["fingerprint"].as_str().unwrap();
+        let output = run(
+            root,
+            &[
+                "suppress",
+                fp,
+                "--reason",
+                "reviewed",
+                "--config",
+                config,
+                "--scan-root",
+                ".",
+                "--rules-dir",
+                "custom",
+                "--ignore-tests",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            Config::load(&root.join(config))
+                .unwrap()
+                .policy
+                .suppressions[0]
+                .fingerprint,
+            fp
+        );
+        assert!(!root.join(".agentshield.toml").exists());
+        assert!(scan()["findings"].as_array().unwrap().is_empty());
+    }
 }

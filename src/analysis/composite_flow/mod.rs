@@ -38,8 +38,33 @@ pub fn build_composite_flow_candidates(
     Vec::new()
 }
 
+#[cfg(feature = "typescript")]
+pub(crate) fn build_composite_flow_candidates_with_cache(
+    tools: &[ToolFlowInput],
+    sources: &[SourceUnit<'_>],
+    cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<CompositeFlowCandidate> {
+    builder::build_with_cache(tools, sources, cache)
+}
+
+#[cfg(not(feature = "typescript"))]
+pub(crate) fn build_composite_flow_candidates_with_cache(
+    _tools: &[ToolFlowInput],
+    _sources: &[SourceUnit<'_>],
+    _cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<CompositeFlowCandidate> {
+    Vec::new()
+}
+
 pub(crate) fn compute_composite_flows_for_target(
     target: &crate::ir::ScanTarget,
+) -> Vec<CompositeFlowCandidate> {
+    compute_composite_flows_for_target_with_cache(target, None)
+}
+
+pub(crate) fn compute_composite_flows_for_target_with_cache(
+    target: &crate::ir::ScanTarget,
+    cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
 ) -> Vec<CompositeFlowCandidate> {
     let source_for_composite = target
         .source_files
@@ -67,5 +92,5 @@ pub(crate) fn compute_composite_flows_for_target(
         }
     }
 
-    build_composite_flow_candidates(&tool_flow_inputs, &source_for_composite)
+    build_composite_flow_candidates_with_cache(&tool_flow_inputs, &source_for_composite, cache)
 }

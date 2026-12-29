@@ -80,6 +80,25 @@ impl super::Adapter for AutoGenAdapter {
     }
 }
 
+impl AutoGenAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut super::workspace::WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        super::pipeline::load_framework_target_with_workspace(
+            root,
+            filter,
+            Framework::AutoGen,
+            "autogen-project",
+            |lang| lang == Language::Python,
+            Some(extract_autogen_tools_from_source),
+            workspace,
+        )
+    }
+}
+
 pub(crate) fn extract_autogen_tools_from_source(path: &Path, content: &str) -> Vec<ToolSurface> {
     let mut tools = Vec::new();
     let mut doc_map = std::collections::HashMap::new();

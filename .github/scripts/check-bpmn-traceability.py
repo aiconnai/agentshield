@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
+GUIDE_START = "<!-- traceability-summary:start -->"
+GUIDE_END = "<!-- traceability-summary:end -->"
 
 
 def repository_file(base, relative):
@@ -115,6 +117,94 @@ def linked_tests(controls):
             targets[target][name].append(control["id"])
 
     return targets
+
+
+def summary_counts(controls):
+    if not isinstance(controls, list) or not controls:
+        raise ValueError("expected a nonempty controls array")
+    targets = linked_tests(controls)
+    total_unique = sum(len(v) for v in targets.values())
+    tests_set = set()
+    published_map = defaultdict(set)
+    for control in controls:
+        for ref in control["tests"]:
+            tests_set.add(rust_test(ref))
+        if "published_test" in control:
+            published_map[rust_test(control["published_test"]["test"])].add(control["id"])
+    published_exclusive_keys = sorted(k for k in published_map if k not in tests_set)
+    tests_unique = len(tests_set)
+    published_exclusive = len(published_exclusive_keys)
+    published_exclusive_controls = sorted(
+        {cid for key in published_exclusive_keys for cid in published_map[key]}
+    )
+    if tests_unique + published_exclusive != total_unique:
+        raise ValueError(
+            f"inconsistent unique test totals: {tests_unique} + {published_exclusive} != {total_unique}"
+        )
+    return {
+        "controls": len(controls),
+        "total_unique": total_unique,
+        "targets": len(targets),
+        "tests_unique": tests_unique,
+        "published_exclusive": published_exclusive,
+        "published_exclusive_controls": published_exclusive_controls,
+    }
+
+
+def render_guide_summary(matrix_name, controls):
+    counts = summary_counts(controls)
+    header = (
+        f"**Contagem vigente da matriz (checkout atual):** a [matriz de rastreabilidade]({matrix_name}) "
+        f"cobre **{counts['controls']} controles (`AS-*`)** ligados a "
+        f"**{counts['total_unique']} testes Rust únicos** distribuídos em "
+        f"**{counts['targets']} alvos Cargo** "
+    )
+    pub_count = counts["published_exclusive"]
+    if pub_count > 0:
+        label = "`published_test` exclusivo" if pub_count == 1 else "`published_test` exclusivos"
+        controls_list = ", ".join(f"`{cid}`" for cid in counts["published_exclusive_controls"])
+        body = (
+            f"{header}({counts['tests_unique']} referências únicas em `tests` + "
+            f"{pub_count} {label} em {controls_list})."
+        )
+    else:
+        body = f"{header}({counts['tests_unique']} referências únicas em `tests`)."
+    return f"{GUIDE_START}\n{body}\n{GUIDE_END}"
+
+
+def project_guide(guide_text, block):
+    if guide_text.count(GUIDE_START) != 1 or guide_text.count(GUIDE_END) != 1:
+        raise ValueError(
+            f"guide must contain exactly one {GUIDE_START!r} and one {GUIDE_END!r} marker"
+        )
+    start_idx = guide_text.index(GUIDE_START)
+    end_idx = guide_text.index(GUIDE_END)
+    if start_idx > end_idx:
+        raise ValueError("guide traceability summary markers are reversed")
+    end_exclusive = end_idx + len(GUIDE_END)
+    return guide_text[:start_idx] + block + guide_text[end_exclusive:]
+
+
+def check_guide(matrix_path, guide_path, *, update=False):
+    if matrix_path.resolve().parent != guide_path.resolve().parent:
+        raise ValueError("guide and matrix must share a directory")
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    if not isinstance(matrix, dict):
+        raise ValueError("expected a matrix object")
+    block = render_guide_summary(matrix_path.name, matrix.get("controls"))
+    current = guide_path.read_text(encoding="utf-8")
+    projected = project_guide(current, block)
+    if projected == current:
+        return []
+    if update:
+        guide_path.write_text(projected, encoding="utf-8")
+        return []
+    rel_guide = guide_path.relative_to(ROOT) if guide_path.is_relative_to(ROOT) else guide_path
+    rel_matrix = matrix_path.relative_to(ROOT) if matrix_path.is_relative_to(ROOT) else matrix_path
+    return [
+        f"{rel_guide}: traceability summary is out of date; expected:\n{block}\n"
+        f"Run: python3 .github/scripts/check-bpmn-traceability.py {rel_matrix} --update-guide {rel_guide}"
+    ]
 
 
 def cargo_sections(output):
@@ -230,10 +320,19 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="emit the linked test plan as TSV")
     mode.add_argument("--results", type=Path, help="verify a full Cargo log or a directory of per-target libtest logs")
+    guide_mode = parser.add_mutually_exclusive_group()
+    guide_mode.add_argument("--check-guide", help="verify the generated traceability summary block in a Markdown guide")
+    guide_mode.add_argument("--update-guide", help="rewrite the generated traceability summary block in a Markdown guide")
     args = parser.parse_args()
+    if args.update_guide is not None and (args.plan or args.results is not None):
+        parser.error("--update-guide cannot be combined with --plan or --results")
+    guide_arg = args.check_guide if args.check_guide is not None else args.update_guide
     try:
         matrix_path = repository_file(ROOT, args.matrix)
         count, errors = validate(matrix_path, plan=args.plan, results=args.results)
+        if not errors and guide_arg is not None:
+            guide_path = repository_file(ROOT, guide_arg)
+            errors.extend(check_guide(matrix_path, guide_path, update=args.update_guide is not None))
     except (OSError, ValueError, ET.ParseError) as error:
         errors = [str(error)]
     if errors:
@@ -241,7 +340,12 @@ def main():
             print(f"{args.matrix}: {error}", file=sys.stderr)
         return 1
     if not args.plan:
-        print(f"{args.matrix}: traceability references valid across {count} controls")
+        suffix = ""
+        if args.update_guide is not None:
+            suffix = f" (guide updated: {args.update_guide})"
+        elif args.check_guide is not None:
+            suffix = f" (guide summary matches: {args.check_guide})"
+        print(f"{args.matrix}: traceability references valid across {count} controls{suffix}")
     return 0
 
 

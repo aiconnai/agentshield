@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::Value;
 use toml_edit::{ImDocument, Item};
 
-use crate::adapter::inventory::{DirectTextSource, FileInventory, TextSource};
+use crate::adapter::inventory::{DirectTextSource, TextSource};
 use crate::config::ScanPathFilter;
 use crate::ir::SourceLocation;
 use crate::ir::dependency_surface::{Dependency, DependencySurface, LockfileFormat, LockfileInfo};
@@ -29,7 +29,7 @@ pub fn parse_dependencies(root: &Path, filter: &ScanPathFilter) -> DependencySur
 pub(crate) fn parse_dependencies_with_inventory(
     root: &Path,
     filter: &ScanPathFilter,
-    inventory: &mut FileInventory,
+    inventory: &mut (impl TextSource + ?Sized),
 ) -> (DependencySurface, Option<LockfileInfo>) {
     let surface = parse_dependency_surface(root, filter, inventory);
     let additional_lock = needs_additional_python_lock(&surface)
@@ -68,7 +68,7 @@ fn needs_additional_python_lock(surface: &DependencySurface) -> bool {
 pub(in crate::adapter) fn parse_dependency_surface(
     root: &Path,
     filter: &ScanPathFilter,
-    source: &mut impl TextSource,
+    source: &mut (impl TextSource + ?Sized),
 ) -> DependencySurface {
     let mut surface = DependencySurface::default();
 
@@ -223,7 +223,7 @@ fn manifest_location(path: &Path, line: usize) -> SourceLocation {
 fn read_lockfile(
     root: &Path,
     filter: &ScanPathFilter,
-    source: &mut impl TextSource,
+    source: &mut (impl TextSource + ?Sized),
     candidates: &[(&str, LockfileFormat)],
 ) -> Option<LockfileInfo> {
     candidates.iter().find_map(|&(filename, format)| {

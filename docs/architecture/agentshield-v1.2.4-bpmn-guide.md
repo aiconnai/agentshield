@@ -6,7 +6,7 @@ Comece por **Visão geral — comandos do AgentShield** (`P_CLI`). O primeiro lo
 
 ![Mapa da CLI com os 9 comandos de projeto, código e execução](agentshield-v1.2.4-overview.svg)
 
-O arquivo reúne **31 diagramas OMG BPMN 2.0.2** na revisão [fd7612b](https://github.com/aiconnai/agentshield/commit/fd7612bd2a20cc4cfa05e732eec3da54c8282c0e) (main após a tag [v1.2.4](https://github.com/aiconnai/agentshield/releases/tag/v1.2.4) (f1b9f6d) e o PR #126, com o subcomando `verify`, a fachada Rust `ScanRequest`, `--coverage-report` e o gate de regressão de cobertura na CI). São **29 processos** e **2 subprocessos colapsados** (`Scan_Core` e `Proxy_Message`), todos descritivos (`isExecutable="false"`), somando **528 nós de fluxo**, **561 fluxos de sequência** e **34 `callActivity`s** com `calledElement` integralmente resolvido. Em um editor compatível com múltiplos diagramas, selecione a vista pelo nome. A [matriz de rastreabilidade](agentshield-v1.2.4-source-map.json) vincula o modelo a **36 controles (`AS-*`)** verificados por **289 testes Rust únicos** em **32 alvos Cargo** (288 referências únicas em `tests` e 1 teste publicado em `published_test`).
+O arquivo reúne **31 diagramas OMG BPMN 2.0.2** na revisão [fd7612b](https://github.com/aiconnai/agentshield/commit/fd7612bd2a20cc4cfa05e732eec3da54c8282c0e) (main após a tag [v1.2.4](https://github.com/aiconnai/agentshield/releases/tag/v1.2.4) (f1b9f6d) e o PR #126, com o subcomando `verify`, a fachada Rust `ScanRequest`, `--coverage-report` e o gate de regressão de cobertura na CI). São **29 processos** e **2 subprocessos colapsados** (`Scan_Core` e `Proxy_Message`), todos descritivos (`isExecutable="false"`), somando **528 nós de fluxo**, **561 fluxos de sequência** e **34 `callActivity`s** com `calledElement` integralmente resolvido. Em um editor compatível com múltiplos diagramas, selecione a vista pelo nome. A contagem vigente da [matriz de rastreabilidade](agentshield-v1.2.4-source-map.json) para o checkout atual está projetada em [Rastreabilidade e verificação](#rastreabilidade-e-verificação).
 
 Para acompanhar o scanner de ponta a ponta, abra **Scan — comando, status e código de saída** (`P_Scan`), siga para **Scan — orquestração, cobertura, baseline e saída** (`Scan_Core`) e aprofunde em **Adaptadores e parsers** (`P_Adapters`), **Análise estática** (`P_StaticAnalysis`) e **Motor de regras** (`P_RuleEngine`). Para uma chamada MCP em tempo de execução, percorra `P_Guard` → `P_Proxy` → `Proxy_Message` → `P_Delivery` e `P_Redaction` (ou `P_GuardStdin` no modo pontual). Para política de egresso, combine `P_Wrap` e `P_EgressProxy`. Integrações (`P_RustAPI`, `P_PythonSDK`, `P_VSCodeExt`, `P_Action`) e workflows de CI/distribuição (`P_CI`, `P_Release`, `P_Docker`, `P_Python`, `P_VSCode`) têm entradas independentes.
 
@@ -198,7 +198,11 @@ A [Action](../../action.yml) valida a integridade SHA-256 do binário baixado, s
 
 ## Rastreabilidade e verificação
 
-A [matriz v1.2.4](agentshield-v1.2.4-source-map.json) cobre **36 controles (`AS-*`)** ligados a **289 testes Rust únicos** distribuídos em **32 alvos Cargo** (288 referências únicas em `tests` + 1 `published_test` em `AS-SCAN-RETURN-001`). Um teste compartilhado entre controles é executado uma vez por alvo e precisa registrar exatamente uma aprovação por nome exato no alvo correspondente. Testes do SDK Python (`pytest`), da extensão VS Code (`node:test`) e da Action E2E (`action-e2e.yml`) rodam nos respectivos workflows.
+<!-- traceability-summary:start -->
+**Contagem vigente da matriz (checkout atual):** a [matriz de rastreabilidade](agentshield-v1.2.4-source-map.json) cobre **36 controles (`AS-*`)** ligados a **295 testes Rust únicos** distribuídos em **32 alvos Cargo** (294 referências únicas em `tests` + 1 `published_test` exclusivo em `AS-SCAN-RETURN-001`).
+<!-- traceability-summary:end -->
+
+Um teste compartilhado entre controles é executado uma vez por alvo e precisa registrar exatamente uma aprovação por nome exato no alvo correspondente. Testes do SDK Python (`pytest`), da extensão VS Code (`node:test`) e da Action E2E (`action-e2e.yml`) rodam nos respectivos workflows.
 
 | Grupo | Controles (`AS-*`) | Escopo verificado |
 | --- | --- | --- |
@@ -219,7 +223,7 @@ Para reproduzir localmente, use Python 3 e Rust estável na raiz do repositório
 
 ```bash
 python3 -B .github/scripts/test_bpmn_traceability.py
-python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json
+python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json --check-guide docs/architecture/agentshield-v1.2.4-bpmn-guide.md
 ```
 
 **2. Validação completa contra a execução real da suíte de testes:**

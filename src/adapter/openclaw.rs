@@ -4,6 +4,7 @@ use crate::adapter::walk::{
     CheckedDir, DetectionRoot, EntryKind, read_source_file, record_unanalyzed_code,
     source_walker_for,
 };
+use crate::adapter::workspace::WorkspaceSnapshot;
 use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::taint_builder::build_data_surface;
@@ -41,6 +42,76 @@ impl super::Adapter for OpenClawAdapter {
         Ok(skill_roots
             .iter()
             .map(|skill_root| load_skill_target(&root.checked, skill_root, &skill_roots, filter))
+            .collect())
+    }
+}
+
+impl OpenClawAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        let checked = CheckedDir::open(root)?;
+        let det_root = DetectionRoot::from_checked(checked, filter);
+        let skill_roots = find_openclaw_skill_roots(&det_root);
+
+        Ok(skill_roots
+            .iter()
+            .map(|skill_root| {
+                let name = skill_root
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "openclaw-skill".to_owned());
+                let mut source_files = Vec::new();
+                // Pruning and the depth budget are relative to each skill.
+                for entry in source_walker_for(&det_root.checked, skill_root, filter) {
+                    let path = entry.path();
+                    if skill_roots.iter().any(|other| {
+                        other != skill_root
+                            && other.starts_with(skill_root)
+                            && path.starts_with(other)
+                    }) {
+                        continue;
+                    }
+                    let extension = path
+                        .extension()
+                        .map(|extension| extension.to_string_lossy())
+                        .unwrap_or_default();
+                    let language = Language::from_extension(&extension);
+                    if !matches!(
+                        language,
+                        Language::Python | Language::Shell | Language::Markdown
+                    ) {
+                        record_unanalyzed_code(filter.coverage(), path, "OpenClaw");
+                        continue;
+                    }
+                    if let Some(sf) =
+                        workspace.read_source_cached(path, language, filter.coverage(), false)
+                    {
+                        source_files.push(sf);
+                    }
+                }
+                let execution = super::pipeline::build_execution_surface_with_workspace(
+                    &source_files,
+                    filter.coverage(),
+                    workspace,
+                );
+                let tools = Vec::new();
+                let data = build_data_surface(&tools, &execution);
+                ScanTarget {
+                    name,
+                    framework: Framework::OpenClaw,
+                    root_path: skill_root.to_path_buf(),
+                    tools,
+                    execution,
+                    data,
+                    dependencies: Default::default(),
+                    provenance: Default::default(),
+                    source_files,
+                }
+            })
             .collect())
     }
 }
@@ -150,6 +221,19 @@ mod tests {
             .expect("write skill file");
         std::fs::write(skill_root.join("tool.py"), source).expect("write source file");
         skill_root
+    }
+
+    #[test]
+    fn workspace_preserves_skill_relative_pruning() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        write_skill(root, "node_modules", "print(1)");
+        let filter = crate::config::ScanPathFilter::for_ignore_tests(false);
+        let mut workspace = super::WorkspaceSnapshot::new(super::CheckedDir::open(root).unwrap());
+        let targets = OpenClawAdapter
+            .load_with_workspace(root, &filter, &mut workspace)
+            .unwrap();
+        assert_eq!(targets[0].source_files.len(), 2);
     }
 
     #[test]

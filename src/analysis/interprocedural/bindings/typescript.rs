@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 use crate::analysis::composite_flow::ast::{
     binding_names, call_arguments, call_name, function_body, function_is_top_level, function_name,
@@ -13,21 +13,17 @@ use super::{Call, Operand, Parameter, Scope, Value, Variables};
 
 const MAX_SYNTAX_DEPTH: usize = 128;
 
-pub(super) fn scopes(file: &SourceFile) -> Vec<Scope> {
-    let mut parser = Parser::new();
-    let jsx = file
-        .path
-        .extension()
-        .is_some_and(|ext| ext == "tsx" || ext == "jsx");
-    let language = if jsx {
-        tree_sitter_typescript::LANGUAGE_TSX
-    } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    };
-    if parser.set_language(&language.into()).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(&file.content, None) else {
+pub(super) fn scopes(
+    file: &SourceFile,
+    syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<Scope> {
+    let Some(tree) = (match syntax_cache {
+        Some(cache) => cache.parse_ts(&file.path, &file.content),
+        None => {
+            let mut local = crate::parser::syntax_cache::SyntaxTreeCache::new();
+            local.parse_ts(&file.path, &file.content)
+        }
+    }) else {
         return Vec::new();
     };
     let root = tree.root_node();

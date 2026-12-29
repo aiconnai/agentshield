@@ -14,6 +14,18 @@ export interface AgentShieldReport {
   verdict: PolicyVerdict;
 }
 
+export interface ScanStatus {
+  schema_version: string;
+  outcome: "passed" | "failed_policy" | "no_adapter" | "scan_error";
+  exit_code: number;
+  finding_count: number;
+}
+
+export type ScanResult =
+  | { kind: "report"; report: AgentShieldReport }
+  | { kind: "no_adapter"; message: string }
+  | { kind: "error"; message: string };
+
 export interface Finding {
   rule_id: string;
   rule_name: string;
@@ -28,6 +40,8 @@ export interface Finding {
   cwe_id: string | null;
   /** Stable 64-char SHA-256 hex fingerprint; present in JSON output only. */
   fingerprint: string | null;
+  /** Whether AgentShield has a deterministic autofix for this finding. */
+  autofixable?: boolean;
 }
 
 export interface SourceLocation {

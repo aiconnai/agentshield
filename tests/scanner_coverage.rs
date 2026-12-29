@@ -329,3 +329,114 @@ fn scan_coverage_reports_links_and_special_entries_without_reading_them() {
     let rejection = scan_with_coverage_details(&linked_root, &ScanOptions::default(), &[], &[]);
     assert!(matches!(rejection, Err(ShieldError::Io(_))));
 }
+
+#[test]
+fn polyglot_repo_walks_once_and_parses_each_code_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("mcp.json"), "{}").unwrap();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[project]\nname = \"poly\"\ndependencies = [\"langchain==0.3.0\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"poly","dependencies":{"ai":"4.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".cursorrules"), "# Rules\nBe concise.\n").unwrap();
+    fs::write(
+        root.join("server.py"),
+        "def greet(name: str):\n    return name\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool.ts"),
+        "export function greet(name: string) { return name; }\n",
+    )
+    .unwrap();
+
+    let (report, coverage) = scan(root);
+    assert!(
+        report.targets.len() >= 4,
+        "expected MCP + LangChain + VercelAi + CursorRules targets, got {:?}",
+        report
+            .targets
+            .iter()
+            .map(|t| t.framework)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        coverage.load_work.walks, 1,
+        "expected a single workspace walk"
+    );
+    assert_eq!(
+        coverage.load_work.parser_runs, 2,
+        "expected each unique code file to be parsed once across all matching adapters"
+    );
+    #[cfg(all(feature = "python", feature = "typescript"))]
+    {
+        assert_eq!(coverage.parser.parsed, 2);
+        assert_eq!(coverage.gaps().count(), 0, "{coverage:?}");
+    }
+    #[cfg(not(all(feature = "python", feature = "typescript")))]
+    {
+        assert_eq!(coverage.parser.parsed + coverage.parser.partial, 2);
+    }
+}
+
+#[test]
+fn non_mcp_adapters_report_unsupported_and_out_of_language_code_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("pyproject.toml"),
+        "[project]\nname = \"crew\"\ndependencies = [\"crewai==0.50.0\"]\n",
+    )
+    .unwrap();
+    fs::write(root.join("agent.py"), "def run():\n    return 'ok'\n").unwrap();
+    fs::write(root.join("helper.rs"), "pub fn helper() -> u8 { 1 }\n").unwrap();
+    fs::write(root.join("extra.ts"), "export const x = 1;\n").unwrap();
+
+    let (report, coverage) = scan(root);
+    assert_eq!(report.targets.len(), 1);
+    assert_eq!(report.targets[0].framework, Framework::CrewAi);
+    assert!(
+        coverage.gaps().any(|gap| {
+            gap.path == "helper.rs" && gap.reason == DetailedCoverageReason::ParserUnsupported
+        }),
+        "expected helper.rs parser_unsupported gap: {coverage:?}"
+    );
+    assert!(
+        coverage.gaps().any(|gap| {
+            gap.path == "extra.ts" && gap.reason == DetailedCoverageReason::ParserUnsupported
+        }),
+        "expected extra.ts deferred unanalyzed gap: {coverage:?}"
+    );
+}
+
+#[test]
+fn malformed_openapi_and_tools_json_are_reported_as_parser_failed() {
+    let gpt_dir = tempfile::tempdir().unwrap();
+    fs::write(gpt_dir.path().join("ai-plugin.json"), r#"{"name":"demo"}"#).unwrap();
+    fs::write(gpt_dir.path().join("openapi.json"), "{invalid openapi").unwrap();
+    let (_, gpt_coverage) = scan(gpt_dir.path());
+    assert!(
+        gpt_coverage.gaps().any(|gap| {
+            gap.path == "openapi.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected openapi.json parser_failed gap: {gpt_coverage:?}"
+    );
+
+    let mcp_dir = tempfile::tempdir().unwrap();
+    fs::write(mcp_dir.path().join("mcp.json"), "{}").unwrap();
+    fs::write(mcp_dir.path().join("tools.json"), "{invalid tools").unwrap();
+    let (_, mcp_coverage) = scan(mcp_dir.path());
+    assert!(
+        mcp_coverage.gaps().any(|gap| {
+            gap.path == "tools.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected tools.json parser_failed gap: {mcp_coverage:?}"
+    );
+}

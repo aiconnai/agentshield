@@ -629,3 +629,58 @@ fn verify_returns_exit_2_on_input_and_config_errors() {
         Some(2)
     );
 }
+
+#[test]
+fn verify_format_json_emits_structured_success_and_failure() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    let pkg = workspace.path().join("pkg");
+    write_minimal_mcp(&pkg);
+
+    let key_path = workspace.path().join("ed25519.key");
+    write_secret_key(&key_path, &tv1_secret());
+    let env_path = workspace.path().join("attestation.dsse.json");
+
+    let certify = run_cli(&[
+        "certify",
+        pkg.to_str().unwrap(),
+        "--sign-key",
+        key_path.to_str().unwrap(),
+        "--output",
+        env_path.to_str().unwrap(),
+    ]);
+    assert_eq!(certify.status.code(), Some(0));
+
+    let ok = run_cli(&[
+        "verify",
+        env_path.to_str().unwrap(),
+        "--trusted-key",
+        RFC8032_TV1_PUBLIC_HEX,
+        "--source",
+        pkg.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(ok.status.code(), Some(0));
+    let parsed: Value = serde_json::from_slice(&ok.stdout).expect("verify success JSON");
+    assert_eq!(parsed["schema_version"], "verify-v1");
+    assert_eq!(parsed["verified"], true);
+    assert_eq!(parsed["version"], "v2");
+    assert_eq!(parsed["legacy"], false);
+    assert_eq!(parsed["source_verified"], true);
+    assert_eq!(parsed["subject"]["sha256"].as_str().unwrap().len(), 64);
+
+    let other_hex = hex::encode(public_key(&OTHER_SECRET));
+    let failed = run_cli(&[
+        "verify",
+        env_path.to_str().unwrap(),
+        "--trusted-key",
+        &other_hex,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let failure: Value = serde_json::from_slice(&failed.stdout).expect("verify failure JSON");
+    assert_eq!(failure["schema_version"], "verify-v1");
+    assert_eq!(failure["verified"], false);
+    assert!(failure["error"].is_string());
+}

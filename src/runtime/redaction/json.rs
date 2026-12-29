@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::engine::redact_text;
+use super::engine::redact_text_cow;
 use super::types::{Redaction, RedactionKind, replacement_for_key_redacted_value};
 
 pub fn redact_runtime_event(
@@ -47,10 +47,10 @@ pub fn redact_runtime_event(
 
 pub(crate) fn redact_optional_string(value: &mut Option<String>, redactions: &mut Vec<Redaction>) {
     if let Some(text) = value {
-        let report = redact_text(text);
-        if !report.redactions.is_empty() {
-            *text = report.redacted_text;
-            redactions.extend(report.redactions);
+        let (redacted, found) = redact_text_cow(text);
+        if !found.is_empty() {
+            *text = redacted.into_owned();
+            redactions.extend(found);
         }
     }
 }
@@ -94,10 +94,10 @@ pub(crate) fn redact_json_value(
                     });
                 }
             } else {
-                let report = redact_text(text);
-                if !report.redactions.is_empty() {
-                    *text = report.redacted_text;
-                    redactions.extend(report.redactions);
+                let (redacted, found) = redact_text_cow(text);
+                if !found.is_empty() {
+                    *text = redacted.into_owned();
+                    redactions.extend(found);
                 }
             }
         }
@@ -163,10 +163,10 @@ pub(crate) fn redact_overflowed_subtree(
                         });
                     }
                 } else {
-                    let report = redact_text(text);
-                    if !report.redactions.is_empty() {
-                        *text = report.redacted_text;
-                        redactions.extend(report.redactions);
+                    let (redacted, found) = redact_text_cow(text);
+                    if !found.is_empty() {
+                        *text = redacted.into_owned();
+                        redactions.extend(found);
                     }
                 }
             }
@@ -188,79 +188,136 @@ pub(crate) fn redact_overflowed_subtree(
 }
 
 pub(crate) fn secret_kind_for_json_key(key: &str) -> Option<RedactionKind> {
-    let normalized = normalized_json_key(key);
-    let tokens: Vec<&str> = normalized
-        .split('_')
-        .filter(|token| !token.is_empty())
-        .collect();
-    let compact = tokens.join("");
-
-    if compact == "awssecretaccesskey" || compact == "secretaccesskey" {
-        return Some(RedactionKind::AwsSecretAccessKey);
-    }
-
-    if matches!(compact.as_str(), "apikey" | "accesskey" | "privatekey") {
-        return Some(RedactionKind::GenericSecret);
-    }
-
-    if contains_token_sequence(&tokens, &["aws", "secret", "access", "key"])
-        || contains_token_sequence(&tokens, &["secret", "access", "key"])
+    if eq_compact_ascii_ignore_case(key, b"awssecretaccesskey")
+        || eq_compact_ascii_ignore_case(key, b"secretaccesskey")
     {
         return Some(RedactionKind::AwsSecretAccessKey);
     }
 
-    if contains_token_sequence(&tokens, &["api", "key"])
-        || contains_token_sequence(&tokens, &["access", "key"])
-        || contains_token_sequence(&tokens, &["private", "key"])
-    {
-        return Some(RedactionKind::GenericSecret);
+    let mut found_generic = eq_compact_ascii_ignore_case(key, b"apikey")
+        || eq_compact_ascii_ignore_case(key, b"accesskey")
+        || eq_compact_ascii_ignore_case(key, b"privatekey");
+
+    let mut prev2: Option<&str> = None;
+    let mut prev1: Option<&str> = None;
+
+    for token in ascii_alnum_tokens(key) {
+        if let (Some(p2), Some(p1)) = (prev2, prev1)
+            && p2.eq_ignore_ascii_case("secret")
+            && p1.eq_ignore_ascii_case("access")
+            && token.eq_ignore_ascii_case("key")
+        {
+            return Some(RedactionKind::AwsSecretAccessKey);
+        }
+
+        if !found_generic {
+            if let Some(p1) = prev1
+                && token.eq_ignore_ascii_case("key")
+                && (p1.eq_ignore_ascii_case("api")
+                    || p1.eq_ignore_ascii_case("access")
+                    || p1.eq_ignore_ascii_case("private"))
+            {
+                found_generic = true;
+            } else if is_generic_secret_token(token) {
+                found_generic = true;
+            }
+        }
+
+        prev2 = prev1;
+        prev1 = Some(token);
     }
 
-    if tokens.iter().any(|token| {
-        matches!(
-            *token,
-            "secret"
-                | "password"
-                | "passwd"
-                | "pwd"
-                | "token"
-                | "credential"
-                | "credentials"
-                | "auth"
-                | "authorization"
-                | "bearer"
-                | "cookie"
-                | "session"
-                | "sessionid"
-        )
-    }) {
-        return Some(RedactionKind::GenericSecret);
-    }
-
-    None
+    found_generic.then_some(RedactionKind::GenericSecret)
 }
 
-pub(crate) fn normalized_json_key(key: &str) -> String {
-    let mut normalized = String::with_capacity(key.len());
-    let mut previous_was_separator = false;
-
-    for character in key.chars() {
-        if character.is_ascii_alphanumeric() {
-            normalized.push(character.to_ascii_lowercase());
-            previous_was_separator = false;
-        } else if !previous_was_separator {
-            normalized.push('_');
-            previous_was_separator = true;
+fn eq_compact_ascii_ignore_case(key: &str, expected_lower: &[u8]) -> bool {
+    let mut iter = key.bytes().filter(u8::is_ascii_alphanumeric);
+    for &expected in expected_lower {
+        match iter.next() {
+            Some(byte) if byte.to_ascii_lowercase() == expected => {}
+            _ => return false,
         }
     }
-
-    normalized.trim_matches('_').to_string()
+    iter.next().is_none()
 }
 
-pub(crate) fn contains_token_sequence(tokens: &[&str], sequence: &[&str]) -> bool {
-    !sequence.is_empty()
-        && tokens.len() >= sequence.len()
-        && tokens
-            .windows(sequence.len())
-            .any(|window| window == sequence)
+fn ascii_alnum_tokens(key: &str) -> impl Iterator<Item = &str> {
+    key.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+}
+
+fn is_generic_secret_token(token: &str) -> bool {
+    [
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "token",
+        "credential",
+        "credentials",
+        "auth",
+        "authorization",
+        "bearer",
+        "cookie",
+        "session",
+        "sessionid",
+    ]
+    .iter()
+    .any(|keyword| token.eq_ignore_ascii_case(keyword))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_alloc_secret_key_classifier_matches_expected_kinds() {
+        assert_eq!(
+            secret_kind_for_json_key("AWS_SECRET_ACCESS_KEY"),
+            Some(RedactionKind::AwsSecretAccessKey)
+        );
+        assert_eq!(
+            secret_kind_for_json_key("awsSecretAccessKey"),
+            Some(RedactionKind::AwsSecretAccessKey)
+        );
+        assert_eq!(
+            secret_kind_for_json_key("my.secret-access_key"),
+            Some(RedactionKind::AwsSecretAccessKey)
+        );
+        for generic in [
+            "apiKey",
+            "x-api-key",
+            "private_key",
+            "access.key",
+            "Authorization",
+            "user_password",
+            "sessionId",
+            "cookie",
+            "bearer",
+            "auth",
+            "credentials",
+        ] {
+            assert_eq!(
+                secret_kind_for_json_key(generic),
+                Some(RedactionKind::GenericSecret),
+                "expected GenericSecret for {generic}"
+            );
+        }
+        for benign in [
+            "jsonrpc",
+            "method",
+            "params",
+            "tokenize",
+            "author",
+            "secretarial",
+            "monkey",
+            "primary_key",
+        ] {
+            assert_eq!(
+                secret_kind_for_json_key(benign),
+                None,
+                "unexpected classification for {benign}"
+            );
+        }
+    }
 }

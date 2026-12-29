@@ -1,13 +1,15 @@
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use once_cell::sync::Lazy;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use url::{Position, Url};
 
@@ -24,7 +26,8 @@ pub(crate) const REJECT_DRAIN_FALLBACK_BYTES: usize = 64 * 1024;
 /// Bounded wait when draining unread client body bytes after half-closing the write side.
 pub(crate) const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_DNS_QUERIES: usize = 16;
-static ACTIVE_DNS_QUERIES: AtomicUsize = AtomicUsize::new(0);
+static DNS_SEMAPHORE: Lazy<Arc<Semaphore>> =
+    Lazy::new(|| Arc::new(Semaphore::new(MAX_DNS_QUERIES)));
 
 const OVER_CAPACITY: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -73,46 +76,29 @@ pub(crate) async fn with_timeout<T>(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "HTTP proxy I/O timed out"))?
 }
 
-/// Do system DNS on a bounded set of blocking tasks. A timed-out caller
-/// releases its connection, while the DNS permit stays with the OS lookup.
+/// Do system DNS on a bounded set of blocking tasks, queuing excess lookups up
+/// to `CONNECT_TIMEOUT` via a semaphore. A timed-out caller releases its
+/// connection, while the DNS permit stays with the OS lookup until it finishes.
 pub(crate) async fn resolve_upstream_host(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
 
-    let permit = ActiveDnsQuery::acquire(&ACTIVE_DNS_QUERIES)?;
     let host = host.to_owned();
-    let query = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        (host.as_str(), port)
-            .to_socket_addrs()
-            .map(|addresses| addresses.collect())
-    });
-    with_timeout(CONNECT_TIMEOUT, async {
+    with_timeout(CONNECT_TIMEOUT, async move {
+        let permit = Arc::clone(&DNS_SEMAPHORE)
+            .acquire_owned()
+            .await
+            .map_err(|_| io::Error::other("HTTP proxy DNS semaphore closed"))?;
+        let query = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            (host.as_str(), port)
+                .to_socket_addrs()
+                .map(|addresses| addresses.collect())
+        });
         query.await.map_err(io::Error::other)?
     })
     .await
-}
-
-struct ActiveDnsQuery<'a>(&'a AtomicUsize);
-
-impl<'a> ActiveDnsQuery<'a> {
-    fn acquire(counter: &'a AtomicUsize) -> io::Result<Self> {
-        counter
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < MAX_DNS_QUERIES).then_some(count + 1)
-            })
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::WouldBlock, "HTTP proxy DNS capacity reached")
-            })?;
-        Ok(Self(counter))
-    }
-}
-
-impl Drop for ActiveDnsQuery<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
 }
 
 /// Read one line using a fixed byte budget, including any newline. A partial
@@ -499,8 +485,8 @@ mod tests {
 
     #[tokio::test]
     async fn dns_work_keeps_its_admission_after_caller_deadline() {
-        static WORK: AtomicUsize = AtomicUsize::new(0);
-        let permit = ActiveDnsQuery::acquire(&WORK).unwrap();
+        let semaphore = Arc::new(Semaphore::new(1));
+        let permit = Arc::clone(&semaphore).acquire_owned().await.unwrap();
         let (release, wait_for_release) = std::sync::mpsc::channel::<()>();
         let job = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -512,10 +498,10 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert_eq!(WORK.load(Ordering::Relaxed), 1);
+        assert_eq!(semaphore.available_permits(), 0);
         release.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while WORK.load(Ordering::Relaxed) != 0 {
+            while semaphore.available_permits() != 1 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })

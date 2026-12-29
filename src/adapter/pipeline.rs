@@ -16,6 +16,7 @@ use crate::parser;
 use super::inventory::FileInventory;
 use super::python_probe::{PythonImportProbe, has_recursive_python_import};
 use super::walk::{DetectionRoot, code_language};
+use super::workspace::WorkspaceSnapshot;
 
 pub(super) type ToolExtractor = fn(&Path, &str) -> Vec<ToolSurface>;
 
@@ -134,6 +135,78 @@ pub(super) fn load_framework_target(
         provenance,
         source_files,
     }])
+}
+
+pub(super) fn load_framework_target_with_workspace(
+    root: &Path,
+    filter: &ScanPathFilter,
+    framework: Framework,
+    default_name: &str,
+    keep_lang: fn(Language) -> bool,
+    extractor: Option<ToolExtractor>,
+    workspace: &mut WorkspaceSnapshot,
+) -> Result<Vec<ScanTarget>> {
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| default_name.into());
+
+    let adapter_label = framework.to_string();
+    let source_files = workspace.collect_matching_sources(filter, keep_lang, &adapter_label);
+
+    let mut tools = Vec::new();
+    if let Some(extract_fn) = extractor {
+        for sf in &source_files {
+            tools.extend(extract_fn(&sf.path, &sf.content));
+        }
+        for tool in &mut tools {
+            project_declared_permissions(tool);
+            project_declared_description(tool);
+        }
+    }
+
+    let execution =
+        build_execution_surface_with_workspace(&source_files, filter.coverage(), workspace);
+    let data = build_data_surface(&tools, &execution);
+    let dependencies = super::mcp::dependencies::parse_dependency_surface(root, filter, workspace);
+    let provenance =
+        super::mcp::provenance::parse_provenance_with_inventory(root, filter, workspace);
+
+    Ok(vec![ScanTarget {
+        name,
+        framework,
+        root_path: root.to_path_buf(),
+        tools,
+        execution,
+        data,
+        dependencies,
+        provenance,
+        source_files,
+    }])
+}
+
+pub(super) fn build_execution_surface_with_workspace(
+    source_files: &[SourceFile],
+    coverage: &CoverageRecorder,
+    workspace: &mut WorkspaceSnapshot,
+) -> ExecutionSurface {
+    let mut parsed_files = workspace.parse_source_files(source_files, coverage);
+
+    super::entry_points::mark_framework_entry_points(source_files, &mut parsed_files);
+    apply_cross_file_sanitization(&mut parsed_files);
+
+    let mut execution = ExecutionSurface::default();
+    for (_, parsed) in parsed_files {
+        execution.commands.extend(parsed.commands);
+        execution.file_operations.extend(parsed.file_operations);
+        execution
+            .network_operations
+            .extend(parsed.network_operations);
+        execution.env_accesses.extend(parsed.env_accesses);
+        execution.dynamic_exec.extend(parsed.dynamic_exec);
+    }
+
+    execution
 }
 
 pub(super) fn parse_source_files(

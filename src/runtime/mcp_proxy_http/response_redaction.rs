@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::http_transport::{BODY_TIMEOUT, header_values, with_timeout};
-use crate::runtime::redaction::redact_text;
+use crate::runtime::redaction::engine::redact_text_cow;
 
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
@@ -174,9 +174,9 @@ pub(super) async fn inspect_body(
 
     let mut changed = false;
     for JsonObject(item) in &mut response.result.0.content {
-        let report = redact_text(&item.text);
-        if !report.redactions.is_empty() {
-            item.text = report.redacted_text;
+        let (redacted, redactions) = redact_text_cow(&item.text);
+        if !redactions.is_empty() {
+            item.text = redacted.into_owned();
             changed = true;
         }
     }

@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use url::{Host, Url};
@@ -231,4 +231,62 @@ pub struct HttpSseProxyConfig {
     pub policy: ProxyPolicy,
     pub audit_log: Option<PathBuf>,
     pub allowed_origins: Vec<String>,
+}
+
+const TARGET_ADDR_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// Short-lived DNS cache for the fixed `--target` upstream host, avoiding a
+/// blocking `getaddrinfo` call per request while invalidating immediately on
+/// connect failure.
+pub(crate) struct TargetAddrCache {
+    cached: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
+}
+
+impl TargetAddrCache {
+    pub(crate) fn new() -> Self {
+        Self {
+            cached: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn get(&self) -> Option<Vec<SocketAddr>> {
+        let guard = self
+            .cached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (stored_at, addrs) = guard.as_ref()?;
+        (stored_at.elapsed() < TARGET_ADDR_CACHE_TTL).then(|| addrs.clone())
+    }
+
+    pub(crate) fn set(&self, addrs: Vec<SocketAddr>) {
+        let mut guard = self
+            .cached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = Some((Instant::now(), addrs));
+    }
+
+    pub(crate) fn invalidate(&self) {
+        let mut guard = self
+            .cached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = None;
+    }
+}
+
+/// Serialized writes for `--audit-log`, shared across HTTP connections
+/// and written on Tokio's blocking pool.
+pub(crate) struct AuditFileHandle {
+    pub(crate) path: PathBuf,
+    pub(crate) lock: Mutex<()>,
+}
+
+impl AuditFileHandle {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            lock: Mutex::new(()),
+        }
+    }
 }

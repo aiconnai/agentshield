@@ -2,6 +2,7 @@ pub(crate) mod common;
 pub mod json_schema;
 pub mod python;
 pub mod shell;
+pub(crate) mod syntax_cache;
 pub mod typescript;
 
 use std::collections::HashSet;

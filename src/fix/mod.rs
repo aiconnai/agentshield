@@ -2,9 +2,47 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::rules::Finding;
+pub use crate::rules::finding::{AUTOFIXABLE_RULES, is_rule_autofixable};
 
 pub mod dependencies;
 pub mod deserializer;
+
+pub(crate) fn supports_finding(finding: &Finding) -> bool {
+    let (Some(loc), Some(evidence)) = (&finding.location, finding.evidence.first()) else {
+        return false;
+    };
+    if loc.line == 0 {
+        return false;
+    }
+    match finding.rule_id.as_str() {
+        "SHIELD-016" => {
+            loc.file.extension().is_some_and(|ext| ext == "py")
+                && deserializer::replacement_for(&evidence.description).is_some()
+        }
+        "SHIELD-009" => loc
+            .file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|file| dependencies::supports(file, &evidence.description)),
+        _ => false,
+    }
+}
+
+fn selected_fix(
+    content: &str,
+    file: &Path,
+    finding: &Finding,
+    pending_import: &mut Option<(usize, &'static str)>,
+) -> Option<FixOutput> {
+    if !supports_finding(finding) {
+        return None;
+    }
+    match finding.rule_id.as_str() {
+        "SHIELD-016" => deserializer::fix_selected(content, file, finding, pending_import),
+        "SHIELD-009" => dependencies::fix_selected(content, file, finding),
+        _ => None,
+    }
+}
 
 /// Summary of a fix applied to a single line or AST node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,11 +188,13 @@ impl FixEngine {
             return Ok(None);
         }
         let content = std::fs::read_to_string(file)?;
-        let fix = match finding.rule_id.as_str() {
-            "SHIELD-016" => deserializer::fix_selected(&content, file, finding),
-            "SHIELD-009" => dependencies::fix_selected(&content, file, finding),
-            _ => None,
-        };
+        let mut pending_import = None;
+        let mut fix = selected_fix(&content, file, finding, &mut pending_import);
+        if let (Some(fix), Some((line, import))) = (&mut fix, pending_import)
+            && let Some((offset, _)) = source_line(&fix.content, line)
+        {
+            fix.content.insert_str(offset, import);
+        }
         Ok(fix
             .filter(|fix| fix.content != content)
             .map(|fix| FilePatch {
@@ -187,22 +227,24 @@ fn generate_file_patch(file_path: PathBuf, findings: &[&Finding]) -> Option<File
     let mut current_content = content.clone();
     let mut applied_fixes = Vec::new();
 
-    if findings.iter().any(|f| f.rule_id == "SHIELD-016") {
-        if let Some(patched) = deserializer::fix_unsafe_deserializers(&current_content, &file_path)
+    // Never re-enable suppressed findings by applying a rule to the entire file.
+    let mut ordered = findings.to_vec();
+    ordered.sort_by_key(|f| std::cmp::Reverse(f.location.as_ref().map(|l| l.line)));
+    // Insert imports last so the original line numbers remain valid.
+    let mut pending_import = None;
+    for finding in ordered {
+        if let Some(patched) =
+            selected_fix(&current_content, &file_path, finding, &mut pending_import)
         {
             current_content = patched.content;
             applied_fixes.extend(patched.fixes);
         }
     }
 
-    if findings.iter().any(|f| f.rule_id == "SHIELD-009") {
-        if let Some(patched) = dependencies::fix_unpinned_dependencies(&current_content, &file_path)
-        {
-            current_content = patched.content;
-            applied_fixes.extend(patched.fixes);
-        }
+    if let Some((line, import)) = pending_import {
+        let (offset, _) = source_line(&current_content, line)?;
+        current_content.insert_str(offset, import);
     }
-
     (current_content != content).then_some(FilePatch {
         file_path,
         original_content: content,
@@ -360,5 +402,13 @@ mod tests {
         assert!(diff.contains("+++ b/test.txt"));
         assert!(diff.contains("-line 2"));
         assert!(diff.contains("+line 2 modified"));
+    }
+
+    #[test]
+    fn autofixable_rules_match_engine_dispatch() {
+        assert_eq!(AUTOFIXABLE_RULES, &["SHIELD-009", "SHIELD-016"]);
+        assert!(is_rule_autofixable("SHIELD-009"));
+        assert!(is_rule_autofixable("SHIELD-016"));
+        assert!(!is_rule_autofixable("SHIELD-003"));
     }
 }

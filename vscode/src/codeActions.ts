@@ -42,7 +42,13 @@ export class AgentShieldCodeActionProvider implements vscode.CodeActionProvider 
       const { finding } = entry;
 
       // 1. Auto-fix action for fixable rules
-      if (FIXABLE_RULES.has(ruleId) && finding.fingerprint && finding.location) {
+      const isFixable = finding.autofixable ?? FIXABLE_RULES.has(ruleId);
+      const npm = ruleId === "SHIELD-009" && /(?:^|[\\/])package\.json$/.test(document.uri.fsPath);
+      const line = finding.location?.line ?? 0;
+      // The CLI edits only standalone dependency entries, never inline objects.
+      const editable = !npm || (line > 0 && line <= document.lineCount
+        && /^\s*"[^"]+"\s*:\s*"(?:[~^]|>=)[a-zA-Z0-9_.-]+"\s*,?\s*$/.test(document.lineAt(line - 1).text));
+      if (isFixable && editable && finding.fingerprint && finding.location) {
         const fixAction = new vscode.CodeAction(
           `Fix with AgentShield: ${ruleId}`,
           vscode.CodeActionKind.QuickFix

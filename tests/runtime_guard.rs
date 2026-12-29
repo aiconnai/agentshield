@@ -221,13 +221,73 @@ fn metadata_endpoint_blocks_azure_ipv6_mapped_nat64_and_fullwidth_variants() {
     }
 }
 
+#[test]
+fn guard_eval_subcommand_matches_legacy_stdin_mode() {
+    let mut event = runtime_event(RuntimeAction::NetworkRequest);
+    event.url = Some("http://168.63.129.16/machine/?comp=goalstate".to_string());
+    let blocked_input = serde_json::to_vec(&event).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args(["guard", "eval", "--strict-schema"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agentshield guard eval");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(&blocked_input)
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let result: RuntimeGuardResult = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result.verdict, RuntimeVerdict::Block);
+
+    let ok_input = serde_json::to_vec(&runtime_event(RuntimeAction::ToolCall)).unwrap();
+    let mut ok_child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args(["guard", "eval"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agentshield guard eval");
+    ok_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(&ok_input)
+        .unwrap();
+    let ok_output = ok_child.wait_with_output().unwrap();
+    assert_eq!(ok_output.status.code(), Some(0));
+    let ok_result: RuntimeGuardResult = serde_json::from_slice(&ok_output.stdout).unwrap();
+    assert_eq!(ok_result.verdict, RuntimeVerdict::Allow);
+}
+
 fn run_guard_stdin(input: &[u8]) -> Output {
     run_guard_stdin_with_args(input, &[])
 }
 
 fn run_guard_stdin_with_args(input: &[u8], args: &[&str]) -> Output {
+    run_guard_mode("--stdin", input, args)
+}
+
+#[test]
+fn strict_schema_rejects_duplicate_fields_in_both_modes() {
+    let input = br#"{"schema_version":"v1","source":"stdin","source":"stdin","action":"tool_call","arguments":{},"redacted":false}"#;
+    for mode in ["--stdin", "eval"] {
+        assert_invalid_input_block(
+            run_guard_mode(mode, input, &["--strict-schema"]),
+            "malformed JSON runtime guard input",
+            true,
+        );
+    }
+}
+
+fn run_guard_mode(mode: &str, input: &[u8], args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
-        .args(["guard", "--stdin"])
+        .args(["guard", mode])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

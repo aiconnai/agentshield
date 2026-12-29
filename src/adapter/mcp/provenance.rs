@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::adapter::inventory::{DirectTextSource, FileInventory, TextSource};
+use crate::adapter::inventory::{DirectTextSource, TextSource};
 use crate::config::ScanPathFilter;
 use crate::ir::provenance_surface::ProvenanceSurface;
 
@@ -24,7 +24,7 @@ pub fn parse_provenance(root: &Path, filter: &ScanPathFilter) -> ProvenanceSurfa
 pub(crate) fn parse_provenance_with_inventory(
     root: &Path,
     filter: &ScanPathFilter,
-    inventory: &mut FileInventory,
+    inventory: &mut (impl TextSource + ?Sized),
 ) -> ProvenanceSurface {
     parse_provenance_with_source(root, filter, inventory)
 }
@@ -32,7 +32,7 @@ pub(crate) fn parse_provenance_with_inventory(
 fn parse_provenance_with_source(
     root: &Path,
     filter: &ScanPathFilter,
-    source: &mut impl TextSource,
+    source: &mut (impl TextSource + ?Sized),
 ) -> ProvenanceSurface {
     let mut prov = ProvenanceSurface::default();
 

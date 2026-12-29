@@ -22,7 +22,7 @@ jobs:
       - name: Test the BPMN traceability checker
         run: python3 -B .github/scripts/test_bpmn_traceability.py
       - name: Verify BPMN traceability references
-        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json
+        run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json --check-guide docs/architecture/agentshield-v1.2.4-bpmn-guide.md
       - name: Check documented paths and counts
         run: |
           python3 .github/scripts/check-docs.py

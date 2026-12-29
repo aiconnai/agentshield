@@ -94,17 +94,24 @@ impl<'a> ScopeCache<'a> {
         Self { repeated }
     }
 
-    fn scopes(&mut self, file: &'a SourceFile) -> Vec<Arc<Scope>> {
+    fn scopes(
+        &mut self,
+        file: &'a SourceFile,
+        syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+    ) -> Vec<Arc<Scope>> {
         let Some(entry) = self.repeated.get_mut(&scope_key(file)) else {
-            return owned_scopes(file);
+            return owned_scopes(file, syntax_cache);
         };
         entry.uses_left -= 1;
         if entry.uses_left == 0 {
-            return entry.scopes.take().unwrap_or_else(|| owned_scopes(file));
+            return entry
+                .scopes
+                .take()
+                .unwrap_or_else(|| owned_scopes(file, syntax_cache));
         }
         entry
             .scopes
-            .get_or_insert_with(|| owned_scopes(file))
+            .get_or_insert_with(|| owned_scopes(file, syntax_cache))
             .clone()
     }
 }
@@ -113,8 +120,14 @@ fn scope_key(file: &SourceFile) -> ScopeKey<'_> {
     (file.path.as_path(), file.language, file.content.as_str())
 }
 
-fn owned_scopes(file: &SourceFile) -> Vec<Arc<Scope>> {
-    scopes_for_file(file).into_iter().map(Arc::new).collect()
+fn owned_scopes(
+    file: &SourceFile,
+    syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<Arc<Scope>> {
+    scopes_for_file(file, syntax_cache)
+        .into_iter()
+        .map(Arc::new)
+        .collect()
 }
 
 struct Program<'a> {
@@ -132,15 +145,17 @@ impl<'a> Program<'a> {
         target: &'a ScanTarget,
         coverage: Option<&'a CoverageRecorder>,
         mut shared_scopes: Option<&mut ScopeCache<'a>>,
+        mut syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
     ) -> Self {
         let mut scopes = Vec::new();
         let mut named = HashMap::new();
         let mut imports = HashMap::new();
         let mut languages = HashMap::new();
         for file in &target.source_files {
-            let file_scopes = shared_scopes
-                .as_mut()
-                .map_or_else(|| owned_scopes(file), |cache| cache.scopes(file));
+            let file_scopes = match shared_scopes.as_mut() {
+                Some(cache) => cache.scopes(file, syntax_cache.as_deref_mut()),
+                None => owned_scopes(file, syntax_cache.as_deref_mut()),
+            };
             for scope in file_scopes {
                 if let Some(location) = &scope.limited_at {
                     record_limit(
@@ -650,8 +665,9 @@ fn analyze<'a>(
     credentials_only: bool,
     coverage: Option<&'a CoverageRecorder>,
     shared_scopes: Option<&mut ScopeCache<'a>>,
+    syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
 ) -> Vec<TaintPath> {
-    let program = Program::new(target, coverage, shared_scopes);
+    let program = Program::new(target, coverage, shared_scopes, syntax_cache);
     let mut paths = Vec::new();
     let mut visited_paths = HashSet::new();
 
@@ -731,7 +747,7 @@ fn analyze<'a>(
 /// Propagate established value dependencies through argument binding at each call.
 /// Unresolved calls, arguments and sink operands do not establish a taint path.
 pub fn propagate_interprocedural_taint(target: &ScanTarget, graph: &CallGraph) -> Vec<TaintPath> {
-    analyze(target, Some(graph), true, false, None, None)
+    analyze(target, Some(graph), true, false, None, None, None)
 }
 
 pub(crate) fn credential_paths(target: &ScanTarget) -> Vec<TaintPath> {
@@ -746,7 +762,7 @@ pub(crate) fn credential_paths(target: &ScanTarget) -> Vec<TaintPath> {
     {
         return Vec::new();
     }
-    analyze(target, None, false, true, None, None)
+    analyze(target, None, false, true, None, None, None)
 }
 
 fn needs_bindings(target: &ScanTarget) -> bool {
@@ -756,6 +772,7 @@ fn needs_bindings(target: &ScanTarget) -> bool {
 pub(crate) fn analyze_and_enrich_targets(
     bundles: &mut [AnalysisBundle],
     coverage: &CoverageRecorder,
+    mut syntax_cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
 ) {
     let paths_by_target: Vec<_> = {
         let mut shared_scopes = (bundles.len() > 1).then(|| {
@@ -778,6 +795,7 @@ pub(crate) fn analyze_and_enrich_targets(
                             false,
                             Some(coverage),
                             shared_scopes.as_mut(),
+                            syntax_cache.as_deref_mut(),
                         ),
                     )
                 } else {

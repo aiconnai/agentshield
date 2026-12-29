@@ -62,6 +62,67 @@ impl ProxyPolicy {
     }
 }
 
+/// Result of evaluating a JSON-RPC request once, carrying both the enforcement
+/// decision and the audit metadata needed by HTTP and stdio audit logs without
+/// re-running [`crate::runtime::evaluate_runtime_event`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AuditedDecision {
+    pub(crate) decision: ProxyDecision,
+    pub(crate) tool_names: Vec<String>,
+    pub(crate) blocked_tools: Vec<String>,
+    pub(crate) suppressed_tools: Vec<String>,
+    pub(crate) warned_tools: Vec<String>,
+    pub(crate) warned_rule_ids: Vec<String>,
+}
+
+struct SingleOutcome {
+    decision: ProxyDecision,
+    tool_name: Option<String>,
+    warned_rule_id: Option<String>,
+}
+
+fn deduplicate(values: &mut Vec<String>) {
+    if values.len() > 1 {
+        let mut seen = std::collections::HashSet::new();
+        values.retain(|value| seen.insert(value.clone()));
+    }
+}
+
+/// Evaluate an inbound JSON-RPC message (single object or batch) in one pass,
+/// returning both the proxy decision and structured audit facts.
+pub(crate) fn decide_with_audit(request: &Value, policy: &ProxyPolicy) -> AuditedDecision {
+    if let Value::Array(elements) = request {
+        return decide_batch(elements, policy);
+    }
+    let outcome = decide_single(request, policy);
+    let mut tool_names = Vec::new();
+    let mut blocked_tools = Vec::new();
+    let mut suppressed_tools = Vec::new();
+    let mut warned_tools = Vec::new();
+    let mut warned_rule_ids = Vec::new();
+
+    tool_names.extend(outcome.tool_name.clone());
+    match &outcome.decision {
+        ProxyDecision::Block(_) => blocked_tools.extend(outcome.tool_name),
+        ProxyDecision::ForwardSuppressed { .. } => suppressed_tools.extend(outcome.tool_name),
+        ProxyDecision::Forward => {
+            if let Some(rule_id) = outcome.warned_rule_id {
+                warned_rule_ids.push(rule_id);
+                warned_tools.extend(outcome.tool_name);
+            }
+        }
+    }
+
+    AuditedDecision {
+        decision: outcome.decision,
+        tool_names,
+        blocked_tools,
+        suppressed_tools,
+        warned_tools,
+        warned_rule_ids,
+    }
+}
+
 /// Decide what to do with one inbound JSON-RPC message.
 ///
 /// Non-`tools/call` messages always [`ProxyDecision::Forward`] (pass-through).
@@ -84,33 +145,81 @@ impl ProxyPolicy {
 ///   `id` the array is empty, which means nothing must be sent to the client;
 /// - an empty batch blocks with a single invalid-input error object.
 pub fn decide(request: &Value, policy: &ProxyPolicy) -> ProxyDecision {
-    if let Value::Array(elements) = request {
-        return decide_batch(elements, policy);
-    }
-    decide_single(request, policy)
+    decide_with_audit(request, policy).decision
 }
 
-fn decide_batch(elements: &[Value], policy: &ProxyPolicy) -> ProxyDecision {
+fn decide_batch(elements: &[Value], policy: &ProxyPolicy) -> AuditedDecision {
     if elements.is_empty() {
-        return ProxyDecision::Block(blocked_error(&Value::Null, "block", INVALID_INPUT_RULE_ID));
+        return AuditedDecision {
+            decision: ProxyDecision::Block(blocked_error(
+                &Value::Null,
+                "block",
+                INVALID_INPUT_RULE_ID,
+            )),
+            tool_names: Vec::new(),
+            blocked_tools: Vec::new(),
+            suppressed_tools: Vec::new(),
+            warned_tools: Vec::new(),
+            warned_rule_ids: Vec::new(),
+        };
     }
 
-    let decisions: Vec<ProxyDecision> = elements
+    let outcomes: Vec<SingleOutcome> = elements
         .iter()
         .map(|element| match element {
             Value::Object(_) => decide_single(element, policy),
-            _ => ProxyDecision::Block(blocked_error(&Value::Null, "block", INVALID_INPUT_RULE_ID)),
+            _ => SingleOutcome {
+                decision: ProxyDecision::Block(blocked_error(
+                    &Value::Null,
+                    "block",
+                    INVALID_INPUT_RULE_ID,
+                )),
+                tool_name: None,
+                warned_rule_id: None,
+            },
         })
         .collect();
 
-    let any_blocked = decisions
+    let mut tool_names = Vec::new();
+    let mut blocked_tools = Vec::new();
+    let mut suppressed_tools = Vec::new();
+    let mut warned_tools = Vec::new();
+    let mut warned_rule_ids = Vec::new();
+
+    for outcome in &outcomes {
+        tool_names.extend(outcome.tool_name.clone());
+        match &outcome.decision {
+            ProxyDecision::Block(_) => blocked_tools.extend(outcome.tool_name.clone()),
+            ProxyDecision::ForwardSuppressed { .. } => {
+                suppressed_tools.extend(outcome.tool_name.clone())
+            }
+            ProxyDecision::Forward => {
+                if let Some(rule_id) = &outcome.warned_rule_id {
+                    warned_rule_ids.push(rule_id.clone());
+                    warned_tools.extend(outcome.tool_name.clone());
+                }
+            }
+        }
+    }
+
+    for names in [
+        &mut tool_names,
+        &mut blocked_tools,
+        &mut suppressed_tools,
+        &mut warned_tools,
+        &mut warned_rule_ids,
+    ] {
+        deduplicate(names);
+    }
+
+    let any_blocked = outcomes
         .iter()
-        .any(|decision| matches!(decision, ProxyDecision::Block(_)));
+        .any(|outcome| matches!(outcome.decision, ProxyDecision::Block(_)));
     if any_blocked {
         let responses = elements
             .iter()
-            .zip(decisions)
-            .filter_map(|(element, decision)| match decision {
+            .zip(outcomes)
+            .filter_map(|(element, outcome)| match outcome.decision {
                 // Non-object members cannot carry an id; report them with a
                 // null id, as JSON-RPC 2.0 does for invalid requests.
                 ProxyDecision::Block(error) if !element.is_object() => Some(error),
@@ -120,28 +229,47 @@ fn decide_batch(elements: &[Value], policy: &ProxyPolicy) -> ProxyDecision {
                     .map(|id| blocked_error(id, "block", BATCH_REJECTED_RULE_ID)),
             })
             .collect();
-        return ProxyDecision::Block(Value::Array(responses));
+        return AuditedDecision {
+            decision: ProxyDecision::Block(Value::Array(responses)),
+            tool_names,
+            blocked_tools,
+            suppressed_tools,
+            warned_tools,
+            warned_rule_ids,
+        };
     }
 
-    let suppressed: Vec<String> = decisions
+    let suppressed: Vec<String> = outcomes
         .into_iter()
-        .filter_map(|decision| match decision {
+        .filter_map(|outcome| match outcome.decision {
             ProxyDecision::ForwardSuppressed { rule_id } => Some(rule_id),
             _ => None,
         })
         .collect();
-    if suppressed.is_empty() {
+    let decision = if suppressed.is_empty() {
         ProxyDecision::Forward
     } else {
         ProxyDecision::ForwardSuppressed {
             rule_id: suppressed.join(","),
         }
+    };
+    AuditedDecision {
+        decision,
+        tool_names,
+        blocked_tools,
+        suppressed_tools,
+        warned_tools,
+        warned_rule_ids,
     }
 }
 
-fn decide_single(request: &Value, policy: &ProxyPolicy) -> ProxyDecision {
+fn decide_single(request: &Value, policy: &ProxyPolicy) -> SingleOutcome {
     if request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return ProxyDecision::Forward;
+        return SingleOutcome {
+            decision: ProxyDecision::Forward,
+            tool_name: None,
+            warned_rule_id: None,
+        };
     }
 
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -150,7 +278,11 @@ fn decide_single(request: &Value, policy: &ProxyPolicy) -> ProxyDecision {
         Some(event) => event,
         // Fail closed: unparseable tools/call params are blocked.
         None => {
-            return ProxyDecision::Block(blocked_error(&id, "block", INVALID_INPUT_RULE_ID));
+            return SingleOutcome {
+                decision: ProxyDecision::Block(blocked_error(&id, "block", INVALID_INPUT_RULE_ID)),
+                tool_name: None,
+                warned_rule_id: None,
+            };
         }
     };
 
@@ -177,16 +309,28 @@ fn decide_single(request: &Value, policy: &ProxyPolicy) -> ProxyDecision {
     match (would_block, fail_on) {
         // A `never` override suppresses an otherwise-blocking verdict: forward,
         // but surface the suppressed rule id so the caller can audit it.
-        (true, FailOn::Never) => ProxyDecision::ForwardSuppressed { rule_id: rule_id() },
+        (true, FailOn::Never) => SingleOutcome {
+            decision: ProxyDecision::ForwardSuppressed { rule_id: rule_id() },
+            tool_name: Some(tool_name),
+            warned_rule_id: None,
+        },
         (true, _) => {
             let verdict = match result.verdict {
                 RuntimeVerdict::Block => "block",
                 RuntimeVerdict::Warn => "warn",
                 RuntimeVerdict::Allow => "allow",
             };
-            ProxyDecision::Block(blocked_error(&id, verdict, &rule_id()))
+            SingleOutcome {
+                decision: ProxyDecision::Block(blocked_error(&id, verdict, &rule_id())),
+                tool_name: Some(tool_name),
+                warned_rule_id: None,
+            }
         }
-        (false, _) => ProxyDecision::Forward,
+        (false, _) => SingleOutcome {
+            decision: ProxyDecision::Forward,
+            tool_name: Some(tool_name),
+            warned_rule_id: (result.verdict == RuntimeVerdict::Warn).then(rule_id),
+        },
     }
 }
 
@@ -562,5 +706,14 @@ mod tests {
             "AGENTSHIELD-RUNTIME-INVALID-INPUT"
         );
         assert_eq!(responses[1]["id"], 2);
+    }
+    #[test]
+    fn audit_batch_preserves_first_seen_order_for_many_distinct_names() {
+        let calls: Vec<_> = (0..2048).map(|n| json!({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":format!("tool_{}",n%1024),"arguments":{}}})).collect();
+        let result = decide_with_audit(&Value::Array(calls), &ProxyPolicy::default());
+        assert_eq!(
+            result.tool_names,
+            (0..1024).map(|n| format!("tool_{n}")).collect::<Vec<_>>()
+        );
     }
 }

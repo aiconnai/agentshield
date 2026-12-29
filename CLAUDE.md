@@ -425,7 +425,10 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 - Findings include scheme-v2 stable fingerprints (`src/rules/fingerprint.rs`, scan-root-relative canonical path + normalized snippet SHA-256) for baseline diffing and suppression
 - Target-directory `.agentshield.toml` and custom `.agentshield/rules` require explicit `--trust-target-config` when scanning untrusted paths (`src/config/trust.rs`)
 - `--baseline` / `--write-baseline` for CI noise reduction — only report new findings
-- `suppress` / `list-suppressions` CLI commands manage `.agentshield.toml` suppressions
+- `suppress` / `list-suppressions` CLI commands manage `.agentshield.toml` suppressions. Use `suppress --scan-root DIR --config FILE` when the policy lives outside the scan root.
+- Match scan settings with `--rules-dir` and `--ignore-tests` on suppress and fix. Both workspace and selected fixes honor `--config` and `--baseline`. Preview with `fix --dry-run --format json` before applying. A selected fix accepts `--fingerprint`, `--line` and `--scan-root`.
+- In list-rules JSON, `autofixable` indicates rule support. Scan JSON also checks location and evidence. A fix can still decline ambiguous or changed source.
+- Workspace loading shares source walks among compatible adapters. OpenClaw walks each skill independently. Detection and adapter-specific probes may read separately. Source and metadata caching admits 4 MiB of inputs or 1,024 entries, whichever comes first. TypeScript trees have a separate 4 MiB input budget and 256-entry limit. Larger scans may reread and reparse files. These limits exclude expanded IR and returned targets.
 - `certify` / `verify` commands generate and verify DSSE attestation envelopes with Ed25519 keys (`certify` supports `--sign-key -` for stdin streaming and prints the public key hex to `stderr`; `verify` supports repeated `--trusted-key` and optional `--source` content verification)
 - `--emit-egress-policy` analyzes scan results and generates a starter egress policy
 - PR inline annotations verified via [agentshield-test PR #1](https://github.com/aiconnai/agentshield-test/pull/1) (IBVI-488)

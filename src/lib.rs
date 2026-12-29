@@ -161,6 +161,62 @@ impl ScanReport {
     }
 }
 
+/// Machine-readable outcome classification for a scan invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStatusOutcome {
+    Passed,
+    FailedPolicy,
+    NoAdapter,
+    ScanError,
+}
+
+/// Versioned scan status payload (`scan-status-v1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ScanStatus {
+    pub schema_version: &'static str,
+    pub outcome: ScanStatusOutcome,
+    pub exit_code: i32,
+    pub finding_count: usize,
+}
+
+impl ScanStatus {
+    /// Build a versioned scan status from an outcome and effective finding count.
+    pub fn new(outcome: ScanStatusOutcome, finding_count: usize) -> Self {
+        let exit_code = match outcome {
+            ScanStatusOutcome::Passed => 0,
+            ScanStatusOutcome::FailedPolicy => 1,
+            ScanStatusOutcome::NoAdapter | ScanStatusOutcome::ScanError => 2,
+        };
+        Self {
+            schema_version: "scan-status-v1",
+            outcome,
+            exit_code,
+            finding_count,
+        }
+    }
+
+    /// Derive a scan status from a failed scan error.
+    pub fn from_error(error: &error::ShieldError) -> Self {
+        let outcome = if matches!(error, error::ShieldError::NoAdapter(_)) {
+            ScanStatusOutcome::NoAdapter
+        } else {
+            ScanStatusOutcome::ScanError
+        };
+        Self::new(outcome, 0)
+    }
+
+    /// Derive a scan status from a completed [`ScanOutcome`].
+    pub fn from_outcome(outcome: &ScanOutcome) -> Self {
+        let status_outcome = if outcome.report.verdict.pass {
+            ScanStatusOutcome::Passed
+        } else {
+            ScanStatusOutcome::FailedPolicy
+        };
+        Self::new(status_outcome, outcome.report.findings.len())
+    }
+}
+
 /// Extensible description of one scan, and the entry point of the stable facade.
 ///
 /// Fields are private and set through builder methods, so new inputs can be
@@ -189,6 +245,8 @@ pub struct ScanRequest<'a> {
     options: ScanOptions,
     policy: Option<ResolvedPolicy>,
     collect_inventory: bool,
+    require_complete_coverage: bool,
+    baseline: Option<&'a baseline::BaselineFile>,
     include_patterns: &'a [String],
     exclude_patterns: &'a [String],
 }
@@ -201,6 +259,8 @@ impl<'a> ScanRequest<'a> {
             options: ScanOptions::default(),
             policy: None,
             collect_inventory: false,
+            require_complete_coverage: false,
+            baseline: None,
             include_patterns: &[],
             exclude_patterns: &[],
         }
@@ -237,11 +297,25 @@ impl<'a> ScanRequest<'a> {
         self
     }
 
+    /// Fail the scan with [`error::ShieldError::Config`] when unexpected
+    /// coverage gaps prevent complete coverage.
+    pub fn require_complete_coverage(mut self, enabled: bool) -> Self {
+        self.require_complete_coverage = enabled;
+        self
+    }
+
+    /// Filter out findings matching `baseline` before evaluating the final
+    /// policy verdict, avoiding a second policy pass.
+    pub fn baseline(mut self, baseline: &'a baseline::BaselineFile) -> Self {
+        self.baseline = Some(baseline);
+        self
+    }
+
     /// Run the scan: detect framework, parse, analyze, evaluate policy.
     ///
     /// Target policy files follow the trust rule documented on [`scan`].
-    pub fn run(self) -> Result<ScanOutcome> {
-        let policy = match self.policy {
+    pub fn run(mut self) -> Result<ScanOutcome> {
+        let policy = match self.policy.take() {
             Some(policy) => policy,
             None => {
                 let policy = resolve_scan_policy(self.path, &self.options)?;
@@ -251,14 +325,7 @@ impl<'a> ScanRequest<'a> {
                 policy
             }
         };
-        execute_scan(
-            self.path,
-            &self.options,
-            policy,
-            self.include_patterns,
-            self.exclude_patterns,
-            self.collect_inventory,
-        )
+        execute_scan(&self, policy)
     }
 }
 
@@ -286,6 +353,52 @@ impl ScanOutcome {
     /// and any custom rules loaded from `rules_dir`.
     pub fn rule_metadata(&self) -> &[rules::RuleMetadata] {
         &self.rule_metadata
+    }
+
+    /// Derive the versioned [`ScanStatus`] for this outcome.
+    pub fn status(&self) -> ScanStatus {
+        ScanStatus::from_outcome(self)
+    }
+
+    /// Build a full [`coverage::CoverageReport`] if inventory collection was
+    /// enabled via [`ScanRequest::collect_inventory`].
+    pub fn coverage_report(&self) -> Option<coverage::CoverageReport<'_>> {
+        self.inventory
+            .as_deref()
+            .map(|entries| coverage::CoverageReport::new(&self.coverage, entries))
+    }
+
+    /// Fail with [`error::ShieldError::Config`] if any unexpected coverage gaps
+    /// were recorded during the scan.
+    pub fn ensure_complete_coverage(&self) -> Result<()> {
+        if self.coverage.gaps().next().is_some() {
+            return Err(error::ShieldError::Config(
+                "scan coverage incomplete; see coverage warnings above".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Filter out findings matching `baseline` and refresh `report.verdict` in a
+    /// single pass without re-applying ignore rules, overrides, or suppressions.
+    pub fn apply_baseline(&mut self, baseline: &baseline::BaselineFile) {
+        let scan_root = self.report.scan_root.clone();
+        self.report
+            .retain_findings(|finding, fp| !baseline.matches(finding, fp, &scan_root));
+        let fail_threshold = self.report.verdict.fail_threshold;
+        let highest_severity = self.report.findings.iter().map(|f| f.severity).max();
+        let failed = self
+            .report
+            .findings
+            .iter()
+            .any(|f| f.severity >= fail_threshold);
+        self.report.verdict = PolicyVerdict {
+            pass: !failed,
+            total_findings: self.report.findings.len(),
+            effective_findings: self.report.findings.len(),
+            highest_severity,
+            fail_threshold,
+        };
     }
 }
 
@@ -385,14 +498,15 @@ pub fn scan_with_resolved_policy_details(
 }
 
 /// Single scan pipeline behind [`ScanRequest::run`].
-fn execute_scan(
-    path: &Path,
-    options: &ScanOptions,
-    policy: ResolvedPolicy,
-    include_patterns: &[String],
-    exclude_patterns: &[String],
-    collect_inventory: bool,
-) -> Result<ScanOutcome> {
+fn execute_scan(request: &ScanRequest<'_>, policy: ResolvedPolicy) -> Result<ScanOutcome> {
+    let path = request.path;
+    let options = &request.options;
+    let include_patterns = request.include_patterns;
+    let exclude_patterns = request.exclude_patterns;
+    let collect_inventory = request.collect_inventory;
+    let require_complete_coverage = request.require_complete_coverage;
+    let baseline = request.baseline;
+
     let rules_dir = policy.rules_dir;
     let rules_dir_explicit = policy.rules_dir_explicit;
     let mut config = policy.config;
@@ -415,16 +529,24 @@ fn execute_scan(
     let ignore_tests = options.ignore_tests || config.scan.ignore_tests;
     let path_filter = ScanPathFilter::from_scan_config(&config.scan, ignore_tests)?;
     let path_filter_summary = path_filter.summary();
-    let mut bundles = adapter::auto_detect_analysis_with_filter(path, &path_filter)?;
+    let (mut bundles, mut syntax_cache) =
+        adapter::auto_detect_analysis_with_filter(path, &path_filter)?;
 
     crate::analysis::interprocedural::analyze_and_enrich_targets(
         &mut bundles,
         path_filter.coverage(),
+        Some(&mut syntax_cache),
     );
     let mut inventory = collect_inventory.then(Vec::new);
     let mut coverage = path_filter
         .coverage()
         .snapshot_with_inventory(path, inventory.as_mut());
+
+    if require_complete_coverage && coverage.gaps().next().is_some() {
+        return Err(error::ShieldError::Config(
+            "scan coverage incomplete".into(),
+        ));
+    }
 
     // Run detectors on all targets (built-in + custom)
     let mut engine = RuleEngine::new();
@@ -483,11 +605,20 @@ fn execute_scan(
     // not depend on which siblings are suppressed.
     let all_fingerprints = rules::fingerprint::compute_fingerprints(&all_findings, &scan_root);
 
-    // Apply policy (ignore rules, overrides, suppressions)
-    let (effective_findings, fingerprints) =
+    // Apply policy (ignore rules, overrides, suppressions) once, then optional baseline.
+    let (mut effective_findings, mut fingerprints) =
         config
             .policy
             .apply_with_fingerprints(&all_findings, &all_fingerprints, &scan_root);
+    if let Some(baseline) = baseline {
+        let (kept_findings, kept_fingerprints): (Vec<Finding>, Vec<String>) = effective_findings
+            .into_iter()
+            .zip(fingerprints)
+            .filter(|(finding, fp)| !baseline.matches(finding, fp, &scan_root))
+            .unzip();
+        effective_findings = kept_findings;
+        fingerprints = kept_fingerprints;
+    }
     let verdict = config.policy.evaluate(&effective_findings);
 
     let rule_metadata = engine.list_scanner_rules();

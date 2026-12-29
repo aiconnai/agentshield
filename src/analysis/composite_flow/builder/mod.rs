@@ -10,17 +10,28 @@ pub(crate) mod resolve;
 pub(crate) mod trace;
 pub(crate) mod types;
 
-pub(crate) use parse::{find_node_for_location, parse_units};
+pub(crate) use parse::{find_node_for_location, parse_units, parse_units_with_cache};
 pub(crate) use types::{Analyzer, ParsedUnit};
 
 pub(crate) fn build(
     tools: &[ToolFlowInput],
     sources: &[SourceUnit<'_>],
 ) -> Vec<CompositeFlowCandidate> {
+    build_with_cache(tools, sources, None)
+}
+
+pub(crate) fn build_with_cache(
+    tools: &[ToolFlowInput],
+    sources: &[SourceUnit<'_>],
+    cache: Option<&mut crate::parser::syntax_cache::SyntaxTreeCache>,
+) -> Vec<CompositeFlowCandidate> {
     if tools.is_empty() {
         return Vec::new();
     }
-    let units = parse_units(sources);
+    let units = match cache {
+        Some(cache) => parse_units_with_cache(sources, cache),
+        None => parse_units(sources),
+    };
     let mut candidates = Vec::new();
 
     for tool in tools {

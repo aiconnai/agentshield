@@ -12,7 +12,23 @@ use super::{AppliedFix, FixOutput, replace_source_line, source_line};
 static LOADER_ARG_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"Loader=[A-Za-z0-9_.]+").expect("valid regex"));
 
-pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Option<FixOutput> {
+pub(super) fn replacement_for(description: &str) -> Option<(&'static str, &'static str)> {
+    Some(match description {
+        "yaml.load without SafeLoader" => ("yaml.load", "yaml.safe_load"),
+        "Unsafe deserializer 'pickle.loads' found in source"
+        | "Unsafe deserializer 'pickle.loads' found in dynamic execution" => {
+            ("pickle.loads", "json.loads")
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn fix_selected(
+    content: &str,
+    path: &Path,
+    finding: &Finding,
+    pending_import: &mut Option<(usize, &'static str)>,
+) -> Option<FixOutput> {
     if path.extension()?.to_str()? != "py" {
         return None;
     }
@@ -28,14 +44,7 @@ pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Opt
     }
     let code = mask_strings_and_comments(content);
     let (_, code_line) = source_line(&code, line_number)?;
-    let (function, replacement) = match evidence.description.as_str() {
-        "yaml.load without SafeLoader" => ("yaml.load", "yaml.safe_load"),
-        "Unsafe deserializer 'pickle.loads' found in source"
-        | "Unsafe deserializer 'pickle.loads' found in dynamic execution" => {
-            ("pickle.loads", "json.loads")
-        }
-        _ => return None,
-    };
+    let (function, replacement) = replacement_for(&evidence.description)?;
     let call = format!("{function}(");
     let code_start = unique_match(code_line, &call)?;
     if code_line[..code_start]
@@ -74,7 +83,7 @@ pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Opt
         }
         _ => return None,
     };
-    let mut updated = replace_source_line(content, offset, line, &updated_line);
+    let updated = replace_source_line(content, offset, line, &updated_line);
     if replacement == "json.loads" && !code.lines().any(|line| line.trim_end() == "import json") {
         let pickle_import = code
             .lines()
@@ -89,7 +98,7 @@ pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Opt
         if import_offset > offset {
             return None;
         }
-        updated.insert_str(import_offset, import);
+        *pending_import = Some((pickle_import + 1, import));
     }
     Some(FixOutput {
         content: updated,

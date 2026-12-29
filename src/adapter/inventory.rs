@@ -105,10 +105,7 @@ impl FileInventory {
                 .map(|extension| extension.to_string_lossy())
                 .unwrap_or_default();
             let lang = Language::from_extension(&ext);
-            if !keep_language(lang) {
-                continue;
-            }
-            if lang == Language::Unknown {
+            if !keep_language(lang) || lang == Language::Unknown {
                 record_unanalyzed_code(coverage, path, "inventory");
                 continue;
             }

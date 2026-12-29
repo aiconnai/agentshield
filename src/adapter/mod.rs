@@ -15,6 +15,7 @@ mod python_probe;
 pub mod semantic_kernel;
 pub mod vercel_ai;
 pub(crate) mod walk;
+mod workspace;
 
 use std::path::Path;
 
@@ -22,9 +23,11 @@ use crate::analysis::AnalysisBundle;
 use crate::config::ScanPathFilter;
 use crate::error::{Result, ShieldError};
 use crate::ir::{Framework, ScanTarget};
+use crate::parser::syntax_cache::SyntaxTreeCache;
 
 use pipeline::DetectPythonFramework;
 use python_probe::PythonImportProbe;
+use workspace::WorkspaceSnapshot;
 
 pub(crate) fn validate_scan_root(root: &Path) -> Result<()> {
     checked_scan_root(root).map(drop)
@@ -55,6 +58,7 @@ trait AnalysisAdapter: Send + Sync {
         root: &Path,
         filter: &ScanPathFilter,
         python: &PythonImportProbe<'_>,
+        workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>>;
 }
 
@@ -117,23 +121,45 @@ impl AdapterSpec {
     fn analysis(self) -> Box<dyn AnalysisAdapter> {
         match self {
             Self::Mcp => Box::new(mcp::McpAnalysisAdapter),
-            Self::OpenClaw => Box::new(legacy_analysis_adapter(openclaw::OpenClawAdapter)),
-            Self::Hermes => Box::new(legacy_analysis_adapter(hermes::HermesAgentAdapter)),
-            Self::CrewAi => Box::new(legacy_python_analysis_adapter(crewai::CrewAiAdapter)),
-            Self::LangChain => {
-                Box::new(legacy_python_analysis_adapter(langchain::LangChainAdapter))
-            }
-            Self::GptActions => Box::new(legacy_analysis_adapter(gpt_actions::GptActionsAdapter)),
-            Self::CursorRules => {
-                Box::new(legacy_analysis_adapter(cursor_rules::CursorRulesAdapter))
-            }
-            Self::VercelAi => Box::new(legacy_analysis_adapter(vercel_ai::VercelAiAdapter)),
-            Self::AutoGen => Box::new(legacy_python_analysis_adapter(autogen::AutoGenAdapter)),
-            Self::LlamaIndex => Box::new(legacy_python_analysis_adapter(
-                llama_index::LlamaIndexAdapter,
+            Self::OpenClaw => Box::new(workspace_analysis_adapter(
+                openclaw::OpenClawAdapter,
+                openclaw::OpenClawAdapter::load_with_workspace,
             )),
-            Self::SemanticKernel => Box::new(legacy_python_analysis_adapter(
+            Self::Hermes => Box::new(workspace_analysis_adapter(
+                hermes::HermesAgentAdapter,
+                hermes::HermesAgentAdapter::load_with_workspace,
+            )),
+            Self::CrewAi => Box::new(workspace_python_analysis_adapter(
+                crewai::CrewAiAdapter,
+                crewai::CrewAiAdapter::load_with_workspace,
+            )),
+            Self::LangChain => Box::new(workspace_python_analysis_adapter(
+                langchain::LangChainAdapter,
+                langchain::LangChainAdapter::load_with_workspace,
+            )),
+            Self::GptActions => Box::new(workspace_analysis_adapter(
+                gpt_actions::GptActionsAdapter,
+                gpt_actions::GptActionsAdapter::load_with_workspace,
+            )),
+            Self::CursorRules => Box::new(workspace_analysis_adapter(
+                cursor_rules::CursorRulesAdapter,
+                cursor_rules::CursorRulesAdapter::load_with_workspace,
+            )),
+            Self::VercelAi => Box::new(workspace_analysis_adapter(
+                vercel_ai::VercelAiAdapter,
+                vercel_ai::VercelAiAdapter::load_with_workspace,
+            )),
+            Self::AutoGen => Box::new(workspace_python_analysis_adapter(
+                autogen::AutoGenAdapter,
+                autogen::AutoGenAdapter::load_with_workspace,
+            )),
+            Self::LlamaIndex => Box::new(workspace_python_analysis_adapter(
+                llama_index::LlamaIndexAdapter,
+                llama_index::LlamaIndexAdapter::load_with_workspace,
+            )),
+            Self::SemanticKernel => Box::new(workspace_python_analysis_adapter(
                 semantic_kernel::SemanticKernelAdapter,
+                semantic_kernel::SemanticKernelAdapter::load_with_workspace,
             )),
         }
     }
@@ -161,13 +187,16 @@ fn analysis_adapters() -> &'static [AdapterSpec] {
 }
 
 type DetectFramework<A> = fn(&A, &Path, &ScanPathFilter, &PythonImportProbe<'_>) -> bool;
+type LoadWithWorkspace<A> =
+    fn(&A, &Path, &ScanPathFilter, &mut WorkspaceSnapshot) -> Result<Vec<ScanTarget>>;
 
-struct LegacyAnalysisAdapter<A: Adapter> {
+struct WorkspaceAnalysisAdapter<A: Adapter> {
     adapter: A,
     detect: DetectFramework<A>,
+    load: LoadWithWorkspace<A>,
 }
 
-impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
+impl<A: Adapter> AnalysisAdapter for WorkspaceAnalysisAdapter<A> {
     fn framework(&self) -> Framework {
         self.adapter.framework()
     }
@@ -177,15 +206,17 @@ impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
         root: &Path,
         filter: &ScanPathFilter,
         python: &PythonImportProbe<'_>,
+        workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>> {
         (self.detect)(&self.adapter, root, filter, python).then(|| {
-            let targets = self.adapter.load_with_filter(root, filter)?;
+            let targets = (self.load)(&self.adapter, root, filter, workspace)?;
             Ok(targets
                 .into_iter()
                 .map(|target| {
                     let composite_flows =
-                        crate::analysis::composite_flow::compute_composite_flows_for_target(
+                        crate::analysis::composite_flow::compute_composite_flows_for_target_with_cache(
                             &target,
+                            Some(workspace.syntax_cache_mut()),
                         );
                     let additional_dependency_lock =
                         mcp::dependencies::read_additional_dependency_lock(
@@ -205,24 +236,27 @@ impl<A: Adapter> AnalysisAdapter for LegacyAnalysisAdapter<A> {
     }
 }
 
-fn legacy_analysis_adapter<A>(adapter: A) -> impl AnalysisAdapter
+fn workspace_analysis_adapter<A>(adapter: A, load: LoadWithWorkspace<A>) -> impl AnalysisAdapter
 where
     A: Adapter + 'static + Send + Sync,
 {
-    LegacyAnalysisAdapter {
+    WorkspaceAnalysisAdapter {
         adapter,
         detect: |adapter, root, filter, _| adapter.detect_with_filter(root, filter),
+        load,
     }
 }
 
-fn legacy_python_analysis_adapter<A: DetectPythonFramework + 'static>(
+fn workspace_python_analysis_adapter<A: DetectPythonFramework + 'static>(
     adapter: A,
+    load: LoadWithWorkspace<A>,
 ) -> impl AnalysisAdapter {
-    LegacyAnalysisAdapter {
+    WorkspaceAnalysisAdapter {
         adapter,
         detect: |adapter, root, filter, python| {
             adapter.detect_with_python_probe(root, filter, Some(python))
         },
+        load,
     }
 }
 
@@ -284,16 +318,20 @@ pub fn auto_detect_and_load_with_filter(
 pub(crate) fn auto_detect_analysis_with_filter(
     root: &Path,
     filter: &ScanPathFilter,
-) -> Result<Vec<AnalysisBundle>> {
+) -> Result<(Vec<AnalysisBundle>, SyntaxTreeCache)> {
     let checked = checked_scan_root(root)?;
+    let workspace_root = checked_scan_root(root)?;
     let directory = walk::DetectionRoot::from_checked(checked, filter);
     let python = PythonImportProbe::new(&directory);
+    let mut workspace = WorkspaceSnapshot::new(workspace_root);
     let adapters = all_analysis_adapters();
     let mut all_bundles = Vec::new();
     let mut first_error = None;
 
     for adapter in &adapters {
-        if let Some(analysis) = adapter.detect_and_load_analysis(root, filter, &python) {
+        if let Some(analysis) =
+            adapter.detect_and_load_analysis(root, filter, &python, &mut workspace)
+        {
             match analysis {
                 Ok(bundles) => all_bundles.extend(bundles),
                 Err(e) => {
@@ -317,7 +355,7 @@ pub(crate) fn auto_detect_analysis_with_filter(
         return Err(first_error.unwrap_or_else(|| detection_error(root, filter)));
     }
 
-    Ok(all_bundles)
+    Ok((all_bundles, workspace.into_syntax_cache()))
 }
 
 fn detection_error(root: &Path, filter: &ScanPathFilter) -> ShieldError {

@@ -43,22 +43,21 @@ pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::e
         Err(_) => return emit_invalid_guard_input("non-UTF-8 runtime guard input", true),
     };
 
-    let event: RuntimeEvent = match serde_json::from_str(&input) {
-        Ok(event) => event,
-        Err(err) => {
-            let reason = match err.classify() {
-                serde_json::error::Category::Eof => "truncated JSON runtime guard input",
-                serde_json::error::Category::Syntax | serde_json::error::Category::Data => {
-                    "malformed JSON runtime guard input"
-                }
-                serde_json::error::Category::Io => "runtime guard JSON read failed",
-            };
-            return emit_invalid_guard_input(reason, true);
-        }
-    };
-
-    if strict_schema {
-        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&input) else {
+    let event: RuntimeEvent = if strict_schema {
+        let value: serde_json::Value = match serde_json::from_str(&input) {
+            Ok(value) => value,
+            Err(err) => {
+                let reason = match err.classify() {
+                    serde_json::error::Category::Eof => "truncated JSON runtime guard input",
+                    serde_json::error::Category::Syntax | serde_json::error::Category::Data => {
+                        "malformed JSON runtime guard input"
+                    }
+                    serde_json::error::Category::Io => "runtime guard JSON read failed",
+                };
+                return emit_invalid_guard_input(reason, true);
+            }
+        };
+        let Some(fields) = value.as_object() else {
             return emit_invalid_guard_input("runtime guard input must be a JSON object", true);
         };
         let schema = agentshield::runtime::runtime_event_schema_json();
@@ -68,7 +67,28 @@ pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::e
         {
             return emit_invalid_guard_input("unknown field in runtime guard input", true);
         }
-    }
+        // Value collapses duplicate fields. Deserialize the original input to reject them.
+        match serde_json::from_str(&input) {
+            Ok(event) => event,
+            Err(_) => {
+                return emit_invalid_guard_input("malformed JSON runtime guard input", true);
+            }
+        }
+    } else {
+        match serde_json::from_str(&input) {
+            Ok(event) => event,
+            Err(err) => {
+                let reason = match err.classify() {
+                    serde_json::error::Category::Eof => "truncated JSON runtime guard input",
+                    serde_json::error::Category::Syntax | serde_json::error::Category::Data => {
+                        "malformed JSON runtime guard input"
+                    }
+                    serde_json::error::Category::Io => "runtime guard JSON read failed",
+                };
+                return emit_invalid_guard_input(reason, true);
+            }
+        }
+    };
 
     let result = evaluate_runtime_event(event);
     let verdict = result.verdict;
@@ -83,12 +103,16 @@ pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::e
 }
 
 #[cfg(feature = "runtime-guard")]
-pub(super) fn cmd_mcp_proxy(config_path: Option<PathBuf>) -> agentshield::error::Result<i32> {
+pub(super) fn cmd_mcp_proxy(
+    config_path: Option<PathBuf>,
+    audit_log: Option<PathBuf>,
+) -> agentshield::error::Result<i32> {
     let (policy, _) = load_proxy_policy(config_path)?;
-    agentshield::runtime::mcp_proxy_stdio::run_line_mode(
+    agentshield::runtime::mcp_proxy_stdio::run_line_mode_with_audit(
         &policy,
         GUARD_STDIN_MAX_BYTES,
         GUARD_BLOCK_EXIT,
+        audit_log.as_deref(),
     )
     .map_err(agentshield::error::ShieldError::Io)
 }
@@ -97,13 +121,15 @@ pub(super) fn cmd_mcp_proxy(config_path: Option<PathBuf>) -> agentshield::error:
 pub(super) fn cmd_mcp_proxy_transport(
     config_path: Option<PathBuf>,
     server: Vec<String>,
+    audit_log: Option<PathBuf>,
 ) -> agentshield::error::Result<i32> {
     let (policy, _) = load_proxy_policy(config_path)?;
-    agentshield::runtime::mcp_proxy_stdio::run_cli_transport(
+    agentshield::runtime::mcp_proxy_stdio::run_cli_transport_with_audit(
         &policy,
         &server,
         GUARD_STDIN_MAX_BYTES,
         GUARD_BLOCK_EXIT,
+        audit_log.as_deref(),
     )
     .map_err(agentshield::error::ShieldError::Io)
 }

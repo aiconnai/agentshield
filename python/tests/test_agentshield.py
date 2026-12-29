@@ -120,3 +120,192 @@ def test_async_shield_redacts_resolved_string(monkeypatch, redact_secrets):
 
     replacement = "[REDACTED_BY_AGENTSHIELD]" if redact_secrets else marker
     assert asyncio.run(read_message()) == f"Message: {replacement}"
+
+
+def test_find_binary_is_cached():
+    agentshield.clear_binary_cache()
+    first = agentshield.find_agentshield_bin()
+    second = agentshield.find_agentshield_bin()
+    assert first == second
+    assert agentshield._find_agentshield_bin_cached.cache_info().hits >= 1
+
+
+def test_scan_exposes_fingerprint_cwe_autofixable_and_coverage():
+    fixture_path = (
+        Path(__file__).resolve().parent.parent.parent
+        / "tests/fixtures/mcp_servers/vuln_cmd_inject"
+    )
+    report = agentshield.scan(fixture_path, fail_on="high", ignore_tests=False)
+    assert report.coverage is not None
+    assert "skipped_total" in report.coverage
+    cmd_finding = next(f for f in report.findings if f.rule_id == "SHIELD-001")
+    assert cmd_finding.fingerprint is not None and len(cmd_finding.fingerprint) == 64
+    assert cmd_finding.cwe_id == "CWE-78"
+    assert cmd_finding.autofixable is False
+
+
+def test_scan_raises_no_adapter_error_on_empty_dir(tmp_path):
+    with pytest.raises(agentshield.NoAdapterError) as exc_info:
+        agentshield.scan(tmp_path)
+    assert isinstance(exc_info.value, agentshield.AgentShieldExecutionError)
+
+
+def test_shield_ssrf_parity_ipv6_azure_nat64_6to4_fullwidth_and_containers():
+    @shield(block_ssrf=True, on_block="raise")
+    def request_tool(payload):
+        return payload
+
+    # Benign inputs pass
+    assert request_tool({"url": "https://api.github.com/repos"}) == {
+        "url": "https://api.github.com/repos"
+    }
+    assert request_tool(["http://168.63.129.17/health"]) == [
+        "http://168.63.129.17/health"
+    ]
+
+    # Cloud metadata variants aligned with src/net_policy.rs must all block,
+    # including inside nested dicts and lists.
+    for sample in (
+        "http://168.63.129.16/machine/?comp=goalstate",
+        "http://[fd00:ec2::254]/latest/meta-data/",
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[::ffff:168.63.129.16]:80/health",
+        "http://[64:ff9b::169.254.169.254]/latest/",
+        "http://[64:ff9b::a9fe:a9fe]/latest/",
+        "http://[::169.254.169.254]/latest/",
+        "http://[2002:a9fe:a9fe::1]/latest/",
+        "http://[fd00:ec2::254%25eth0]/latest/",
+        "http://１６９.２５４.１６９.２５４/latest/",
+        "http://Metadata.Google.Internal./computeMetadata/v1/",
+    ):
+        with pytest.raises(SecurityBlockError, match="prohibited cloud metadata endpoint"):
+            request_tool({"nested": [{"target": sample}]})
+
+
+def test_shield_redacts_all_12_secret_families_recursively_in_containers():
+    pem = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "MIIEowIBAAKCAQEAtestpayload\n"
+        "-----END RSA PRIVATE KEY-----"
+    )
+    # Generate inert samples locally so the repository contains no usable credentials.
+    sample = "Synthetic123" * 3
+    jwt = ".".join(("eyJ" + sample, sample, sample))
+    raw_samples = {
+        "openai": "sk-proj-" + sample,
+        "github": "ghp_" + sample,
+        "aws_id": "AKIA" + "FAKE" * 4,
+        "aws_secret": "aws_secret_access_key=" + sample,
+        "bearer": "Bearer " + sample,
+        "jwt": jwt,
+        "pem": pem,
+        "basic_auth": "https://alice:supersecretpass@internal.example.com/api",
+        "slack": "xoxb-" + sample,
+        "google": "AIza" + sample,
+        "stripe": "sk_test_" + sample,
+        "generic_kv": "password=my_very_secret_password",
+        "nested_list": [
+            {"api_key": "short-sensitive-key"},
+            ("xoxp-9876543210-zyxwvut98765", "clean text"),
+        ],
+    }
+
+    @shield(redact_secrets=True)
+    def return_structured():
+        return raw_samples
+
+    sanitized = return_structured()
+    # Original input dict is not mutated
+    assert raw_samples["openai"].startswith("sk-proj-")
+
+    serialized = str(sanitized)
+    for leaked in (
+        sample,
+        raw_samples["aws_id"],
+        "MIIEowIBAAKCAQEAtestpayload",
+        "supersecretpass",
+        "my_very_secret_password",
+        "short-sensitive-key",
+        "xoxp-9876543210-zyxwvut98765",
+    ):
+        assert leaked not in serialized, f"secret leaked: {leaked}"
+
+    assert sanitized["nested_list"][1][1] == "clean text"
+    assert isinstance(sanitized["nested_list"][1], tuple)
+
+
+@pytest.mark.parametrize("key", ["api-key", "API_KEY", "apikey", "SERVICE_TOKEN", "APP_PASSWORD"])
+def test_shield_preserves_legacy_key_masks(key):
+    value = "Z" * 20
+    result = shield()(lambda: [f"{key}={value}", {key: value}])()
+    assert value not in str(result)
+    assert result[1][key] == "[REDACTED_BY_AGENTSHIELD]"
+
+
+def test_shield_handles_deep_and_cyclic_inputs_and_budget(monkeypatch):
+    invoked = []
+
+    @shield()
+    def sync(arg):
+        invoked.append(arg)
+
+    @shield()
+    async def async_tool(arg):
+        invoked.append(arg)
+
+    deep = "http://metadata.google.internal/"
+    for _ in range(1000):
+        deep = [deep]
+    graph = []
+    graph.extend([graph, deep])
+    with pytest.raises(SecurityBlockError):
+        sync(graph)
+    with pytest.raises(SecurityBlockError):
+        asyncio.run(async_tool(graph))
+    monkeypatch.setattr(agentshield, "_MAX_ARGUMENT_ITEMS", 5)
+    with pytest.raises(SecurityBlockError, match="fully inspect"):
+        sync(list(range(6)))
+    assert shield(on_block="return_error")(lambda x: "called")(list(range(6))).startswith("Error:")
+    assert not invoked
+
+
+def test_redaction_never_returns_original_cycle_or_truncated_subtree():
+    from collections import OrderedDict, namedtuple
+
+    Record = namedtuple("Record", "value")
+    clean = OrderedDict([("record", Record("ok"))])
+    assert shield()(lambda: clean)() is clean
+    secret = "api-key=" + "Z" * 20
+    cycle = {"password": secret}
+    cycle["self"] = cycle
+    deep = [secret]
+    for _ in range(64):
+        deep = [deep]
+    result = shield()(lambda: [Record(secret), cycle, deep, cycle])()
+    assert isinstance(result[0], Record)
+    assert result[1] is result[3]
+    assert result[1]["self"] == "[REDACTED_BY_AGENTSHIELD]"
+    assert "Z" * 20 not in repr(result)
+    assert cycle["password"] == secret
+
+
+def test_shield_checks_enum_representation():
+    from enum import Enum
+
+    class Endpoint(Enum):
+        CLOUD = "http://metadata.google.internal/"
+
+    with pytest.raises(SecurityBlockError):
+        shield()(lambda arg: arg)([Endpoint.CLOUD])
+
+
+def test_redaction_does_not_reinvoke_namedtuple_constructor():
+    from collections import namedtuple
+
+    class Record(namedtuple("Fields", "value")):
+        def __new__(cls, *, value):
+            return super().__new__(cls, value)
+
+    result = shield()(lambda: Record(value="SERVICE_TOKEN=" + "Z" * 20))()
+    assert isinstance(result, Record)
+    assert "Z" * 20 not in result.value

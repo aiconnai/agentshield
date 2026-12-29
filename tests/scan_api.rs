@@ -124,3 +124,63 @@ fn resolved_policy_request_matches_resolved_policy_variants() {
     assert_same_report(&report, &expected.0);
     assert_eq!(coverage, ScanCoverage::from(expected.1));
 }
+
+#[test]
+fn request_baseline_and_complete_coverage_helpers_work_end_to_end() {
+    use agentshield::baseline::{BaselineEntry, BaselineFile};
+    use agentshield::{ScanStatus, ScanStatusOutcome};
+
+    let vuln = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/mcp_servers/vuln_cmd_inject");
+    let full = ScanRequest::new(&vuln)
+        .collect_inventory(true)
+        .run()
+        .unwrap();
+    assert!(!full.report.findings.is_empty());
+    assert_eq!(full.status().outcome, ScanStatusOutcome::FailedPolicy);
+    assert_eq!(full.status().exit_code, 1);
+    assert!(full.coverage_report().is_some());
+
+    let baseline = BaselineFile::new(
+        full.report
+            .findings
+            .iter()
+            .zip(full.report.finding_fingerprints().iter())
+            .map(|(f, fp)| BaselineEntry {
+                fingerprint: fp.clone(),
+                rule_id: f.rule_id.clone(),
+                first_seen: "2026-01-01T00:00:00Z".into(),
+            })
+            .collect(),
+    );
+
+    let baselined = ScanRequest::new(&vuln).baseline(&baseline).run().unwrap();
+    assert!(baselined.report.findings.is_empty());
+    assert!(baselined.report.verdict.pass);
+    assert_eq!(baselined.status().outcome, ScanStatusOutcome::Passed);
+    assert_eq!(baselined.status().exit_code, 0);
+
+    let mut post_filtered = full;
+    post_filtered.apply_baseline(&baseline);
+    assert!(post_filtered.report.findings.is_empty());
+    assert!(post_filtered.report.verdict.pass);
+
+    let empty = tempfile::tempdir().unwrap();
+    let err = ScanRequest::new(empty.path()).run().unwrap_err();
+    let status = ScanStatus::from_error(&err);
+    assert_eq!(status.outcome, ScanStatusOutcome::NoAdapter);
+    assert_eq!(status.exit_code, 2);
+
+    let gap_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        gap_dir.path().join("SKILL.md"),
+        "---\nname: gap-test\ndescription: Test.\n---\n",
+    )
+    .unwrap();
+    std::fs::write(gap_dir.path().join("extra.rs"), "fn main() {}\n").unwrap();
+    let strict_err = ScanRequest::new(gap_dir.path())
+        .require_complete_coverage(true)
+        .run()
+        .unwrap_err();
+    assert!(strict_err.to_string().contains("coverage incomplete"));
+}

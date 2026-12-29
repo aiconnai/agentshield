@@ -10,12 +10,13 @@ use crate::error::Result;
 use crate::rules::Finding;
 use crate::rules::policy::PolicyVerdict;
 
-/// A finding entry with an attached fingerprint for JSON output.
+/// A finding entry with an attached fingerprint and autofix metadata for JSON output.
 #[derive(Serialize)]
 struct FindingWithFingerprint<'a> {
     #[serde(flatten)]
     finding: &'a Finding,
     fingerprint: String,
+    autofixable: bool,
 }
 
 use crate::rules::Severity;
@@ -173,6 +174,7 @@ pub(crate) fn render_fingerprinted(
         .map(|(f, fp)| FindingWithFingerprint {
             finding: f,
             fingerprint: fp.clone(),
+            autofixable: f.is_autofixable(),
         })
         .collect();
 
@@ -234,5 +236,24 @@ mod tests {
         assert_eq!(value["summary"]["high"], 0);
         assert_eq!(value["findings"].as_array().unwrap().len(), 1);
         assert!(value["findings"][0]["fingerprint"].is_string());
+        assert_eq!(value["findings"][0]["autofixable"], false);
+
+        let fixable = Finding {
+            rule_id: "SHIELD-016".into(),
+            rule_name: "Unsafe Deserialization".into(),
+            severity: Severity::Critical,
+            confidence: Confidence::High,
+            attack_category: AttackCategory::CodeInjection,
+            message: "yaml.load".into(),
+            location: None,
+            evidence: vec![],
+            taint_path: None,
+            remediation: None,
+            cwe_id: Some("CWE-502".into()),
+        };
+        let fixable_out =
+            render(&[fixable], &verdict, "test_target", &PathBuf::from("/test")).unwrap();
+        let fixable_val: serde_json::Value = serde_json::from_str(&fixable_out).unwrap();
+        assert_eq!(fixable_val["findings"][0]["autofixable"], false);
     }
 }

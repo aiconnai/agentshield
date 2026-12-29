@@ -1,8 +1,9 @@
 import { dirname } from "path";
 import * as vscode from "vscode";
-import { readCliVersion, runScan, runFix, runSuppress } from "./scanner";
+import { readCliVersion, runScan, runScanDetailed, runFix, runSuppress } from "./scanner";
 import { diagnosticContext, updateDiagnostics } from "./diagnostics";
 import { AgentShieldCodeActionProvider } from "./codeActions";
+import type { ScanResult } from "./types";
 
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 let activeScanChanges: Set<string> | undefined;
@@ -118,6 +119,24 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  // Revalidate unbound diagnostics (scanned while file was closed) when the file is opened
+  if (typeof vscode.workspace.onDidOpenTextDocument === "function") {
+    context.subscriptions.push(
+      vscode.workspace.onDidOpenTextDocument((document) => {
+        if (document.uri.scheme !== "file" || document.isDirty) {
+          return;
+        }
+        const existing = diagnostics.get(document.uri);
+        const hasUnbound = existing?.some(
+          (diagnostic) => diagnosticContext.get(diagnostic)?.revision === undefined
+        );
+        if (hasUnbound) {
+          void scan(diagnostics, output, statusBar);
+        }
+      })
+    );
+  }
+
   // Command: suppress finding
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -151,12 +170,12 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
 
-        const success = await runSuppress(workspacePath, output, fingerprint, reason.trim());
-        if (success) {
+        const result = await runSuppress(workspacePath, output, fingerprint, reason.trim());
+        if (result.success) {
           vscode.window.showInformationMessage(`AgentShield: Suppressed ${rule}.`);
           await scan(diagnostics, output, statusBar);
         } else {
-          vscode.window.showErrorMessage(`AgentShield: Failed to suppress ${rule}.`);
+          vscode.window.showErrorMessage(`AgentShield: ${result.message}`);
         }
       }
     )
@@ -210,11 +229,26 @@ async function scan(
   statusBar.tooltip = "Scanning for security issues...";
 
   try {
-    const report = await runScan(workspacePath, output);
+    const scanResult: ScanResult = typeof runScanDetailed === "function"
+      ? await runScanDetailed(workspacePath, output)
+      : await runScan(workspacePath, output).then((report) =>
+          report
+            ? { kind: "report" as const, report }
+            : { kind: "error" as const, message: "Scan failed — check Output panel" }
+        );
+    const report = scanResult.kind === "report" ? scanResult.report : null;
     const version = report?.tool_version || (await readCliVersion(workspacePath, output));
     const label = version ? `AgentShield ${version}` : "AgentShield";
     if (report?.tool_version) {
       output.appendLine(`AgentShield CLI: ${report.tool_version}`);
+    }
+
+    if (scanResult.kind === "no_adapter") {
+      statusBar.text = `$(info) ${label}: No target`;
+      statusBar.tooltip = "No supported AI agent framework detected in this workspace — click to rescan";
+      statusBar.color = undefined;
+      diagnostics.clear();
+      return;
     }
 
     if (!report) {
@@ -224,7 +258,10 @@ async function scan(
       return;
     }
 
-    updateDiagnostics(report, diagnostics, workspacePath, scannedVersions, changedFiles);
+    const summary = updateDiagnostics(report, diagnostics, workspacePath, scannedVersions, changedFiles);
+    for (const finding of summary.locationlessFindings) {
+      output.appendLine(`Workspace finding [${finding.rule_id}]: ${finding.message}`);
+    }
 
     const count = report.verdict.effective_findings;
     if (count === 0) {
@@ -232,8 +269,11 @@ async function scan(
       statusBar.tooltip = "No security findings";
       statusBar.color = undefined;
     } else {
+      const workspaceNote = summary.locationlessCount > 0
+        ? ` (${summary.locationlessCount} workspace-level)`
+        : "";
       statusBar.text = `$(warning) ${label}: ${count} finding${count !== 1 ? "s" : ""}`;
-      statusBar.tooltip = `${count} security finding${count !== 1 ? "s" : ""} — click to rescan`;
+      statusBar.tooltip = `${count} security finding${count !== 1 ? "s" : ""}${workspaceNote} — click to rescan`;
       statusBar.color = new vscode.ThemeColor(
         report.verdict.pass
           ? "statusBarItem.warningForeground"

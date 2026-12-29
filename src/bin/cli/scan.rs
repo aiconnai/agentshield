@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use agentshield::ScanOptions;
 use agentshield::baseline::{BaselineEntry, BaselineFile};
 use agentshield::config::ScanPathFilterSummary;
 use agentshield::egress::policy::EgressPolicy;
@@ -10,6 +8,7 @@ use agentshield::error::{Result, ShieldError};
 use agentshield::output::OutputFormat;
 use agentshield::rules::Severity;
 use agentshield::ux::ExplainOptions;
+use agentshield::{ScanOptions, ScanStatusOutcome};
 use serde::Serialize;
 
 pub(super) struct ScanArgs {
@@ -34,82 +33,20 @@ pub(super) struct ScanArgs {
 }
 
 #[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ScanOutcome {
-    Passed,
-    FailedPolicy,
-    NoAdapter,
-    ScanError,
-}
-
-#[derive(Clone, Copy, Serialize)]
-struct ScanStatus {
-    schema_version: &'static str,
-    outcome: ScanOutcome,
-    exit_code: i32,
-    finding_count: usize,
-}
+#[serde(transparent)]
+struct ScanStatus(agentshield::ScanStatus);
 
 impl ScanStatus {
-    fn new(outcome: ScanOutcome, finding_count: usize) -> Self {
-        let exit_code = match outcome {
-            ScanOutcome::Passed => 0,
-            ScanOutcome::FailedPolicy => 1,
-            ScanOutcome::NoAdapter | ScanOutcome::ScanError => 2,
-        };
-        Self {
-            schema_version: "scan-status-v1",
-            outcome,
-            exit_code,
-            finding_count,
-        }
+    fn new(outcome: ScanStatusOutcome, finding_count: usize) -> Self {
+        Self(agentshield::ScanStatus::new(outcome, finding_count))
     }
 
     fn from_error(error: &ShieldError) -> Self {
-        let outcome = if matches!(error, ShieldError::NoAdapter(_)) {
-            ScanOutcome::NoAdapter
-        } else {
-            ScanOutcome::ScanError
-        };
-        Self::new(outcome, 0)
+        Self(agentshield::ScanStatus::from_error(error))
     }
-}
 
-#[derive(Serialize)]
-struct CoverageReport<'a> {
-    schema_version: &'static str,
-    coverage: &'a agentshield::coverage::ScanCoverageDetails,
-    inventory: &'a [agentshield::coverage::ParserEntry],
-    by_language: BTreeMap<&'static str, usize>,
-    gaps_by_reason: BTreeMap<&'static str, usize>,
-    gaps_by_directory: BTreeMap<&'a str, usize>,
-}
-
-impl<'a> CoverageReport<'a> {
-    fn new(
-        coverage: &'a agentshield::coverage::ScanCoverageDetails,
-        inventory: &'a [agentshield::coverage::ParserEntry],
-    ) -> Self {
-        let mut report = Self {
-            schema_version: "scan-coverage-v1",
-            coverage,
-            inventory,
-            by_language: BTreeMap::new(),
-            gaps_by_reason: BTreeMap::new(),
-            gaps_by_directory: BTreeMap::new(),
-        };
-        for entry in inventory {
-            *report.by_language.entry(entry.language).or_default() += 1;
-        }
-        for gap in coverage.gaps() {
-            *report
-                .gaps_by_reason
-                .entry(gap.reason.as_str())
-                .or_default() += 1;
-            let dir = gap.path.split_once('/').map_or(".", |(dir, _)| dir);
-            *report.gaps_by_directory.entry(dir).or_default() += 1;
-        }
-        report
+    fn exit_code(self) -> i32 {
+        self.0.exit_code
     }
 }
 
@@ -150,7 +87,7 @@ pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
             eprintln!("Warning: {error}");
         }
     }
-    result.map(|status| status.exit_code)
+    result.map(ScanStatus::exit_code)
 }
 
 /// Canonicalize an output destination even before the file itself exists,
@@ -258,7 +195,7 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
 
     let effective_ignore_tests = ignore_tests || cfg.scan.ignore_tests;
 
-    let outcome = match agentshield::ScanRequest::new(&path)
+    let mut outcome = match agentshield::ScanRequest::new(&path)
         .options(options)
         .resolved_policy(policy)
         .path_filters(&include_patterns, &exclude_patterns)
@@ -281,13 +218,12 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
                 &path_filter_summary,
             );
             write_rendered(output_path.as_ref(), &rendered)?;
-            return Ok(ScanStatus::new(ScanOutcome::NoAdapter, 0));
+            return Ok(ScanStatus::new(ScanStatusOutcome::NoAdapter, 0));
         }
         Err(err) => return Err(err),
     };
 
-    if let (Some(file), Some(entries)) = (coverage_report, outcome.inventory.as_ref()) {
-        let full = CoverageReport::new(&outcome.coverage, entries);
+    if let (Some(file), Some(full)) = (coverage_report, outcome.coverage_report()) {
         write_new(&file, "coverage report", &full)?;
         // The primary renderers can overwrite files. Reject aliases too.
         let destination = file.canonicalize()?;
@@ -306,14 +242,10 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
             }
         }
     }
-    let rule_metadata = outcome.rule_metadata().to_vec();
-    let (mut report, coverage) = outcome.into_parts();
-    warn_about_coverage_gaps(&coverage);
+    warn_about_coverage_gaps(&outcome.coverage);
 
-    if require_complete_coverage && coverage.gaps().next().is_some() {
-        return Err(ShieldError::Config(
-            "scan coverage incomplete; see coverage warnings above".into(),
-        ));
+    if require_complete_coverage {
+        outcome.ensure_complete_coverage()?;
     }
 
     let input_baseline = if let Some(bl_path) = baseline_path.as_deref() {
@@ -341,12 +273,14 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
             .as_ref()
             .is_some_and(BaselineFile::uses_legacy_fingerprints);
         let now = jiff::Timestamp::now().to_string();
-        let entries: Vec<BaselineEntry> = report
+        let entries: Vec<BaselineEntry> = outcome
+            .report
             .findings
             .iter()
-            .zip(report.finding_fingerprints().iter())
+            .zip(outcome.report.finding_fingerprints().iter())
             .map(|(finding, fingerprint)| {
-                let legacy = uses_legacy.then(|| finding.legacy_fingerprint(&report.scan_root));
+                let legacy =
+                    uses_legacy.then(|| finding.legacy_fingerprint(&outcome.report.scan_root));
                 let input_fingerprint = legacy.as_deref().unwrap_or(fingerprint);
                 BaselineEntry {
                     fingerprint: fingerprint.clone(),
@@ -363,27 +297,18 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
         baseline.save(wb_path)?;
         eprintln!(
             "Wrote {} findings to baseline: {}",
-            report.findings.len(),
+            outcome.report.findings.len(),
             wb_path.display()
         );
     }
 
     if let Some(baseline) = input_baseline {
-        let scan_root = report.scan_root.clone();
-        report.retain_findings(|f, fp| !baseline.matches(f, fp, &scan_root));
-        if let Some(fail_on_sev) = fail_on {
-            cfg.policy.fail_on = fail_on_sev;
-        }
-        // Re-apply policy (ignore rules, overrides, suppressions) to the
-        // baseline-filtered findings before re-evaluating the verdict, so the
-        // verdict stays consistent with the rendered findings (issue #34).
-        let (effective, _) = cfg.policy.apply_with_fingerprints(
-            &report.findings,
-            &report.fingerprints,
-            &report.scan_root,
-        );
-        report.verdict = cfg.policy.evaluate(&effective);
+        outcome.apply_baseline(&baseline);
     }
+
+    let status = ScanStatus(outcome.status());
+    let rule_metadata = outcome.rule_metadata().to_vec();
+    let (report, coverage) = outcome.into_parts();
 
     if let Some(ref egress_path) = emit_egress_policy_path {
         let policy = EgressPolicy::from_scan_targets(&report.targets);
@@ -418,12 +343,7 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
 
     write_rendered(output_path.as_ref(), &rendered)?;
 
-    let outcome = if report.verdict.pass {
-        ScanOutcome::Passed
-    } else {
-        ScanOutcome::FailedPolicy
-    };
-    Ok(ScanStatus::new(outcome, report.findings.len()))
+    Ok(status)
 }
 
 /// Maximum number of skipped paths named in the stderr warning.

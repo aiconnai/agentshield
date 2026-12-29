@@ -5,10 +5,10 @@ import type { AgentShieldReport } from "../types";
 
 const uri = { scheme: "file", fsPath: "/workspace/requirements.txt" };
 const document = { uri, version: 1, isDirty: false };
-const statusBar = { text: "", show: () => undefined };
+const statusBar = { text: "", tooltip: "", color: undefined as unknown, show: () => undefined };
 const published = new Map<string, Diagnostic[]>();
 const commands = new Map<string, (...args: any[]) => Promise<void>>();
-const finishScans: Array<(report: AgentShieldReport) => void> = [];
+const finishScans: Array<(result: AgentShieldReport | import("../types").ScanResult) => void> = [];
 const fixCalls: unknown[] = [];
 const errors: string[] = [];
 const output: string[] = [];
@@ -16,6 +16,7 @@ let versionProbeCalls = 0;
 
 type Change = { document: typeof document; contentChanges: unknown[] };
 let changeListener: (event: Change) => void;
+let openListener: (doc: typeof document) => void;
 let saveListener: () => void;
 const disposable = { dispose: () => undefined };
 const vscodeMock = {
@@ -25,6 +26,10 @@ const vscodeMock = {
     getConfiguration: () => ({ get: (key: string, fallback: unknown) => key === "scanOnOpen" ? false : fallback }),
     onDidChangeTextDocument: (listener: typeof changeListener) => {
       changeListener = listener;
+      return disposable;
+    },
+    onDidOpenTextDocument: (listener: typeof openListener) => {
+      openListener = listener;
       return disposable;
     },
     onDidSaveTextDocument: (listener: typeof saveListener) => {
@@ -62,13 +67,22 @@ const vscodeMock = {
   ThemeColor: class {},
 };
 const scannerMock = {
-  runScan: () => new Promise<AgentShieldReport>((resolve) => finishScans.push(resolve)),
+  runScan: () => new Promise<AgentShieldReport>((resolve) => finishScans.push(resolve as never)),
+  runScanDetailed: () => new Promise<import("../types").ScanResult>((resolve) => {
+    finishScans.push((value) => {
+      if (value && typeof value === "object" && "kind" in value) {
+        resolve(value);
+      } else {
+        resolve({ kind: "report", report: value as AgentShieldReport });
+      }
+    });
+  }),
   resolveFilePath: (file: string) => file,
   runFix: async (_workspace: string, _output: unknown, selection: unknown) => {
     fixCalls.push(selection);
     return { success: true };
   },
-  readCliVersion: async () => { versionProbeCalls++; },
+  readCliVersion: async () => { versionProbeCalls++; return "1.2.4"; },
 };
 const Module = require("node:module");
 const originalLoad = Module._load;
@@ -160,4 +174,41 @@ test("keeps activation passive, validates editor revisions, and drains queued sc
   await openingAfterScanStart;
   const openedEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
   assert.equal(openedEntry.revision, undefined);
+
+  // Opening a document with unbound diagnostics triggers a revalidation scan
+  openListener(document);
+  assert.equal(finishScans.length, 1);
+  finishScans.shift()!(scanReport());
+  await Promise.resolve();
+  await Promise.resolve();
+  const revalidated = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(revalidated.revision?.version, document.version);
+
+  // no_adapter renders an informational status without $(error)
+  const noAdapterScan = scan();
+  finishScans.shift()!({ kind: "no_adapter", message: "No suitable adapter found" });
+  await noAdapterScan;
+  assert.match(statusBar.text, /\$\(info\)/);
+  assert.doesNotMatch(statusBar.text, /\$\(error\)/);
+  assert.equal(published.size, 0);
+
+  // Locationless findings (e.g. SHIELD-008) reconcile with status bar count
+  const loclessReport: AgentShieldReport = {
+    tool_version: "1.2.4",
+    verdict: { pass: false, total_findings: 2, effective_findings: 2, highest_severity: "high", fail_threshold: "high" },
+    findings: [
+      ...scanReport().findings,
+      {
+        rule_id: "SHIELD-008", rule_name: "Excessive Permissions", severity: "high", confidence: "high",
+        attack_category: "excessive_permissions", message: "Wildcard tool scope",
+        location: null, evidence: [], taint_path: null, remediation: null, cwe_id: null, fingerprint: "b".repeat(64),
+      },
+    ],
+  };
+  const loclessScan = scan();
+  finishScans.shift()!(loclessReport);
+  await loclessScan;
+  assert.match(statusBar.text, /2 findings/);
+  assert.equal(published.get("/workspace")?.length, 1);
+  assert.equal(published.get(uri.fsPath)?.length, 1);
 });

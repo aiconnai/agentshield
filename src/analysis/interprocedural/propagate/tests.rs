@@ -16,9 +16,9 @@ fn scope_cache_reuses_only_identical_source_bytes() {
     };
     let mut cache = ScopeCache::new([&original, &changed, &repeated]);
 
-    let first = cache.scopes(&original);
-    let near = cache.scopes(&changed);
-    let same = cache.scopes(&repeated);
+    let first = cache.scopes(&original, None);
+    let near = cache.scopes(&changed, None);
+    let same = cache.scopes(&repeated, None);
     assert_eq!(first[1].name.as_deref(), Some("first"));
     assert_eq!(near[1].name.as_deref(), Some("other"));
     assert!(Arc::ptr_eq(&first[1], &same[1]));
@@ -35,7 +35,7 @@ fn node_request_operands_keep_scalar_urls_and_project_only_transmitted_fields() 
         size_bytes: code.len() as u64,
         content_hash: "test-only".into(),
     };
-    let scopes = scopes_for_file(&source);
+    let scopes = scopes_for_file(&source, None);
     let call = scopes
         .iter()
         .flat_map(|scope| &scope.calls)

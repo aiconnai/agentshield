@@ -129,7 +129,22 @@ pub struct Evidence {
     pub snippet: Option<String>,
 }
 
+/// Rule IDs supported by deterministic autofix (`crate::fix::FixEngine`).
+pub const AUTOFIXABLE_RULES: &[&str] = &["SHIELD-009", "SHIELD-016"];
+
+/// Returns `true` when `rule_id` has a deterministic autofix.
+pub fn is_rule_autofixable(rule_id: &str) -> bool {
+    AUTOFIXABLE_RULES
+        .iter()
+        .any(|supported| supported.eq_ignore_ascii_case(rule_id))
+}
+
 impl Finding {
+    /// Checks file type and evidence. The patch engine also validates live source.
+    pub fn is_autofixable(&self) -> bool {
+        crate::fix::supports_finding(self)
+    }
+
     /// Legacy (scheme v1) fingerprint, kept for backward compatibility.
     ///
     /// Hash of `(rule_id, path stripped of scan_root, first evidence
@@ -185,6 +200,13 @@ pub struct RuleMetadata {
     /// OWASP MCP Top 10 category, if applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owasp_mcp: Option<OwaspMcp>,
+}
+
+impl RuleMetadata {
+    /// Returns `true` when this rule has a deterministic autofix.
+    pub fn is_autofixable(&self) -> bool {
+        is_rule_autofixable(&self.id)
+    }
 }
 
 /// OWASP MCP Top 10 (2025) categories.
@@ -522,5 +544,62 @@ mod tests {
         assert_eq!(OwaspMcp::CommandExecution.code(), "MCP05");
         assert_eq!(OwaspMcp::CommandExecution.to_string(), "MCP05");
         assert!(OwaspMcp::SupplyChain.name().contains("Supply Chain"));
+    }
+
+    #[test]
+    fn autofixable_helpers_match_supported_rules() {
+        assert!(is_rule_autofixable("SHIELD-009"));
+        assert!(is_rule_autofixable("shield-016"));
+        assert!(!is_rule_autofixable("SHIELD-001"));
+
+        let fixable = make_finding(
+            "SHIELD-016",
+            "/project/app.py",
+            1,
+            0,
+            "yaml.load without SafeLoader",
+            AttackCategory::CodeInjection,
+        );
+        assert!(fixable.is_autofixable());
+        for (rule, path, description, expected) in [
+            ("SHIELD-016", "a.js", "yaml.load without SafeLoader", false),
+            ("SHIELD-016", "a.py", "unknown", false),
+            ("SHIELD-009", "pyproject.toml", "pkg >=1 on pypi", false),
+            ("SHIELD-009", "requirements.txt", "pkg >=1 on pypi", true),
+            (
+                "SHIELD-009",
+                "requirements.txt",
+                "pkg >=1,<2 on pypi",
+                false,
+            ),
+            ("SHIELD-009", "package.json", "pkg ^1.0 on npm", true),
+        ] {
+            assert_eq!(
+                make_finding(rule, path, 1, 0, description, AttackCategory::CodeInjection)
+                    .is_autofixable(),
+                expected
+            );
+        }
+
+        let manual = make_finding(
+            "SHIELD-001",
+            "/project/app.py",
+            1,
+            0,
+            "subprocess",
+            AttackCategory::CommandInjection,
+        );
+        assert!(!manual.is_autofixable());
+
+        let meta = RuleMetadata {
+            id: "SHIELD-009".into(),
+            name: "Unpinned Dependencies".into(),
+            description: "desc".into(),
+            default_severity: Severity::Medium,
+            attack_category: AttackCategory::SupplyChain,
+            cwe_id: None,
+            owasp_mcp: Some(OwaspMcp::SupplyChain),
+        };
+        assert!(meta.is_autofixable());
     }
 }

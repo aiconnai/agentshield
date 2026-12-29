@@ -95,6 +95,25 @@ impl super::Adapter for VercelAiAdapter {
     }
 }
 
+impl VercelAiAdapter {
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut super::workspace::WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        super::pipeline::load_framework_target_with_workspace(
+            root,
+            filter,
+            Framework::VercelAi,
+            "vercel-ai-project",
+            |lang| matches!(lang, Language::TypeScript | Language::JavaScript),
+            Some(extract_vercel_ai_tools_from_source),
+            workspace,
+        )
+    }
+}
+
 /// Dependency sections of `package.json` that name a package this project uses.
 const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "devDependencies", "peerDependencies"];
 

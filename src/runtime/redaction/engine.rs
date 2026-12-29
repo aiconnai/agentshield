@@ -1,90 +1,129 @@
+use std::borrow::Cow;
+
 use regex::Regex;
 
 use super::patterns::*;
 use super::types::*;
 
-pub fn redact_text(input: &str) -> RedactionReport {
+/// Zero-allocation fast path for redacting text: runs a single `RegexSet` pass
+/// and borrows `input` unchanged when no secret pattern matches.
+pub(crate) fn redact_text_cow(input: &str) -> (Cow<'_, str>, Vec<Redaction>) {
+    let hits = SECRET_PREFILTER.matches(input);
+    if !hits.matched_any() {
+        return (Cow::Borrowed(input), Vec::new());
+    }
+
     let mut matches = Vec::new();
 
-    collect_simple_matches(
-        input,
-        &OPENAI_API_KEY_RE,
-        RedactionKind::OpenAiApiKey,
-        "[REDACTED:openai_api_key]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &GITHUB_TOKEN_RE,
-        RedactionKind::GitHubToken,
-        "[REDACTED:github_token]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &AWS_ACCESS_KEY_ID_RE,
-        RedactionKind::AwsAccessKeyId,
-        "[REDACTED:aws_access_key_id]",
-        &mut matches,
-    );
-    collect_key_value_matches(
-        input,
-        &AWS_SECRET_ACCESS_KEY_RE,
-        RedactionKind::AwsSecretAccessKey,
-        "[REDACTED:aws_secret_access_key]",
-        &mut matches,
-    );
-    collect_aws_secret_access_key_value_matches(input, &mut matches);
-    collect_simple_matches(
-        input,
-        &BEARER_TOKEN_RE,
-        RedactionKind::BearerToken,
-        "Bearer [REDACTED:bearer_token]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &JWT_TOKEN_RE,
-        RedactionKind::JwtToken,
-        "[REDACTED:jwt_token]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &PEM_PRIVATE_KEY_RE,
-        RedactionKind::PemPrivateKey,
-        "[REDACTED:pem_private_key]",
-        &mut matches,
-    );
-    collect_basic_auth_url_matches(input, &mut matches);
-    collect_simple_matches(
-        input,
-        &SLACK_TOKEN_RE,
-        RedactionKind::SlackToken,
-        "[REDACTED:slack_token]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &GOOGLE_API_KEY_RE,
-        RedactionKind::GoogleApiKey,
-        "[REDACTED:google_api_key]",
-        &mut matches,
-    );
-    collect_simple_matches(
-        input,
-        &STRIPE_SECRET_KEY_RE,
-        RedactionKind::StripeSecretKey,
-        "[REDACTED:stripe_secret_key]",
-        &mut matches,
-    );
-    collect_key_value_matches(
-        input,
-        &GENERIC_SECRET_RE,
-        RedactionKind::GenericSecret,
-        "[REDACTED:generic_secret]",
-        &mut matches,
-    );
+    if hits.matched(0) {
+        collect_simple_matches(
+            input,
+            &OPENAI_API_KEY_RE,
+            RedactionKind::OpenAiApiKey,
+            "[REDACTED:openai_api_key]",
+            &mut matches,
+        );
+    }
+    if hits.matched(1) {
+        collect_simple_matches(
+            input,
+            &GITHUB_TOKEN_RE,
+            RedactionKind::GitHubToken,
+            "[REDACTED:github_token]",
+            &mut matches,
+        );
+    }
+    if hits.matched(2) {
+        collect_simple_matches(
+            input,
+            &AWS_ACCESS_KEY_ID_RE,
+            RedactionKind::AwsAccessKeyId,
+            "[REDACTED:aws_access_key_id]",
+            &mut matches,
+        );
+    }
+    if hits.matched(3) {
+        collect_key_value_matches(
+            input,
+            &AWS_SECRET_ACCESS_KEY_RE,
+            RedactionKind::AwsSecretAccessKey,
+            "[REDACTED:aws_secret_access_key]",
+            &mut matches,
+        );
+    }
+    if hits.matched(4) {
+        collect_aws_secret_access_key_value_matches(input, &mut matches);
+    }
+    if hits.matched(5) {
+        collect_simple_matches(
+            input,
+            &BEARER_TOKEN_RE,
+            RedactionKind::BearerToken,
+            "Bearer [REDACTED:bearer_token]",
+            &mut matches,
+        );
+    }
+    if hits.matched(6) {
+        collect_simple_matches(
+            input,
+            &JWT_TOKEN_RE,
+            RedactionKind::JwtToken,
+            "[REDACTED:jwt_token]",
+            &mut matches,
+        );
+    }
+    if hits.matched(7) {
+        collect_simple_matches(
+            input,
+            &PEM_PRIVATE_KEY_RE,
+            RedactionKind::PemPrivateKey,
+            "[REDACTED:pem_private_key]",
+            &mut matches,
+        );
+    }
+    if hits.matched(8) {
+        collect_basic_auth_url_matches(input, &mut matches);
+    }
+    if hits.matched(9) {
+        collect_simple_matches(
+            input,
+            &SLACK_TOKEN_RE,
+            RedactionKind::SlackToken,
+            "[REDACTED:slack_token]",
+            &mut matches,
+        );
+    }
+    if hits.matched(10) {
+        collect_simple_matches(
+            input,
+            &GOOGLE_API_KEY_RE,
+            RedactionKind::GoogleApiKey,
+            "[REDACTED:google_api_key]",
+            &mut matches,
+        );
+    }
+    if hits.matched(11) {
+        collect_simple_matches(
+            input,
+            &STRIPE_SECRET_KEY_RE,
+            RedactionKind::StripeSecretKey,
+            "[REDACTED:stripe_secret_key]",
+            &mut matches,
+        );
+    }
+    if hits.matched(12) {
+        collect_key_value_matches(
+            input,
+            &GENERIC_SECRET_RE,
+            RedactionKind::GenericSecret,
+            "[REDACTED:generic_secret]",
+            &mut matches,
+        );
+    }
+
+    if matches.is_empty() {
+        return (Cow::Borrowed(input), Vec::new());
+    }
 
     matches.sort_by_key(|candidate| {
         (
@@ -122,8 +161,13 @@ pub fn redact_text(input: &str) -> RedactionReport {
 
     redacted_text.push_str(&input[cursor..]);
 
+    (Cow::Owned(redacted_text), redactions)
+}
+
+pub fn redact_text(input: &str) -> RedactionReport {
+    let (redacted_text, redactions) = redact_text_cow(input);
     RedactionReport {
-        redacted_text,
+        redacted_text: redacted_text.into_owned(),
         redactions,
     }
 }
