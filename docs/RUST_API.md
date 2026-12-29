@@ -11,10 +11,10 @@ versioning:
 | Purpose | Items |
 |---------|-------|
 | Describe and run a scan | `ScanRequest`, `ScanOutcome`, `ScanOptions` |
-| Read results | `ScanReport` |
+| Read results and status | `ScanReport`, `ScanStatus`, `ScanStatusOutcome`, `coverage::CoverageReport` |
 | Inspect policy before scanning | `resolve_scan_policy` |
 | Compatible scan functions | `scan`, `scan_with_path_filter_overrides`, `scan_with_coverage`, `scan_with_coverage_details`, `scan_with_resolved_policy`, `scan_with_resolved_policy_details` |
-| Rendering | `render_report`, `render_report_with_coverage`, `render_report_with_coverage_details`, `render_report_with_experimental_risk`, `render_report_with_experimental_risk_and_coverage`, `render_report_with_experimental_risk_and_coverage_details` |
+| Rendering | `render_report`, `render_report_with_coverage`, `render_report_with_coverage_details`, `render_report_with_coverage_details_and_rules`, `render_report_with_experimental_risk`, `render_report_with_experimental_risk_and_coverage`, `render_report_with_experimental_risk_and_coverage_details` |
 
 Types that appear in these signatures and public fields, such as `OutputFormat`,
 `Finding`, `ResolvedPolicy` and `ScanCoverageDetails`, are part of the contract

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0] - 2026-12-29
+
+### Fixed
+
+- Distinguish `no_adapter` workspaces from scan errors via `--status-file`, showing an informational status bar state instead of `$(error)`.
+- Honor `agentshield.configPath` when invoking `agentshield suppress`.
+- Reconcile locationless workspace findings (such as `SHIELD-008`) between the Problems panel and status bar finding count.
+- Revalidate unbound diagnostics scanned while a file was closed when the document is opened (`onDidOpenTextDocument`).
+
+### Changed
+
+- Cache CLI `--version` lookups per configured binary path across scans.
+- Read additive `autofixable` finding metadata when offering Lightbulb Quick Fixes, falling back to built-in fixable rule IDs on older CLIs.
+
 ## [1.2.4] - 2026-12-13
 
 - Align the extension package version with the 1.2.4 CLI. The scan integration is unchanged.

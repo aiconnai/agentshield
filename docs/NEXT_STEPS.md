@@ -1,7 +1,19 @@
 # AgentShield roadmap
 
-The current release is [v1.2.4](releases/1.2.4.md). See the [changelog](../CHANGELOG.md)
+The current published release is [v1.2.4](releases/1.2.4.md); [v1.3.0](releases/1.3.0.md)
+is prepared as a release candidate on `main`. See the [changelog](../CHANGELOG.md)
 for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
+
+## v1.3.0 release candidate
+
+The [1.3.0 candidate notes](releases/1.3.0.md) cover CLI DSSE verification
+(`agentshield verify`), `guard eval|stdio|http`, uniform `--format json`,
+`init --egress`, `ScanRequest`/`ScanOutcome` orchestration with single-pass
+baseline and `--coverage-report`, bounded `WorkspaceSnapshot`/`SyntaxTreeCache`,
+single-pass runtime redaction and rotation-safe `AuditSink`, unified `net_policy`
+SSRF classification, RFC 9110 egress hardening, and VS Code / Python SDK parity.
+Keep installer fallbacks, Action tags, and Homebrew checksums on `v1.2.4` until
+the `v1.3.0` artifacts are published and verified.
 
 ## Recently shipped
 

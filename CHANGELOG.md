@@ -5,13 +5,43 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-29
 
 ### Added
 
-- `agentshield verify <ENVELOPE|-> --trusted-key <FILE|HEX>... [--source <DIR> [--config <PATH>] [--ignore-tests] [--trust-target-config]]` verifies DSSE attestation envelopes against trusted Ed25519 public keys from the CLI, preserving fail-closed malformed-signature rejection. Exits `0` when verified, `1` on verification failure, and `2` on input, configuration, IO, JSON, or coverage errors. Legacy `v1` attestations are accepted for signature-only verification with a `stderr` warning and rejected with `--source`.
+- `agentshield verify <ENVELOPE|-> --trusted-key <FILE|HEX>... [--source <DIR> [--config <PATH>] [--rules-dir <PATH>] [--ignore-tests] [--trust-target-config]] [--format <console|json>]` verifies DSSE attestation envelopes against trusted Ed25519 public keys from the CLI, preserving fail-closed malformed-signature rejection. Exits `0` when verified, `1` on verification failure, and `2` on input, configuration, IO, JSON, or coverage errors. Legacy `v1` attestations are accepted for signature-only verification with a `stderr` warning and rejected with `--source`.
 - `agentshield certify --sign-key` now prints `Public key (hex): <64-hex>` to `stderr`, keeping `stdout` JSON output intact.
 - `DsseEnvelope::verify_with_keys_detailed` distinguishes rejected envelopes (exit code `1`) from input errors (exit code `2`) without extending the exhaustive `ShieldError` enum.
+- Stable Rust scan facade `ScanRequest` / `ScanOutcome` (with `.baseline(...)`, `.require_complete_coverage(...)`, `apply_baseline`, `status`, `coverage_report`, `ensure_complete_coverage`, `rule_metadata`, `ScanStatus`, `ScanStatusOutcome`, and `CoverageReport`).
+- `agentshield scan --coverage-report <PATH>` writes full parser inventory and coverage gaps (`scan-coverage-v1`) with pre-write destination collision/alias checks.
+- Explicit runtime guard subcommands `agentshield guard eval`, `agentshield guard stdio` (now supporting `--audit-log`), and `agentshield guard http`, while keeping legacy top-level flags hidden and backward-compatible.
+- Uniform `--format <console|json>` output across `verify`, `list-suppressions` (full untruncated fingerprints and reasons), `fix`, and `doctor` (`--json` retained as a hidden alias), plus `agentshield init --egress` to emit a starter `agentshield.egress.toml`.
+- `agentshield suppress` now accepts `--scan-root`, `--rules-dir`, and `--ignore-tests` so policies stored outside the workspace root validate against the same scan settings.
+- Additive `autofixable` flag in scan JSON findings and `list-rules --format json`, backed by `Finding::is_autofixable()`, `RuleMetadata::is_autofixable()`, and `is_rule_autofixable()`.
+- Python SDK: `NoAdapterError` (subclass of `AgentShieldExecutionError`) via `--status-file`, cached `find_agentshield_bin()`, and `fingerprint`, `cwe_id`, `owasp_mcp`, `autofixable`, and `coverage` fields on `Finding` / `ScanReport`.
+- Interactive 31-diagram OMG BPMN 2.0.2 viewer (`docs/architecture/`) with automated desktop/mobile navigation tests and 36-control traceability enforcement in CI.
+
+### Changed
+
+- Shared `WorkspaceSnapshot`, `ParseCache`, and `SyntaxTreeCache` (with bounded memory and entry budgets) share walks, reads, and TypeScript syntax trees across compatible adapters, `composite_flow`, and `interprocedural` analysis.
+- Single-pass `RegexSet` prefilter + zero-alloc `Cow::Borrowed` fast path in `P_Redaction`, zero-alloc JSON secret-key classifier, single-pass `mcp_proxy::decide_with_audit`, rotation-safe persistent `AuditSink` with non-blocking HTTP audit writes, target address caching, and queued `tokio::sync::Semaphore(16)` DNS admission in `http_transport`.
+- Unified policy flags via `ScanPolicyArgs` across `scan`, `fix`, `certify`, and `verify --source`; `fix` now accepts `--config`, `--rules-dir`, `--ignore-tests`, `--baseline`, and `--trust-target-config` without requiring `--fingerprint`, and scopes local rules (`SHIELD-009`/`SHIELD-016`) to the target file while preserving `scan_root` v2 fingerprints.
+- Eliminated duplicate policy evaluation and duplicate expired-suppression warnings when running `scan --baseline`, skipped redundant `SHIELD-002` `credential_paths` re-parses and empty-tool `composite_flow` builds, replaced dynamic regex compilation in `has_containment_check`, and removed the unused `ignore` dependency.
+- Streamlined CI workflows (consolidated scan + coverage regression and feature-matrix checks, native `ubuntu-24.04-arm` release builds, `--locked` in `action-e2e.yml`) and gated Action Quick Fix guidance on fixable findings.
+
+### Fixed
+
+- `doctor` now resolves effective settings through `ResolvedPolicy::resolve` so untrusted target configs are not displayed as active, and reports `runtime_guard` in `EnabledFeatures`.
+- SARIF rendering now retains loaded custom rule metadata (`defaultConfiguration.level`, descriptions, OWASP MCP relationships) without reconstructing `RuleEngine::new()`.
+- All 11 adapters now record out-of-language/unsupported code files as `parser_unsupported` and malformed `openapi.*` / `tools.json` manifests as `parser_failed`.
+- HTTP Guard audit logs now record `-32003` (`http_result_withheld`), `http_result_masked`, and `413`/`417` rejections; stdio proxy idle child supervision reduces idle polling overhead by 95%.
+- VS Code extension now distinguishes `no_adapter` via `--status-file` (showing `$(info)` instead of `$(error)`), caches `--version` per binary, honors `agentshield.configPath` in `runSuppress`, reconciles locationless findings (`SHIELD-008`) between Problems and status bar counts, and revalidates unbound diagnostics on `onDidOpenTextDocument`.
+
+### Security
+
+- Unified cloud metadata SSRF classification across `SHIELD-013`, runtime guard, MCP proxies, and egress policies via the acyclic `net_policy` leaf module, closing evasions using Azure WireServer (`168.63.129.16`), AWS IPv6 (`fd00:ec2::254`), IPv4-mapped/NAT64/6to4/IPv4-compatible IPv6 forms, and fullwidth IDNA digits.
+- Upgraded Python `@shield` decorator to recursively inspect and redact `dict`, `list`, `tuple`, and `set` values with `ipaddress` SSRF parity and all 12 secret families.
+- Hardened `EgressProxy` with RFC 9110 hop-by-hop and dynamic `Connection:` token stripping, error-response body draining to prevent `TCP RST`, and deduplicated audit outage reporting.
 
 ## [1.2.4] - 2026-12-13
 

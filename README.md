@@ -667,6 +667,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
+The [1.3.0 release notes](docs/releases/1.3.0.md) cover `agentshield verify`, `guard eval|stdio|http`, uniform `--format json`, `init --egress`, shared bounded workspace/AST caching, unified `net_policy` SSRF hardening, and VS Code / Python SDK upgrades.
 The [1.2.4 release notes](docs/releases/1.2.4.md) cover trusted-key DSSE verification, Python parser and adapter coverage fixes, HTTP Guard audit logging, and SARIF rule defaults.
 The [1.2.3 release notes](docs/releases/1.2.3.md) describe the new Guard counters and CLI changes.
 The [1.2.2 release notes](docs/releases/1.2.2.md) cover Guard response masking and client compatibility.
