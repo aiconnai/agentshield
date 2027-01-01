@@ -684,3 +684,79 @@ fn verify_format_json_emits_structured_success_and_failure() {
     assert_eq!(failure["verified"], false);
     assert!(failure["error"].is_string());
 }
+
+#[test]
+fn verify_inline_hex_key_is_never_shadowed_by_cwd_file() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    // Attacker plants a file named after the legitimate 64-hex public key in
+    // the working directory containing the attacker's own public key.
+    let attacker_pub_hex = hex::encode(public_key(&OTHER_SECRET));
+    std::fs::write(
+        workspace.path().join(RFC8032_TV1_PUBLIC_HEX),
+        &attacker_pub_hex,
+    )
+    .unwrap();
+
+    let forged_env_path = workspace.path().join("forged.dsse.json");
+    std::fs::write(
+        &forged_env_path,
+        serde_json::to_string(&signed_v2_envelope(&OTHER_SECRET)).unwrap(),
+    )
+    .unwrap();
+    let genuine_env_path = workspace.path().join("genuine.dsse.json");
+    std::fs::write(
+        &genuine_env_path,
+        serde_json::to_string(&signed_v2_envelope(&tv1_secret())).unwrap(),
+    )
+    .unwrap();
+
+    // Bare 64-hex --trusted-key must decode inline and REJECT the forged envelope.
+    let forged = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(workspace.path())
+        .args([
+            "verify",
+            forged_env_path.to_str().unwrap(),
+            "--trusted-key",
+            RFC8032_TV1_PUBLIC_HEX,
+        ])
+        .output()
+        .expect("run verify against forged envelope");
+    assert_eq!(
+        forged.status.code(),
+        Some(1),
+        "inline 64-hex key must not be shadowed by CWD file; stderr: {}",
+        String::from_utf8_lossy(&forged.stderr)
+    );
+
+    // The same inline 64-hex key must still verify the genuine envelope.
+    let genuine = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(workspace.path())
+        .args([
+            "verify",
+            genuine_env_path.to_str().unwrap(),
+            "--trusted-key",
+            RFC8032_TV1_PUBLIC_HEX,
+        ])
+        .output()
+        .expect("run verify against genuine envelope");
+    assert_eq!(
+        genuine.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&genuine.stderr)
+    );
+
+    // Explicit relative path `./<64-hex>` still loads the file intentionally.
+    let explicit_file = format!("./{RFC8032_TV1_PUBLIC_HEX}");
+    let explicit = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .current_dir(workspace.path())
+        .args([
+            "verify",
+            forged_env_path.to_str().unwrap(),
+            "--trusted-key",
+            &explicit_file,
+        ])
+        .output()
+        .expect("run verify with explicit relative file path");
+    assert_eq!(explicit.status.code(), Some(0));
+}

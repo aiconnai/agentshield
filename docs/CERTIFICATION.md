@@ -99,7 +99,7 @@ agentshield verify agentshield-attestation.dsse.json \
   --ignore-tests
 ```
 
-Each `--trusted-key` value accepts a path to a 32-byte raw binary public key file, a 64-character hex public key file (optional trailing `\n`/`\r\n`), or an inline 64-character hex string. Public keys do not trigger private-key permission warnings.
+Each `--trusted-key` value accepts an inline 64-character hex string or a path to a 32-byte raw binary or 64-character hex public key file (optional trailing `\n`/`\r\n`). Exact 64-character hex values are always decoded inline regardless of files in the working directory; prefix a 64-character hex filename with `./` to load it as a file. Public keys do not trigger private-key permission warnings.
 
 When `--source <DIR>` is provided, `agentshield verify` re-scans `<DIR>` with the same policy resolution and fail-closed coverage enforcement as `certify`, then compares the recomputed `agentshield-source-manifest-v1` SHA-256 digest against the attested subject digest. Pass the same `--config`, `--ignore-tests`, and `--trust-target-config` flags used when creating the attestation; mismatched flags change the scanned file set and fail verification with exit code `1`. Moving or renaming `<DIR>` without changing scanned files still matches.
 

@@ -263,6 +263,25 @@ async function scan(
       output.appendLine(`Workspace finding [${finding.rule_id}]: ${finding.message}`);
     }
 
+    // Revalidate clean documents that were opened while this scan was in flight
+    // (including clean reopens of previously invalidated paths) so Quick Fix
+    // and Suppress bind to the active editor revision without manual rescans.
+    const hasOpenedUnbound = vscode.workspace.textDocuments.some((document) => {
+      if (document.uri.scheme !== "file" || document.isDirty || scannedVersions.has(document)) {
+        return false;
+      }
+      if (changedFiles.has(document.uri.fsPath)) {
+        return true;
+      }
+      const existing = diagnostics.get(document.uri);
+      return existing?.some(
+        (diagnostic) => diagnosticContext.get(diagnostic)?.revision === undefined
+      ) ?? false;
+    });
+    if (hasOpenedUnbound) {
+      rescanPending = true;
+    }
+
     const count = report.verdict.effective_findings;
     if (count === 0) {
       statusBar.text = `$(check) ${label}`;

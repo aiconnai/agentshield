@@ -1,19 +1,19 @@
 # AgentShield roadmap
 
-The current published release is [v1.2.4](releases/1.2.4.md); [v1.3.0](releases/1.3.0.md)
-is prepared as a release candidate on `main`. See the [changelog](../CHANGELOG.md)
-for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
+[v1.3.0](releases/1.3.0.md) was tagged and published to GitHub Releases, GHCR, and the VS Code Marketplace; `crates.io` and PyPI publication was held for [v1.3.1](releases/1.3.1.md), which is prepared as a release candidate on `main`. Installer fallbacks, Action tags, and Homebrew checksums remain pinned to [v1.2.4](releases/1.2.4.md) until `v1.3.1` artifacts are published and verified. See the [changelog](../CHANGELOG.md) for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
 
-## v1.3.0 release candidate
+## v1.3.1 release candidate
 
-The [1.3.0 candidate notes](releases/1.3.0.md) cover CLI DSSE verification
-(`agentshield verify`), `guard eval|stdio|http`, uniform `--format json`,
-`init --egress`, `ScanRequest`/`ScanOutcome` orchestration with single-pass
-baseline and `--coverage-report`, bounded `WorkspaceSnapshot`/`SyntaxTreeCache`,
-single-pass runtime redaction and rotation-safe `AuditSink`, unified `net_policy`
-SSRF classification, RFC 9110 egress hardening, and VS Code / Python SDK parity.
-Keep installer fallbacks, Action tags, and Homebrew checksums on `v1.2.4` until
-the `v1.3.0` artifacts are published and verified.
+The [1.3.1 candidate notes](releases/1.3.1.md) address all security, coverage,
+parity, and release-workflow findings from independent dual-model review of
+`v1.3.0`: inline 64-hex `--trusted-key` precedence, MCP audit log redaction
+(`tool_name`/`path`/`session_id`), Python `@shield` structured/quoted-JSON
+redaction and SSRF host-parity fixes, GPT Actions multi-OpenAPI strict coverage,
+`--coverage-report`/`--status-file` collision checks, `fix --baseline --scan-root`,
+JSON `owasp_mcp` and SARIF `autofixable` parity, bounded HTTP audit writer,
+VS Code mid-flight document revalidation, and tag-gated PyPI workflows with a
+`macos_universal2` fallback. Keep installer fallbacks, Action tags, and Homebrew
+checksums on `v1.2.4` until the `v1.3.1` artifacts are published and verified.
 
 ## Recently shipped
 

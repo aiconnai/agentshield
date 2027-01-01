@@ -7,19 +7,19 @@ use crate::coverage::{
     ScanCoverage, ScanCoverageDetails, ScanLoadWork,
 };
 use crate::error::Result;
-use crate::rules::Finding;
 use crate::rules::policy::PolicyVerdict;
+use crate::rules::{Finding, OwaspMcp, RuleMetadata, Severity};
 
-/// A finding entry with an attached fingerprint and autofix metadata for JSON output.
+/// A finding entry with an attached fingerprint, OWASP MCP mapping, and autofix metadata for JSON output.
 #[derive(Serialize)]
 struct FindingWithFingerprint<'a> {
     #[serde(flatten)]
     finding: &'a Finding,
     fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owasp_mcp: Option<OwaspMcp>,
     autofixable: bool,
 }
-
-use crate::rules::Severity;
 
 /// Summary counts of findings by severity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -155,6 +155,7 @@ pub fn render_with_coverage(
         target_name,
         scan_root,
         coverage.map(CoverageView::Legacy),
+        crate::rules::builtin_scanner_rules(),
     )
 }
 
@@ -167,14 +168,27 @@ pub(crate) fn render_fingerprinted(
     target_name: &str,
     scan_root: &Path,
     coverage: Option<CoverageView<'_>>,
+    rule_metadata: &[RuleMetadata],
 ) -> Result<String> {
+    let metadata = if rule_metadata.is_empty() {
+        crate::rules::builtin_scanner_rules()
+    } else {
+        rule_metadata
+    };
     let findings_with_fp: Vec<FindingWithFingerprint<'_>> = findings
         .iter()
         .zip(fingerprints)
-        .map(|(f, fp)| FindingWithFingerprint {
-            finding: f,
-            fingerprint: fp.clone(),
-            autofixable: f.is_autofixable(),
+        .map(|(f, fp)| {
+            let owasp_mcp = metadata
+                .iter()
+                .find(|m| m.id == f.rule_id)
+                .and_then(|m| m.owasp_mcp);
+            FindingWithFingerprint {
+                finding: f,
+                fingerprint: fp.clone(),
+                owasp_mcp,
+                autofixable: f.is_autofixable(),
+            }
         })
         .collect();
 
@@ -236,6 +250,7 @@ mod tests {
         assert_eq!(value["summary"]["high"], 0);
         assert_eq!(value["findings"].as_array().unwrap().len(), 1);
         assert!(value["findings"][0]["fingerprint"].is_string());
+        assert_eq!(value["findings"][0]["owasp_mcp"], "MCP05");
         assert_eq!(value["findings"][0]["autofixable"], false);
 
         let fixable = Finding {

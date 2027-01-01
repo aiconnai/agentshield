@@ -104,6 +104,7 @@ pub fn render_with_fingerprints(
             target_name,
             scan_root,
             None,
+            rule_metadata,
         ),
         OutputFormat::Sarif => sarif::render_fingerprinted(
             findings,

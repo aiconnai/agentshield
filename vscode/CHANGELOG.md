@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1] - 2026-12-29
+
+### Fixed
+
+- Automatically schedule one consolidated revalidation scan when a clean document is opened while an existing workspace scan is already in flight, ensuring Quick Fix and Suppress bind to the active editor revision without requiring a manual rescan.
+- Updated CLI compatibility notes in `vscode/README.md` to document the v1.3.0+ (`v1.3.1+` recommended) CLI requirement for `suppress --scan-root` and workspace `fix` policy flags.
+
 ## [1.3.0] - 2026-12-29
 
 ### Fixed

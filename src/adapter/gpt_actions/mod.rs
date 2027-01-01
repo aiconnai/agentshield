@@ -55,19 +55,14 @@ impl super::Adapter for GptActionsAdapter {
             return true;
         }
 
-        // OpenAPI / Swagger specs
+        // OpenAPI / Swagger specs: any recognized in-scope manifest filename at
+        // root is an OpenAPI candidate so structurally invalid specs (including
+        // `null` or malformed JSON/YAML) are always loaded and reported as
+        // coverage gaps.
         for filename in OPENAPI_FILENAMES {
             let path = root.join(filename);
-            if let Some(content) = directory.read(&path) {
-                if content.contains("x-openai-")
-                    || content.contains("x-openai")
-                    || content.contains("\"openapi\"")
-                    || content.contains("openapi:")
-                    || content.contains("\"swagger\"")
-                    || content.contains("swagger:")
-                {
-                    return true;
-                }
+            if filter.allows_path(root, &path) && directory.is_file(&path) {
+                return true;
             }
         }
 
@@ -135,6 +130,54 @@ impl GptActionsAdapter {
     }
 }
 
+/// Validate top-level OpenAPI / Swagger document structure per Swagger 2.0 and
+/// OpenAPI 3.x: requires a top-level object with a valid `openapi` (non-empty
+/// string) or `swagger` (non-empty string or numeric `2.0` from unquoted YAML)
+/// version field and an object `paths`, `webhooks`, or `components` section
+/// (Swagger 2.0 requires `paths`; any present section must be an object).
+fn is_valid_openapi_document(spec: &serde_json::Value) -> bool {
+    let Some(obj) = spec.as_object() else {
+        return false;
+    };
+
+    let valid_openapi_version =
+        |v: &serde_json::Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    let valid_swagger_version = |v: &serde_json::Value| {
+        v.as_str().is_some_and(|s| !s.trim().is_empty())
+            || v.as_f64().is_some_and(|n| (n - 2.0).abs() < f64::EPSILON)
+    };
+
+    let has_openapi = match obj.get("openapi") {
+        Some(v) if valid_openapi_version(v) => true,
+        Some(_) => return false,
+        None => false,
+    };
+    let has_swagger = match obj.get("swagger") {
+        Some(v) if valid_swagger_version(v) => true,
+        Some(_) => return false,
+        None => false,
+    };
+    if !has_openapi && !has_swagger {
+        return false;
+    }
+
+    for section in ["paths", "webhooks", "components"] {
+        if obj.get(section).is_some_and(|v| !v.is_object()) {
+            return false;
+        }
+    }
+
+    let has_paths = obj.get("paths").is_some_and(|v| v.is_object());
+    let has_webhooks = obj.get("webhooks").is_some_and(|v| v.is_object());
+    let has_components = obj.get("components").is_some_and(|v| v.is_object());
+
+    if has_swagger && !has_openapi {
+        has_paths
+    } else {
+        has_paths || has_webhooks || has_components
+    }
+}
+
 fn assemble_gpt_actions_target(
     root: &Path,
     source_files: Vec<SourceFile>,
@@ -150,50 +193,94 @@ fn assemble_gpt_actions_target(
     let mut tools: Vec<ToolSurface> = Vec::new();
     let mut execution = ExecutionSurface::default();
 
-    // Find the OpenAPI spec (prefer openapi.json, then others) from already-collected source files
-    let spec_file = OPENAPI_FILENAMES.iter().find_map(|filename| {
+    // Parse every in-scope OpenAPI spec so secondary malformed manifests cannot
+    // hide behind a valid sibling and pass strict coverage or certification.
+    for filename in OPENAPI_FILENAMES {
         let candidate = root.join(filename);
-        source_files.iter().find(|sf| sf.path == candidate)
-    });
+        if let Some(sf) = source_files.iter().find(|sf| sf.path == candidate) {
+            match parse_openapi_content(&sf.path, &sf.content) {
+                Ok(spec) if is_valid_openapi_document(&spec) => {
+                    filter.coverage().record_parser(
+                        &sf.path,
+                        "OpenAPI",
+                        ParserOutcome::Parsed,
+                        None,
+                    );
+                    // Extract server URLs as network operations
+                    extract_server_urls(&spec, &sf.path, &mut execution);
 
-    if let Some(sf) = spec_file {
-        match parse_openapi_content(&sf.path, &sf.content) {
-            Ok(spec) => {
-                // Extract server URLs as network operations
-                extract_server_urls(&spec, &sf.path, &mut execution);
+                    // Extract paths as tool surfaces
+                    extract_path_tools(&spec, &sf.path, &mut tools);
 
-                // Extract paths as tool surfaces
-                extract_path_tools(&spec, &sf.path, &mut tools);
-
-                // Extract security schemes
-                auth::extract_security_schemes(&spec, &sf.path, &mut execution);
-            }
-            Err(error) => {
-                filter.coverage().record_parser(
-                    &sf.path,
-                    "OpenAPI",
-                    ParserOutcome::Failed,
-                    Some(format!("invalid OpenAPI spec: {error}")),
-                );
+                    // Extract security schemes
+                    auth::extract_security_schemes(&spec, &sf.path, &mut execution);
+                }
+                Ok(_) => {
+                    filter.coverage().record_parser(
+                        &sf.path,
+                        "OpenAPI",
+                        ParserOutcome::Failed,
+                        Some(
+                            "OpenAPI/Swagger spec must be a JSON/YAML object with a valid openapi/swagger version and an object paths, webhooks, or components section"
+                                .into(),
+                        ),
+                    );
+                }
+                Err(error) => {
+                    filter.coverage().record_parser(
+                        &sf.path,
+                        "OpenAPI",
+                        ParserOutcome::Failed,
+                        Some(format!("invalid OpenAPI spec: {error}")),
+                    );
+                }
             }
         }
     }
 
-    // Extract OpenAI function/tool definitions from already-collected source files
+    // Extract OpenAI function/tool definitions from already-collected source files,
+    // strictly honoring the file extension so broken JSON does not silently parse
+    // as a YAML scalar.
     for filename in OPENAI_TOOL_FILENAMES {
         let tool_path = root.join(filename);
         if let Some(sf) = source_files.iter().find(|sf| sf.path == tool_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sf.content) {
-                extract_openai_tools_json(&val, &sf.path, &mut tools);
-            } else if let Ok(val) = serde_saphyr::from_str::<serde_json::Value>(&sf.content) {
-                extract_openai_tools_json(&val, &sf.path, &mut tools);
+            let is_yaml = matches!(
+                sf.path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .as_deref(),
+                Some("yaml" | "yml")
+            );
+            let (parser_name, parsed) = if is_yaml {
+                (
+                    "YAML",
+                    serde_saphyr::from_str::<serde_json::Value>(&sf.content).ok(),
+                )
             } else {
-                filter.coverage().record_parser(
-                    &sf.path,
+                (
                     "JSON",
-                    ParserOutcome::Failed,
-                    Some("failed to parse OpenAI tool definition manifest".into()),
-                );
+                    serde_json::from_str::<serde_json::Value>(&sf.content).ok(),
+                )
+            };
+            match parsed {
+                Some(val) if val.is_object() || val.is_array() => {
+                    filter.coverage().record_parser(
+                        &sf.path,
+                        parser_name,
+                        ParserOutcome::Parsed,
+                        None,
+                    );
+                    extract_openai_tools_json(&val, &sf.path, &mut tools);
+                }
+                _ => {
+                    filter.coverage().record_parser(
+                        &sf.path,
+                        parser_name,
+                        ParserOutcome::Failed,
+                        Some("failed to parse OpenAI tool definition manifest".into()),
+                    );
+                }
             }
         }
     }

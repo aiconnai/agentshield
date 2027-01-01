@@ -20,6 +20,20 @@ const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const SHUTDOWN_POLL_MIN: Duration = Duration::from_millis(5);
 const SHUTDOWN_POLL_MAX: Duration = Duration::from_millis(50);
 
+const MAX_STDIO_AUDIT_TOOL_BYTES: usize = 512;
+
+fn cap_stdio_audit_field(input: String) -> String {
+    if input.len() <= MAX_STDIO_AUDIT_TOOL_BYTES {
+        return input;
+    }
+    let suffix = "...";
+    let mut end = MAX_STDIO_AUDIT_TOOL_BYTES.saturating_sub(suffix.len());
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}", &input[..end])
+}
+
 #[derive(Serialize)]
 struct StdioAuditEvent<'a> {
     timestamp: String,
@@ -83,6 +97,7 @@ fn log_stdio_decision(sink: Option<&AuditSink>, audited: &AuditedDecision) {
                 (!audited.tool_names.is_empty()).then(|| audited.tool_names.join(",")),
             ),
         };
+    let tool_name = tool_name.map(cap_stdio_audit_field);
     let event = StdioAuditEvent {
         timestamp: jiff::Timestamp::now().to_string(),
         transport: "stdio",

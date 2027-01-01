@@ -10,7 +10,7 @@ from agentshield import SecurityBlockError, shield
 
 
 def test_version():
-    assert agentshield.__version__ == "1.3.0"
+    assert agentshield.__version__ == "1.3.1"
 
 
 def test_find_binary():
@@ -141,6 +141,7 @@ def test_scan_exposes_fingerprint_cwe_autofixable_and_coverage():
     cmd_finding = next(f for f in report.findings if f.rule_id == "SHIELD-001")
     assert cmd_finding.fingerprint is not None and len(cmd_finding.fingerprint) == 64
     assert cmd_finding.cwe_id == "CWE-78"
+    assert cmd_finding.owasp_mcp == "MCP05"
     assert cmd_finding.autofixable is False
 
 
@@ -309,3 +310,233 @@ def test_redaction_does_not_reinvoke_namedtuple_constructor():
     result = shield()(lambda: Record(value="SERVICE_TOKEN=" + "Z" * 20))()
     assert isinstance(result, Record)
     assert "Z" * 20 not in result.value
+
+
+def test_shield_redacts_json_serialized_keys_structured_secret_values_and_aws_value():
+    import json
+
+    aws_val = "AbCdEfGh12345678/IjKlMnOpQrStUvWxYz9012+"
+    assert len(aws_val) == 40
+    shared = ["nested-secret-value"]
+
+    @shield(redact_secrets=True)
+    def tool():
+        return {
+            "json_payload": json.dumps(
+                {
+                    "password": "hunter2-secret",
+                    "aws_secret_access_key": "A" * 20,
+                    "escaped": {"password": 'hun"ter2-secret'},
+                    "nested_list": {"password": ["a-secret"]},
+                    "nested_json": json.dumps({"password": "inner-json-secret"}),
+                    "next_page_token": None,
+                    "auth": False,
+                }
+            ),
+            "benign_json": json.dumps({"next_page_token": None, "auth": False, "ok": True}),
+            "truncated_json": '{"password": "hun\\"ter2-secret"',
+            "benign_truncated": '{"next_page_token": null, broken',
+            "repr_payload": repr({"api_key": "repr-secret-val"}),
+            "standalone_aws": f"raw: {aws_val} ok",
+            "password": ["list-secret", {"inner": "deep-secret"}],
+            "token": 123456,
+            "public_shared": shared,
+            "secret": shared,
+        }
+
+    out = tool()
+    parsed_payload = json.loads(out["json_payload"])
+    assert parsed_payload["password"] == "[REDACTED_BY_AGENTSHIELD]"
+    assert parsed_payload["aws_secret_access_key"] == "[REDACTED_BY_AGENTSHIELD]"
+    assert parsed_payload["escaped"]["password"] == "[REDACTED_BY_AGENTSHIELD]"
+    assert parsed_payload["nested_list"]["password"] == ["[REDACTED_BY_AGENTSHIELD]"]
+    assert json.loads(parsed_payload["nested_json"]) == {"password": "[REDACTED_BY_AGENTSHIELD]"}
+    assert parsed_payload["next_page_token"] is None
+    assert parsed_payload["auth"] is False
+    # Benign JSON with null/bool under secret-like keys stays byte-exact valid JSON.
+    assert out["benign_json"] == json.dumps({"next_page_token": None, "auth": False, "ok": True})
+    assert json.loads(out["benign_json"]) == {"next_page_token": None, "auth": False, "ok": True}
+    # Non-JSON / truncated JSON fallback preserves key+quotes and avoids corrupting null.
+    assert "ter2-secret" not in out["truncated_json"]
+    assert out["truncated_json"] == '{"password": "[REDACTED_BY_AGENTSHIELD]"'
+    assert out["benign_truncated"] == '{"next_page_token": null, broken'
+    assert "repr-secret-val" not in out["repr_payload"]
+    assert out["repr_payload"] == "{'api_key': '[REDACTED_BY_AGENTSHIELD]'}"
+    assert aws_val not in out["standalone_aws"]
+    assert out["password"] == ["[REDACTED_BY_AGENTSHIELD]", {"inner": "[REDACTED_BY_AGENTSHIELD]"}]
+    assert out["token"] == "[REDACTED_BY_AGENTSHIELD]"
+    # Shared list must stay unmasked under benign key and be masked under secret key.
+    assert out["public_shared"] == ["nested-secret-value"]
+    assert out["secret"] == ["[REDACTED_BY_AGENTSHIELD]"]
+
+
+def test_shield_redacts_duplicate_json_keys_secret_dict_keys_and_unquoted_edge_cases():
+    import json
+
+    sk_tok = "sk-" + "A" * 24
+    gh_tok = "ghp_" + "B" * 24
+
+    @shield(redact_secrets=True)
+    def ret(payload):
+        return payload
+
+    # Duplicate JSON keys cannot shadow a secret with null or benign sibling
+    dup_pw = ret('{"password":"VALOR_SENSIVEL","password":null}')
+    assert "VALOR_SENSIVEL" not in dup_pw
+    assert json.loads(dup_pw) == {"password": None}
+
+    dup_note = ret(f'{{"note":"{gh_tok}","note":"ok"}}')
+    assert gh_tok not in dup_note
+    assert json.loads(dup_note) == {"note": "ok"}
+
+    # Secret tokens embedded in JSON/dict keys must be redacted without colliding/dropping values (R4-M1)
+    secret_key_json = ret(f'{{"{sk_tok}": "prod", "https://alice:topsecret@host/": {{"ok": 1}}}}')
+    assert sk_tok not in secret_key_json
+    assert "topsecret" not in secret_key_json
+    parsed_secret_keys = json.loads(secret_key_json)
+    assert len(parsed_secret_keys) == 2
+    assert set(parsed_secret_keys.keys()) == {
+        "[REDACTED_BY_AGENTSHIELD]",
+        "[REDACTED_BY_AGENTSHIELD]#2",
+    }
+    assert parsed_secret_keys["[REDACTED_BY_AGENTSHIELD]"] == "prod"
+    assert parsed_secret_keys["[REDACTED_BY_AGENTSHIELD]#2"] == {"ok": 1}
+
+    # Strict JSON preservation for valid out-of-range floats like 1e400 (R4-M2)
+    overflow_json = ret('{"big": 1e400, "api_key": "secret-val"}')
+    assert "secret-val" not in overflow_json
+    assert "Infinity" not in overflow_json
+    assert "1e400" in overflow_json
+    parsed_overflow = json.loads(
+        overflow_json,
+        parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)),
+    )
+    assert parsed_overflow["api_key"] == "[REDACTED_BY_AGENTSHIELD]"
+
+    # Unquoted fallback secrets starting with literal prefixes, '{'/'[', or trailing '\' in quotes (R3-05, R4-M3)
+    assert ret("password=none-exemplo") == "password=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("password=true-horse-battery") == "password=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("DB_PASSWORD=Xy7[Qp9z") == "DB_PASSWORD=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("DB_PASSWORD={Xy7Qp9z") == "DB_PASSWORD=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("DB_PASSWORD=[Xy7Qp9z") == "DB_PASSWORD=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("PASSWORD='hunter2\\'") == "PASSWORD='[REDACTED_BY_AGENTSHIELD]'"
+    assert ret('PASSWORD="hunter2\\"') == 'PASSWORD="[REDACTED_BY_AGENTSHIELD]"'
+    # Malformed JSON container prefix must still stay intact
+    assert ret('{"next_page_token": null, broken') == '{"next_page_token": null, broken'
+
+    # Deeply nested JSON triggering RecursionError must fall back cleanly instead of crashing (R3-09, R4-L3)
+    deep_json = "[" * 5000 + "]" * 5000
+    assert isinstance(ret(deep_json), str)
+
+    # Linear-time JWT and PEM redaction (no quadratic backtracking on malformed runs, R4-M6)
+    import time
+
+    t_red = time.perf_counter()
+    malformed_jwt = "eyJaaaaaaa-" * 5000
+    assert ret(malformed_jwt) == malformed_jwt
+    malformed_pem = "-----BEGIN RSA PRIVATE KEY-----\n" * 2000
+    assert ret(malformed_pem) == malformed_pem
+    assert (time.perf_counter() - t_red) * 1000 < 500
+
+
+def test_shield_ssrf_linear_time_and_nested_ipv6_and_wildcard_dns(monkeypatch):
+    import time
+
+    @shield(block_ssrf=True, on_block="raise")
+    def fetch(url: str) -> str:
+        return url
+
+    # Linear-time performance on repeated ':/' and '//' and large alphabetic payloads (no ReDoS)
+    t0 = time.perf_counter()
+    for payload in ("a" * 250_000, "x:/" * 10_000, "a//" * 10_000):
+        assert fetch(payload) == payload
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert elapsed_ms < 500, f"SSRF check took {elapsed_ms:.1f}ms (possible ReDoS)"
+
+    # Nested NAT64 IPv6 inside outer URL and wildcard DNS forms (including hyphenated, R3-06, R4-L4)
+    for malicious in (
+        "https://p.example/f/http://[64:ff9b::a9fe:a9fe]/latest",
+        "http://169.254.169.254.nip.io/",
+        "http://a.169.254.169.254.nip.io/meta",
+        "http://a-169.254.169.254.nip.io/meta",
+    ):
+        with pytest.raises(SecurityBlockError, match="prohibited cloud metadata endpoint"):
+            fetch(malicious)
+
+
+def test_shield_ssrf_blocks_malformed_embedded_encoded_and_scheme_relative_urls(monkeypatch):
+    @shield(block_ssrf=True, on_block="raise")
+    def fetch(url: str) -> str:
+        return url
+
+    @shield(block_ssrf=True, on_block="return_error")
+    async def async_fetch(url: str) -> str:
+        return url
+
+    for malicious in (
+        "curl http:/169.254.169.254/latest/meta-data/",
+        "http://169.254.169.254./latest",
+        "http://169.254.169.254:/latest",
+        "//169.254.169.254/latest",
+        "https://p.example/f?url=http://169.254.169.254&x=1",
+        "https://p.example/f/http://169.254.169.254/latest",
+        "http%3A%2F%2F169.254.169.254%2Flatest",
+        "http://168.63.129.16./machine/",
+    ):
+        with pytest.raises(SecurityBlockError, match="prohibited cloud metadata endpoint"):
+            fetch(malicious)
+        assert asyncio.run(async_fetch(malicious)).startswith("Error: Blocked by AgentShield")
+
+    monkeypatch.setattr(agentshield, "CLOUD_METADATA_ENDPOINTS", ("blocked-input.invalid",))
+    with pytest.raises(SecurityBlockError):
+        fetch("//blocked-input.invalid/resource")
+    assert fetch("https://blocked-input.invalid.example.com/ok") == "https://blocked-input.invalid.example.com/ok"
+
+
+def test_shield_ssrf_avoids_substring_false_positives():
+    @shield(block_ssrf=True, on_block="raise")
+    def fetch(url: str) -> str:
+        return url
+
+    for benign in (
+        "https://api.example.com/v1/users",
+        "http://168.63.129.17/status",
+        "http://168.63.129.160/status",
+        "https://fd-cdn.example.com/bundle.js",
+        "https://10.example.com/docs",
+        "https://metadata.google.example.com/info",
+        "http://[64:ff9b::808:808]/dns",
+        "echo hello world",
+    ):
+        assert fetch(benign) == benign
+
+
+def test_scan_subprocess_uses_explicit_utf8_encoding(monkeypatch, tmp_path):
+    captured = {}
+
+    class FakeProc:
+        returncode = 0
+        stdout = (
+            '{"schema_version":"1.0.0","tool_version":"1.3.1","target":"demo",'
+            '"scan_root":".","generated_at":"2026-12-29T00:00:00Z",'
+            '"summary":{"total":1,"critical":0,"high":1,"medium":0,"low":0,"info":0},'
+            '"verdict":{"pass":false,"total_findings":1,"effective_findings":1,'
+            '"highest_severity":"high","fail_threshold":"high"},'
+            '"findings":[{"rule_id":"SHIELD-001","rule_name":"Command Injection",'
+            '"severity":"high","confidence":"high","attack_category":"command_injection",'
+            '"message":"Árvore “não-ASCII”","fingerprint":"' + "a" * 64 + '",'
+            '"owasp_mcp":"MCP05","autofixable":false}]}'
+        )
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(agentshield, "find_agentshield_bin", lambda: "/fake/agentshield")
+    monkeypatch.setattr(agentshield.subprocess, "run", fake_run)
+
+    report = agentshield.scan(tmp_path)
+    assert captured.get("encoding") == "utf-8"
+    assert report.findings[0].message == "Árvore “não-ASCII”"
+    assert report.findings[0].owasp_mcp == "MCP05"

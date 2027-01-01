@@ -286,9 +286,10 @@ fn decide_single(request: &Value, policy: &ProxyPolicy) -> SingleOutcome {
         }
     };
 
-    let tool_name = event.tool_name.clone().unwrap_or_default();
+    let raw_tool_name = event.tool_name.clone().unwrap_or_default();
     let result = evaluate_runtime_event(event);
-    let fail_on = policy.fail_on_for(&tool_name);
+    let fail_on = policy.fail_on_for(&raw_tool_name);
+    let tool_name = crate::runtime::redact_text(&raw_tool_name).redacted_text;
 
     let rule_id = || {
         result

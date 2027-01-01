@@ -45,10 +45,12 @@ pub async fn run_http_sse_proxy_with_response_redaction(
     let metrics = Arc::new(AtomicMetrics::new());
     let sessions = Arc::new(SessionRegistry::new());
     let target_cache = Arc::new(TargetAddrCache::new());
-    let audit_file = config
-        .audit_log
-        .as_ref()
-        .map(|path| Arc::new(AuditFileHandle::new(path.clone())));
+    let audit_file = config.audit_log.as_ref().map(|path| {
+        Arc::new(AuditFileHandle::new(
+            path.clone(),
+            Some(Arc::clone(&metrics)),
+        ))
+    });
     let config = Arc::new(config);
     let redact_tools: Arc<[String]> = redact_tools.into();
 

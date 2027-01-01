@@ -11,8 +11,8 @@ use url::Url;
 use super::response_redaction::{InspectedBody, inspect_body, withheld_response};
 use super::sse::stream_sse_body;
 use super::types::{
-    AtomicMetrics, AuditFileHandle, HttpAuditEvent, MAX_HTTP_HEAD_BYTES, SessionRegistry,
-    TargetAddrCache, is_valid_session_id,
+    AUDIT_WRITE_WAIT_TIMEOUT, AtomicMetrics, AuditFileHandle, AuditSubmitOutcome, HttpAuditEvent,
+    MAX_HTTP_HEAD_BYTES, SessionRegistry, TargetAddrCache, is_valid_session_id,
 };
 use crate::error::ShieldError;
 use crate::http_transport::{
@@ -20,7 +20,6 @@ use crate::http_transport::{
     content_length, header_field, header_values, http_authority, is_hop_by_hop_header,
     read_final_response, relay_response_body, resolve_upstream_host, with_timeout,
 };
-use crate::runtime::audit_sink::append_record;
 
 pub(crate) const MAX_GET_SSE_CONNECTIONS: u64 = 32;
 pub(crate) const MAX_POST_SSE_CONNECTIONS: u64 = 16;
@@ -576,12 +575,164 @@ pub(crate) struct AuditRecord<'a> {
     pub(crate) session_id: Option<&'a str>,
 }
 
+const MAX_AUDIT_FIELD_BYTES: usize = 512;
+const MAX_AUDIT_PATH_BYTES: usize = 1024;
+const AUDIT_REDACT_LOOKAHEAD_BYTES: usize = 256;
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> (&str, bool) {
+    if input.len() <= max_bytes {
+        return (input, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&input[..end], true)
+}
+
+fn cap_audit_string(input: String, max_bytes: usize) -> String {
+    let (prefix, truncated) = truncate_utf8(&input, max_bytes);
+    if !truncated {
+        return input;
+    }
+    let suffix = "...";
+    let (head, _) = truncate_utf8(prefix, max_bytes.saturating_sub(suffix.len()));
+    format!("{head}{suffix}")
+}
+
+fn hex_val(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_lossy(input: &str) -> std::borrow::Cow<'_, str> {
+    if !input.contains('%') {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    std::borrow::Cow::Owned(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn percent_decode_two_passes(input: &str) -> std::borrow::Cow<'_, str> {
+    let pass1 = percent_decode_lossy(input);
+    if pass1.as_ref() == input {
+        return pass1;
+    }
+    let pass2 = percent_decode_lossy(pass1.as_ref());
+    if pass2.as_ref() == pass1.as_ref() {
+        pass1
+    } else {
+        std::borrow::Cow::Owned(pass2.into_owned())
+    }
+}
+
+/// Inspect a single URL path segment (both raw and up to two percent-decoding
+/// passes, including every decoded `/` subsegment so AWS 40-char value
+/// boundaries are never masked by encoded path separators even when another
+/// secret already matched in the same segment) and redact any detected secret.
+fn sanitize_audit_segment(seg: &str) -> String {
+    if seg.is_empty() {
+        return String::new();
+    }
+    let raw_report = crate::runtime::redact_text(seg);
+    let decoded = percent_decode_two_passes(seg);
+    if decoded.as_ref() != seg {
+        let dec_report = crate::runtime::redact_text(decoded.as_ref());
+        let mut redacted_any = !dec_report.redactions.is_empty();
+        let candidate = dec_report.redacted_text;
+        if candidate.contains('/') {
+            let mut sub_redacted = false;
+            let joined = candidate
+                .split('/')
+                .map(|sub| {
+                    if sub.is_empty() {
+                        String::new()
+                    } else {
+                        let report = crate::runtime::redact_text(sub);
+                        if !report.redactions.is_empty() {
+                            sub_redacted = true;
+                        }
+                        report.redacted_text
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            redacted_any |= sub_redacted;
+            if redacted_any {
+                return joined;
+            }
+        } else if redacted_any {
+            return candidate;
+        }
+    }
+    raw_report.redacted_text
+}
+
+/// Redact any secret pattern embedded in a free-form audit field and bound its
+/// serialized length so oversized JSON-RPC payloads cannot inflate audit memory.
+fn sanitize_audit_text(raw: &str) -> String {
+    let (bounded, _) = truncate_utf8(raw, MAX_AUDIT_FIELD_BYTES + AUDIT_REDACT_LOOKAHEAD_BYTES);
+    let sanitized = sanitize_audit_segment(bounded);
+    cap_audit_string(sanitized, MAX_AUDIT_FIELD_BYTES)
+}
+
+/// Sanitize an HTTP request-target path for audit logging: inspect and redact
+/// each path segment individually (raw and percent-decoded), scrub all query
+/// parameter values, and bound the final length.
+pub(super) fn sanitize_audit_path(raw: &str) -> String {
+    let (bounded, _) = truncate_utf8(raw, MAX_AUDIT_PATH_BYTES + AUDIT_REDACT_LOOKAHEAD_BYTES);
+    let (path_part, query_opt) = match bounded.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (bounded, None),
+    };
+    let clean_path = path_part
+        .split('/')
+        .map(sanitize_audit_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    let combined = match query_opt {
+        None => clean_path,
+        Some("") => format!("{clean_path}?"),
+        Some(query_part) => {
+            let sanitized_query = query_part
+                .split('&')
+                .map(|segment| match segment.split_once('=') {
+                    Some((key, _)) => format!("{}=[REDACTED]", sanitize_audit_segment(key)),
+                    None => "[REDACTED]".to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("&");
+            format!("{clean_path}?{sanitized_query}")
+        }
+    };
+    cap_audit_string(combined, MAX_AUDIT_PATH_BYTES)
+}
+
 /// Append one JSONL event to the audit log, if one is configured.
 ///
-/// Offloads file I/O to Tokio's blocking pool with a shared writer lock
-/// (when available) so Tokio worker threads never block on disk I/O. Auditing
-/// never stops the proxy: a failure to open or write the file is counted in
-/// `metrics` and reported on stderr when an outage starts and when it ends.
+/// Submits records to [`AuditFileHandle`]'s dedicated bounded-queue writer
+/// thread (capped in both entry count and aggregate bytes) so Tokio worker
+/// threads and request forwarding never block indefinitely on disk I/O.
+/// Auditing never stops the proxy: failures or timeouts are counted in
+/// `metrics` and reported on stderr once per outage.
 pub(crate) async fn log_audit(
     audit_path: &Option<PathBuf>,
     audit_file: Option<&Arc<AuditFileHandle>>,
@@ -594,27 +745,39 @@ pub(crate) async fn log_audit(
     let event = HttpAuditEvent {
         timestamp: jiff::Timestamp::now().to_string(),
         client_addr: record.client_addr.to_string(),
-        method: record.method.to_string(),
-        path: record.path.to_string(),
+        method: sanitize_audit_text(record.method),
+        path: sanitize_audit_path(record.path),
         decision: record.decision.to_string(),
         rule_id: record.rule_id.map(String::from),
-        tool_name: record.tool_name.map(String::from),
-        session_id: record.session_id.map(String::from),
+        tool_name: record.tool_name.map(sanitize_audit_text),
+        session_id: record.session_id.map(sanitize_audit_text),
     };
-    let result = match serde_json::to_string(&event) {
-        Ok(json_line) => {
-            let handle = audit_file.cloned();
-            let path = path_buf.clone();
-            tokio::task::spawn_blocking(move || match handle {
-                Some(h) => append_record(&h.path, &h.lock, &json_line),
-                None => append_audit_line(&path, &json_line),
-            })
-            .await
-            .unwrap_or_else(|err| Err(io::Error::other(err)))
-        }
-        Err(err) => Err(io::Error::from(err)),
+    let outcome = match serde_json::to_string(&event) {
+        Ok(json_line) => match audit_file {
+            Some(handle) => handle.enqueue_and_wait(json_line).await,
+            None => {
+                let path = path_buf.clone();
+                let res = match tokio::time::timeout(
+                    AUDIT_WRITE_WAIT_TIMEOUT,
+                    tokio::task::spawn_blocking(move || append_audit_line(&path, &json_line)),
+                )
+                .await
+                {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(err)) => Err(io::Error::other(err)),
+                    Err(_) => Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "audit write timed out; forwarding continues",
+                    )),
+                };
+                AuditSubmitOutcome::Completed(res)
+            }
+        },
+        Err(err) => AuditSubmitOutcome::Completed(Err(io::Error::from(err))),
     };
-    if let Some(message) = note_audit_outcome(metrics, path_buf, result) {
+    if let AuditSubmitOutcome::Completed(result) = outcome
+        && let Some(message) = note_audit_outcome(metrics, path_buf, result)
+    {
         eprintln!("{message}");
     }
 }
@@ -669,7 +832,7 @@ async fn http_audit_follows_rotated_path() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
     let rotated = dir.path().join("old");
-    let handle = Arc::new(AuditFileHandle::new(path.clone()));
+    let handle = Arc::new(AuditFileHandle::new(path.clone(), None));
     let metrics = AtomicMetrics::new();
     let peer = "127.0.0.1:1".parse().unwrap();
     for event in ["first", "second", "third"] {

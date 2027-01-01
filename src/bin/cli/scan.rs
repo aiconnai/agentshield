@@ -74,6 +74,11 @@ fn write_new(path: &Path, kind: &str, value: &impl Serialize) -> Result<()> {
 
 pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
     let status_path = args.status_path.take();
+    if let (Some(coverage_path), Some(status)) =
+        (args.coverage_report.as_ref(), status_path.as_ref())
+    {
+        ensure_distinct_coverage_destination(coverage_path, &[Some(status)])?;
+    }
     let result = run_scan(args);
     if let Some(path) = status_path {
         let status = match &result {
@@ -91,14 +96,34 @@ pub(super) fn cmd_scan(mut args: ScanArgs) -> Result<i32> {
 }
 
 /// Canonicalize an output destination even before the file itself exists,
-/// resolving its parent directory to catch symlinked or relative aliases
-/// before writing any artifact to disk.
+/// following dangling symlink chains (up to 16 hops) and resolving parent
+/// directories to catch symlinked or relative aliases before writing any
+/// artifact to disk.
 fn destination_identity(path: &Path) -> Option<PathBuf> {
-    if let Ok(canonical) = path.canonicalize() {
-        return Some(canonical);
+    let mut current = path.to_path_buf();
+    for _ in 0..16 {
+        if let Ok(canonical) = current.canonicalize() {
+            return Some(canonical);
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&current)
+            && meta.file_type().is_symlink()
+            && let Ok(target) = std::fs::read_link(&current)
+        {
+            current = if target.is_absolute() {
+                target
+            } else {
+                let parent = current
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                parent.join(target)
+            };
+            continue;
+        }
+        break;
     }
-    let file_name = path.file_name()?;
-    let parent = path
+    let file_name = current.file_name()?;
+    let parent = current
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
@@ -329,8 +354,11 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
             &coverage,
         )
     } else if experimental_risk {
-        agentshield::render_report_with_experimental_risk_and_coverage_details(
-            &report, format, &coverage,
+        agentshield::render_report_with_experimental_risk_and_coverage_details_and_rules(
+            &report,
+            format,
+            &coverage,
+            &rule_metadata,
         )?
     } else {
         agentshield::render_report_with_coverage_details_and_rules(

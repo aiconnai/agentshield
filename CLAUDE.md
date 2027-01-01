@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with this repositor
 
 ## Project Overview
 
-**AgentShield** (v1.3.0 candidate, v1.2.4 stable) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
+**AgentShield** (v1.3.1 candidate; v1.3.0 tagged on GitHub Releases/GHCR/VS Code; v1.2.4 on crates.io/Homebrew/install.sh) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
 (MCP servers, OpenClaw skills, CrewAI tools, LangChain tools, GPT Actions, Cursor Rules,
 Hermes Agent projects, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel).
 Official Website: https://aiconnai.github.io/agentshield/
@@ -215,7 +215,7 @@ agentshield/
 │       ├── fuzz_py_parser.rs     # Python parser fuzzing
 │       ├── fuzz_mcp_tools.rs     # MCP tools extractor fuzzing
 │       └── fuzz_composite_flow.rs # Composite flow engine fuzzing
-├── vscode/                       # VS Code extension (v1.3.0 candidate)
+├── vscode/                       # VS Code extension (v1.3.1 candidate)
 │   ├── package.json              # Extension manifest
 │   ├── tsconfig.json             # TypeScript config
 │   └── src/                      # Extension source (TypeScript)
@@ -267,8 +267,8 @@ cargo run -- scan . --baseline baseline.json
 cargo run -- discover --no-default-paths --root .
 cargo run -- quickstart --force
 cargo run -- ci install --output .github/workflows/agentshield.yml
-cargo run -- guard --stdin
-cargo run -- wrap --policy agentshield.egress.toml -- command
+cargo run --features full -- guard --stdin
+cargo run --features full -- wrap --policy agentshield.egress.toml -- command
 cargo run -- list-rules
 cargo run -- suppress "$FINGERPRINT" --reason "reviewed finding"
 cargo run -- list-suppressions
@@ -460,4 +460,5 @@ CLI flag overrides config (`options.ignore_tests || config.scan.ignore_tests`).
 | 1.2.2 | 1175 | MCP stdio and SSE masking for decoded JSON, CR and BOM handling, opt-in HTTP tool result masking and scan status checks. See [release notes](docs/releases/1.2.2.md). |
 | 1.2.3 | 1183 | Guard HTTP result counters, reuse of original CLI filter patterns and 63 tests linked to 21 BPMN controls. See [release notes](docs/releases/1.2.3.md). |
 | 1.2.4 | 1273 | Trusted-key DSSE verification (`verify_with_keys`, fail-closed), Python parser and multi-line tool decorator fixes, adapter coverage gaps (`parser_unsupported`/`parser_failed`), HTTP Guard audit log facts and SARIF default rule severities. See [release notes](docs/releases/1.2.4.md). |
-| 1.3.0 | 1335 | CLI DSSE `verify`, `guard eval\|stdio\|http`, uniform `--format json` (`verify`/`list-suppressions`/`fix`/`doctor`), `init --egress`, `suppress --scan-root`, `autofixable` metadata, `ScanRequest`/`ScanOutcome` facade with single-pass baseline and `--coverage-report`, bounded `WorkspaceSnapshot`/`SyntaxTreeCache`, single-pass `RegexSet`/`Cow` redaction, rotation-safe `AuditSink`, unified `net_policy` SSRF + RFC 9110 egress hardening, VS Code/Python SDK parity, and 36-control BPMN CI traceability. See [candidate notes](docs/releases/1.3.0.md). |
+| 1.3.0 | 1335 | CLI DSSE `verify`, `guard eval\|stdio\|http`, uniform `--format json` (`verify`/`list-suppressions`/`fix`/`doctor`), `init --egress`, `suppress --scan-root`, `autofixable` metadata, `ScanRequest`/`ScanOutcome` facade with single-pass baseline and `--coverage-report`, bounded `WorkspaceSnapshot`/`SyntaxTreeCache`, single-pass `RegexSet`/`Cow` redaction, rotation-safe `AuditSink`, unified `net_policy` SSRF + RFC 9110 egress hardening, VS Code/Python SDK parity, and 36-control BPMN CI traceability. See [release notes](docs/releases/1.3.0.md). |
+| 1.3.1 | 1350 | Security and parity patch release: `--trusted-key` inline 64-hex precedence, MCP audit log redaction (`tool_name`/`method`/`path` segments with two-pass percent-decoding & `%2F` subsegments/`session_id` + `512`/`1024`-byte caps), Python `@shield` JSON-safe structured redaction (duplicate keys, strict `1e400` JSON preservation, dict/JSON key collision disambiguation, `RecursionError`, linear JWT/PEM, fallback edge cases) + linear-time boundary/encoded/IPv6-NAT64/wildcard-DNS SSRF parity + UTF-8 subprocess decoding, GPT Actions multi-OpenAPI structural coverage (Swagger 2.0 & OpenAPI 3.x), `--coverage-report`/`--status-file` symlink-aware collision guard, `fix --baseline --scan-root`, JSON `owasp_mcp` (incl. `--experimental-risk`) & SARIF `autofixable`, byte-bounded HTTP audit writer (`256` / `1 MiB`, write-ordered telemetry & bounded `Drop` drain), VS Code in-flight open/reopen revalidation, tag-gated `!cancelled()` PyPI workflow with `macos_universal2` fallback, and `v1.3.0` CI SemVer baseline. See [candidate notes](docs/releases/1.3.1.md). |

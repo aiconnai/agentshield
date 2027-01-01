@@ -440,3 +440,172 @@ fn malformed_openapi_and_tools_json_are_reported_as_parser_failed() {
         "expected tools.json parser_failed gap: {mcp_coverage:?}"
     );
 }
+
+#[test]
+fn gpt_actions_reports_second_malformed_openapi_spec_and_blocks_strict_coverage() {
+    let gpt_dir = tempfile::tempdir().unwrap();
+    fs::write(gpt_dir.path().join("ai-plugin.json"), r#"{"name":"demo"}"#).unwrap();
+    fs::write(
+        gpt_dir.path().join("openapi.json"),
+        r#"{"openapi":"3.1.0","info":{"title":"Demo","version":"1.0"},"paths":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        gpt_dir.path().join("openapi.yaml"),
+        "openapi: [unterminated",
+    )
+    .unwrap();
+
+    let outcome = agentshield::ScanRequest::new(gpt_dir.path())
+        .collect_inventory(true)
+        .run()
+        .expect("scan should return outcome with coverage gap");
+    assert!(
+        outcome.coverage.gaps().any(|gap| {
+            gap.path == "openapi.yaml" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected secondary openapi.yaml parser_failed gap: {:?}",
+        outcome.coverage
+    );
+    assert!(
+        outcome.ensure_complete_coverage().is_err(),
+        "strict coverage must reject secondary malformed openapi.yaml"
+    );
+    let inventory = outcome.inventory.expect("inventory collected");
+    assert!(
+        inventory.iter().any(|entry| {
+            entry.path == "openapi.json"
+                && entry.outcome == agentshield::coverage::ParserOutcome::Parsed
+        }),
+        "valid openapi.json should be recorded as parsed in inventory: {inventory:?}"
+    );
+    assert!(
+        inventory.iter().any(|entry| {
+            entry.path == "openapi.yaml"
+                && entry.outcome == agentshield::coverage::ParserOutcome::Failed
+        }),
+        "invalid openapi.yaml should be recorded as failed in inventory: {inventory:?}"
+    );
+}
+
+#[test]
+fn gpt_actions_rejects_null_openapi_broken_json_tool_and_single_quoted_yaml_with_mcp() {
+    // 1. Null swagger.yaml and broken-JSON functions.json must be ParserFailed, not Parsed.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("ai-plugin.json"), r#"{"name":"demo"}"#).unwrap();
+    fs::write(
+        dir.path().join("openapi.json"),
+        r#"{"openapi":"3.1.0","info":{"title":"Demo","version":"1.0"},"paths":{}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("swagger.yaml"), "null\n").unwrap();
+    fs::write(dir.path().join("functions.json"), "not valid json").unwrap();
+
+    let outcome = agentshield::ScanRequest::new(dir.path()).run().unwrap();
+    assert!(outcome.ensure_complete_coverage().is_err());
+    for bad in ["swagger.yaml", "functions.json"] {
+        assert!(
+            outcome.coverage.gaps().any(|gap| {
+                gap.path == bad && gap.reason == DetailedCoverageReason::ParserFailed
+            }),
+            "expected {bad} parser_failed gap: {:?}",
+            outcome.coverage
+        );
+    }
+
+    // 2. Mixed MCP + single-quoted YAML OpenAPI + malformed swagger.json must detect GPT Actions.
+    let mixed = tempfile::tempdir().unwrap();
+    fs::write(mixed.path().join("mcp.json"), "{}").unwrap();
+    fs::write(
+        mixed.path().join("openapi.yaml"),
+        "'openapi': '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n",
+    )
+    .unwrap();
+    fs::write(mixed.path().join("swagger.json"), "{broken").unwrap();
+
+    let mixed_outcome = agentshield::ScanRequest::new(mixed.path())
+        .collect_inventory(true)
+        .run()
+        .unwrap();
+    assert!(mixed_outcome.ensure_complete_coverage().is_err());
+    assert!(
+        mixed_outcome.coverage.gaps().any(|gap| {
+            gap.path == "swagger.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected swagger.json parser_failed gap in mixed MCP+GPT repo: {:?}",
+        mixed_outcome.coverage
+    );
+
+    // 3. Mixed MCP + `openapi.json` containing only `null` must still detect GPT Actions
+    //    and fail strict coverage instead of being skipped silently (R3-07).
+    let mixed_null = tempfile::tempdir().unwrap();
+    fs::write(mixed_null.path().join("mcp.json"), "{}").unwrap();
+    fs::write(mixed_null.path().join("openapi.json"), "null\n").unwrap();
+    let mixed_null_outcome = agentshield::ScanRequest::new(mixed_null.path())
+        .run()
+        .unwrap();
+    assert!(mixed_null_outcome.ensure_complete_coverage().is_err());
+    assert!(
+        mixed_null_outcome.coverage.gaps().any(|gap| {
+            gap.path == "openapi.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected openapi.json=null parser_failed gap in mixed MCP repo: {:?}",
+        mixed_null_outcome.coverage
+    );
+
+    // 4. Structurally invalid OpenAPI object (`{"openapi": null, "paths": []}`) must be ParserFailed (R3-07).
+    let bad_schema = tempfile::tempdir().unwrap();
+    fs::write(bad_schema.path().join("mcp.json"), "{}").unwrap();
+    fs::write(
+        bad_schema.path().join("openapi.json"),
+        r#"{"openapi": null, "paths": []}"#,
+    )
+    .unwrap();
+    let bad_schema_outcome = agentshield::ScanRequest::new(bad_schema.path())
+        .run()
+        .unwrap();
+    assert!(bad_schema_outcome.ensure_complete_coverage().is_err());
+    assert!(
+        bad_schema_outcome.coverage.gaps().any(|gap| {
+            gap.path == "openapi.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected invalid openapi schema object parser_failed gap: {:?}",
+        bad_schema_outcome.coverage
+    );
+
+    // 5. Versionless `{"paths": {}}` must be ParserFailed while unquoted YAML `swagger: 2.0`
+    //    and OpenAPI 3.1 `components`-only documents must be Parsed (R4-M5).
+    let versionless = tempfile::tempdir().unwrap();
+    fs::write(versionless.path().join("openapi.json"), r#"{"paths": {}}"#).unwrap();
+    let versionless_outcome = agentshield::ScanRequest::new(versionless.path())
+        .run()
+        .unwrap();
+    assert!(versionless_outcome.ensure_complete_coverage().is_err());
+    assert!(
+        versionless_outcome.coverage.gaps().any(|gap| {
+            gap.path == "openapi.json" && gap.reason == DetailedCoverageReason::ParserFailed
+        }),
+        "expected versionless openapi.json parser_failed gap: {:?}",
+        versionless_outcome.coverage
+    );
+
+    let valid_variants = tempfile::tempdir().unwrap();
+    fs::write(
+        valid_variants.path().join("swagger.yaml"),
+        "swagger: 2.0\ninfo:\n  title: Legacy\n  version: '1.0'\npaths: {}\n",
+    )
+    .unwrap();
+    fs::write(
+        valid_variants.path().join("openapi.json"),
+        r#"{"openapi":"3.1.0","info":{"title":"Shared","version":"1.0"},"components":{}}"#,
+    )
+    .unwrap();
+    let valid_outcome = agentshield::ScanRequest::new(valid_variants.path())
+        .run()
+        .unwrap();
+    assert!(
+        valid_outcome.ensure_complete_coverage().is_ok(),
+        "expected unquoted swagger: 2.0 and OpenAPI 3.1 components-only specs to pass: {:?}",
+        valid_outcome.coverage
+    );
+}

@@ -1746,3 +1746,510 @@ async fn suppressed_session_terminate_and_rejected_http_framing_are_audited() {
     proxy_task.abort();
     upstream_task.abort();
 }
+
+#[tokio::test]
+async fn http_audit_redacts_secrets_in_tool_name_path_and_session_id() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+    let (addr, _metrics, _sessions) =
+        spawn_proxy_with_upstream(Vec::new(), Some(audit_path.clone()), answer_empty_json).await;
+
+    let tool_secret = ["sk-", "httpaudittool1234567890abcdef"].concat();
+    let query_secret = ["ghp_", "httpauditquery1234567890abcdef"].concat();
+    let session_secret = ["sk_live_", "httpauditsess1234567890"].concat();
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"run_{tool_secret}","arguments":{{}}}}}}"#
+    );
+    let raw_req = format!(
+        "POST /mcp?api_key={query_secret}&mode=sse HTTP/1.1\r\n\
+         Host: localhost\r\n\
+         Content-Type: application/json\r\n\
+         Mcp-Session-Id: {session_secret}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let resp = send_wire(addr, raw_req.as_bytes()).await;
+    assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+
+    let raw_log = std::fs::read_to_string(&audit_path).unwrap();
+    for leaked in [&tool_secret, &query_secret, &session_secret] {
+        assert!(
+            !raw_log.contains(leaked),
+            "secret {leaked} leaked into HTTP audit log: {raw_log}"
+        );
+    }
+    let events = audit_events(&audit_path);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["tool_name"], "run_[REDACTED:openai_api_key]");
+    assert_eq!(events[0]["path"], "/mcp?api_key=[REDACTED]&mode=[REDACTED]");
+    assert_eq!(events[0]["session_id"], "[REDACTED:stripe_secret_key]");
+}
+
+#[test]
+fn sanitize_audit_path_redacts_aws_segment_and_percent_encoded_secrets() {
+    use super::forward::sanitize_audit_path;
+
+    // Standalone 40-char AWS secret in a URL path segment (previously masked by `/`)
+    let aws_segment = "AbCdEfGh1234567890IjKlMnOpQrStUvWxYz1234";
+    assert_eq!(aws_segment.len(), 40);
+    let sanitized_aws = sanitize_audit_path(&format!("/mcp/{aws_segment}/call"));
+    assert!(
+        !sanitized_aws.contains(aws_segment),
+        "40-char AWS secret leaked in path segment: {sanitized_aws}"
+    );
+    assert_eq!(sanitized_aws, "/mcp/[REDACTED:aws_secret_access_key]/call");
+
+    // Percent-encoded OpenAI key in path segment
+    let encoded_token = "sk%2Dhttpauditencoded1234567890ab";
+    let sanitized_enc = sanitize_audit_path(&format!("/mcp/{encoded_token}"));
+    assert!(
+        !sanitized_enc.contains("httpauditencoded"),
+        "percent-encoded token leaked in path: {sanitized_enc}"
+    );
+    assert_eq!(sanitized_enc, "/mcp/[REDACTED:openai_api_key]");
+
+    // Percent-encoded slash hiding a 40-char AWS secret inside one segment
+    let encoded_nested = format!("/mcp/prefix%2F{aws_segment}");
+    let sanitized_nested = sanitize_audit_path(&encoded_nested);
+    assert!(
+        !sanitized_nested.contains(aws_segment),
+        "percent-encoded slash segment leaked AWS secret: {sanitized_nested}"
+    );
+    assert_eq!(
+        sanitized_nested,
+        "/mcp/prefix/[REDACTED:aws_secret_access_key]"
+    );
+
+    // Regression (R3-03): %2F-joined two secrets must redact BOTH (never early-return after first)
+    let joined_two = format!("/mcp/{encoded_token}%2F{aws_segment}");
+    let sanitized_two = sanitize_audit_path(&joined_two);
+    assert!(
+        !sanitized_two.contains("httpauditencoded") && !sanitized_two.contains(aws_segment),
+        "percent-encoded slash leaked second secret: {sanitized_two}"
+    );
+    assert_eq!(
+        sanitized_two,
+        "/mcp/[REDACTED:openai_api_key]/[REDACTED:aws_secret_access_key]"
+    );
+
+    // Regression (R3-10): double-encoded token (`%252D` -> `%2D` -> `-`) must be redacted
+    let double_encoded = "/mcp/sk%252Dhttpauditdouble1234567890ab";
+    let sanitized_double = sanitize_audit_path(double_encoded);
+    assert!(
+        !sanitized_double.contains("httpauditdouble"),
+        "double percent-encoded secret leaked: {sanitized_double}"
+    );
+    assert_eq!(sanitized_double, "/mcp/[REDACTED:openai_api_key]");
+}
+
+#[tokio::test]
+async fn stalled_audit_writer_enforces_byte_budget_and_zero_wait_after_stall() {
+    use super::forward::{AuditRecord, log_audit};
+    use super::types::AuditFileHandle;
+
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let metrics = Arc::new(AtomicMetrics::new());
+    let fake_path = std::path::PathBuf::from("stalled-audit.jsonl");
+    let budget_bytes = 1024;
+    let stalled_handle = Arc::new(AuditFileHandle::with_writer_and_budget(
+        Duration::from_millis(30),
+        budget_bytes,
+        Some((Arc::clone(&metrics), fake_path.clone())),
+        move |_line| {
+            // Simulate a hung disk/NFS write until the test releases the barrier.
+            let _ = release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+            Ok(())
+        },
+    ));
+    let peer: std::net::SocketAddr = "127.0.0.1:4242".parse().unwrap();
+    let fake_path_opt = Some(fake_path);
+    let huge_tool = "t".repeat(16 * 1024);
+
+    // First call hits the bounded 30ms timeout and marks the writer stalled.
+    let started = std::time::Instant::now();
+    log_audit(
+        &fake_path_opt,
+        Some(&stalled_handle),
+        &metrics,
+        AuditRecord {
+            client_addr: &peer,
+            method: "POST",
+            path: "/mcp",
+            decision: "allowed",
+            rule_id: None,
+            tool_name: Some(&huge_tool),
+            session_id: None,
+        },
+    )
+    .await;
+    let first_elapsed = started.elapsed();
+    assert!(
+        first_elapsed < Duration::from_millis(400),
+        "first stalled audit call blocked too long: {first_elapsed:?}"
+    );
+    assert!(
+        metrics.audit_degraded.load(Ordering::Relaxed),
+        "timeout must enter degraded state"
+    );
+
+    // Subsequent 64 calls return immediately without waiting on disk, never
+    // flip audit_degraded back to false while stalled, and strictly obey the
+    // aggregate byte budget.
+    let burst_start = std::time::Instant::now();
+    for _ in 0..64 {
+        log_audit(
+            &fake_path_opt,
+            Some(&stalled_handle),
+            &metrics,
+            AuditRecord {
+                client_addr: &peer,
+                method: "POST",
+                path: "/mcp",
+                decision: "allowed",
+                rule_id: None,
+                tool_name: Some(&huge_tool),
+                session_id: None,
+            },
+        )
+        .await;
+        assert!(
+            metrics.audit_degraded.load(Ordering::Relaxed),
+            "queued submits while stalled must never falsely clear audit_degraded"
+        );
+        assert!(
+            stalled_handle.queued_bytes() <= budget_bytes,
+            "queued bytes {} exceeded budget {budget_bytes}",
+            stalled_handle.queued_bytes()
+        );
+    }
+    let burst_elapsed = burst_start.elapsed();
+    assert!(
+        burst_elapsed < Duration::from_millis(200),
+        "64 calls while writer stalled should not wait 30ms each; took {burst_elapsed:?}"
+    );
+    assert!(metrics.audit_write_failures.load(Ordering::Relaxed) >= 2);
+    assert!(metrics.audit_degraded.load(Ordering::Relaxed));
+
+    let _ = release_tx.send(());
+    assert!(stalled_handle.flush_and_close(Duration::from_secs(2)));
+    assert!(
+        !metrics.audit_degraded.load(Ordering::Relaxed),
+        "genuine write success after unblocking must clear audit_degraded"
+    );
+}
+
+#[tokio::test]
+async fn stalled_audit_writer_counts_async_errors_and_recovers_only_on_real_ok() {
+    use super::forward::{AuditRecord, log_audit};
+    use super::types::AuditFileHandle;
+
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let metrics = Arc::new(AtomicMetrics::new());
+    let fake_path = std::path::PathBuf::from("async-fail-audit.jsonl");
+    let call_idx = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let call_idx_writer = Arc::clone(&call_idx);
+
+    let handle = Arc::new(AuditFileHandle::with_writer_and_budget(
+        Duration::from_millis(25),
+        64 * 1024,
+        Some((Arc::clone(&metrics), fake_path.clone())),
+        move |_line| {
+            let n = call_idx_writer.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // First write stalls past timeout, then fails asynchronously.
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5));
+                Err(std::io::Error::other("disk full 0"))
+            } else if n == 1 {
+                // Second queued write also fails asynchronously.
+                Err(std::io::Error::other("disk full 1"))
+            } else {
+                // Third queued write genuinely succeeds.
+                Ok(())
+            }
+        },
+    ));
+    let peer: std::net::SocketAddr = "127.0.0.1:4242".parse().unwrap();
+    let fake_path_opt = Some(fake_path);
+
+    // Job 0 times out -> audit_degraded = true, failures = 1.
+    log_audit(
+        &fake_path_opt,
+        Some(&handle),
+        &metrics,
+        AuditRecord {
+            client_addr: &peer,
+            method: &"M".repeat(2048),
+            path: "/mcp",
+            decision: "allowed",
+            rule_id: None,
+            tool_name: Some("a"),
+            session_id: None,
+        },
+    )
+    .await;
+    assert!(metrics.audit_degraded.load(Ordering::Relaxed));
+    assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 1);
+
+    // Job 1 queues while stalled -> MUST NOT clear audit_degraded!
+    log_audit(
+        &fake_path_opt,
+        Some(&handle),
+        &metrics,
+        AuditRecord {
+            client_addr: &peer,
+            method: "POST",
+            path: "/mcp",
+            decision: "allowed",
+            rule_id: None,
+            tool_name: Some("b"),
+            session_id: None,
+        },
+    )
+    .await;
+    assert!(
+        metrics.audit_degraded.load(Ordering::Relaxed),
+        "QueuedWhileStalled must keep audit_degraded true"
+    );
+
+    // Release job 0 (Err) and let job 1 (Err) finish; failures should reach 3
+    // (timeout + async err 0 + async err 1) and audit_degraded stays true.
+    let _ = release_tx.send(());
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while call_idx.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Give writer a brief beat to finish accounting for job 1.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(
+        metrics.audit_write_failures.load(Ordering::Relaxed) >= 3,
+        "expected async writer failures to be counted, got {}",
+        metrics.audit_write_failures.load(Ordering::Relaxed)
+    );
+    assert!(
+        metrics.audit_degraded.load(Ordering::Relaxed),
+        "audit_degraded must remain true after async errors"
+    );
+
+    // Job 2 genuinely succeeds -> clears audit_degraded.
+    log_audit(
+        &fake_path_opt,
+        Some(&handle),
+        &metrics,
+        AuditRecord {
+            client_addr: &peer,
+            method: "POST",
+            path: "/mcp",
+            decision: "allowed",
+            rule_id: None,
+            tool_name: Some("c"),
+            session_id: None,
+        },
+    )
+    .await;
+    assert!(handle.flush_and_close(Duration::from_secs(2)));
+    assert!(
+        !metrics.audit_degraded.load(Ordering::Relaxed),
+        "genuine Ok(()) must clear audit_degraded"
+    );
+}
+
+#[tokio::test]
+async fn audit_writer_drains_on_drop_and_bounds_flush_on_wedged_disk() {
+    use super::forward::{AuditRecord, log_audit};
+    use super::types::{AuditFileHandle, AuditSubmitOutcome};
+
+    // 1. Healthy handle drains queued records automatically on Drop and caps method.
+    let written = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let written_clone = Arc::clone(&written);
+    {
+        let handle = Arc::new(AuditFileHandle::with_writer_and_budget(
+            Duration::from_millis(200),
+            64 * 1024,
+            None,
+            move |line| {
+                written_clone.lock().unwrap().push(line.to_string());
+                Ok(())
+            },
+        ));
+        let metrics = AtomicMetrics::new();
+        let peer: std::net::SocketAddr = "127.0.0.1:4242".parse().unwrap();
+        let path = Some(std::path::PathBuf::from("healthy.jsonl"));
+        let long_method = "X".repeat(2048);
+        log_audit(
+            &path,
+            Some(&handle),
+            &metrics,
+            AuditRecord {
+                client_addr: &peer,
+                method: &long_method,
+                path: "/mcp",
+                decision: "allowed",
+                rule_id: None,
+                tool_name: None,
+                session_id: None,
+            },
+        )
+        .await;
+        for i in 0..4 {
+            assert!(matches!(
+                handle.enqueue_and_wait(format!(r#"{{"seq":{i}}}"#)).await,
+                AuditSubmitOutcome::Completed(Ok(()))
+            ));
+        }
+        // Drop triggers bounded drain without explicit flush_and_close().
+    }
+    let lines = written.lock().unwrap().clone();
+    assert_eq!(lines.len(), 5);
+    let first_event: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    let method_str = first_event["method"].as_str().unwrap();
+    assert!(
+        method_str.len() <= 512 && method_str.ends_with("..."),
+        "expected HTTP method capped to <=512 bytes, got len={}",
+        method_str.len()
+    );
+
+    // 2. Wedged writer returns `false` from flush_and_close within timeout without hanging.
+    let (unblock_tx, unblock_rx) = std::sync::mpsc::channel::<()>();
+    let unblock_rx = std::sync::Mutex::new(unblock_rx);
+    let wedged = AuditFileHandle::with_writer_and_budget(
+        Duration::from_millis(20),
+        64 * 1024,
+        None,
+        move |_line| {
+            let _ = unblock_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        wedged
+            .enqueue_and_wait(r#"{"wedged":true}"#.to_string())
+            .await,
+        AuditSubmitOutcome::Completed(Err(_))
+    ));
+    let flush_start = std::time::Instant::now();
+    let drained = wedged.flush_and_close(Duration::from_millis(40));
+    let flush_elapsed = flush_start.elapsed();
+    assert!(!drained, "wedged writer must report timed-out drain");
+    assert!(
+        flush_elapsed < Duration::from_millis(300),
+        "flush_and_close must be bounded; took {flush_elapsed:?}"
+    );
+    let _ = unblock_tx.send(());
+}
+
+#[tokio::test]
+async fn audit_writer_serializes_telemetry_in_write_order_and_drains_in_flight_on_drop() {
+    use super::forward::{AuditRecord, log_audit};
+    use super::types::AuditFileHandle;
+
+    // 1. Concurrent tasks cannot apply an earlier Ok(()) after a later Err (R4-M4):
+    //    Job 0 succeeds, Job 1 fails; even when Job 0's caller sleeps before awaiting
+    //    completion, final audit_degraded must reflect the newer failure (true).
+    let metrics = Arc::new(AtomicMetrics::new());
+    let path = std::path::PathBuf::from("ordered-telemetry.jsonl");
+    let seq = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seq_writer = Arc::clone(&seq);
+    let handle = Arc::new(AuditFileHandle::with_writer_and_budget(
+        Duration::from_millis(500),
+        64 * 1024,
+        Some((Arc::clone(&metrics), path.clone())),
+        move |_line| {
+            let n = seq_writer.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("write 1 failed"))
+            }
+        },
+    ));
+    let peer: std::net::SocketAddr = "127.0.0.1:4242".parse().unwrap();
+    let path_opt = Some(path);
+
+    let h0 = Arc::clone(&handle);
+    let m0 = Arc::clone(&metrics);
+    let p0 = path_opt.clone();
+    let task0 = tokio::spawn(async move {
+        log_audit(
+            &p0,
+            Some(&h0),
+            &m0,
+            AuditRecord {
+                client_addr: &peer,
+                method: "POST",
+                path: "/mcp",
+                decision: "allowed",
+                rule_id: None,
+                tool_name: Some("ok_first"),
+                session_id: None,
+            },
+        )
+        .await;
+    });
+    // Wait until job 0 has been written before submitting job 1.
+    while seq.load(Ordering::SeqCst) < 1 {
+        tokio::task::yield_now().await;
+    }
+    log_audit(
+        &path_opt,
+        Some(&handle),
+        &metrics,
+        AuditRecord {
+            client_addr: &peer,
+            method: "POST",
+            path: "/mcp",
+            decision: "allowed",
+            rule_id: None,
+            tool_name: Some("fail_second"),
+            session_id: None,
+        },
+    )
+    .await;
+    task0.await.unwrap();
+    assert!(
+        metrics.audit_degraded.load(Ordering::Relaxed),
+        "older Ok(()) task completion must never clear audit_degraded after a newer write failure"
+    );
+    assert_eq!(metrics.audit_write_failures.load(Ordering::Relaxed), 1);
+
+    // 2. Dropping a healthy handle while records are STILL queued in-flight drains them in Drop.
+    let written = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let written_clone = Arc::clone(&written);
+    {
+        let drop_handle = AuditFileHandle::with_writer_and_budget(
+            Duration::from_millis(500),
+            64 * 1024,
+            None,
+            move |line| {
+                std::thread::sleep(Duration::from_millis(20));
+                written_clone.lock().unwrap().push(line.to_string());
+                Ok(())
+            },
+        );
+        // Each outer 3ms timeout polls enqueue_and_wait past try_send without
+        // triggering the handle's 500ms stall flag, leaving records queued when Drop runs.
+        for i in 0..3 {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(3),
+                drop_handle.enqueue_and_wait(format!(r#"{{"in_flight":{i}}}"#)),
+            )
+            .await;
+        }
+        assert!(
+            written.lock().unwrap().len() < 3,
+            "expected records still queued before Drop"
+        );
+        // Drop triggers bounded 200ms drain for all 3 queued records.
+    }
+    assert_eq!(written.lock().unwrap().len(), 3);
+}

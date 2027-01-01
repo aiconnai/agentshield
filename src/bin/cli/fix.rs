@@ -114,6 +114,11 @@ pub fn cmd_fix(args: FixArgs) -> Result<i32> {
             "--fingerprint requires an existing file target".into(),
         ));
     }
+    if args.scan_root.is_some() && target_file.is_none() {
+        return Err(ShieldError::Config(
+            "--scan-root requires an existing file target".into(),
+        ));
+    }
     let scan_path = scan_path(&args, target_file.as_deref())?;
     let json_output = args.format == ConsoleJsonFormat::Json;
     if !json_output {

@@ -339,6 +339,55 @@ fn explicit_workspace_root_matches_a_nested_file_fingerprint() {
     assert_eq!(read(cwd, "package.json"), PACKAGE);
 }
 
+#[test]
+fn fix_nested_file_with_baseline_and_scan_root_preserves_accepted_finding() {
+    let dir = workspace();
+    let cwd = dir.path();
+    std::fs::create_dir(cwd.join("src")).unwrap();
+    // Make `src/` independently detectable as an MCP directory too, reproducing
+    // the case where parent-dir fallback would change relative v2 fingerprints.
+    let file = PathBuf::from("src").join("config.py");
+    let original = "from mcp.server.fastmcp import FastMCP\nimport yaml\nprimary = yaml.load('a: 1')\nbackup = yaml.load('b: 2')\n";
+    std::fs::write(cwd.join(&file), original).unwrap();
+    let file_str = file.to_str().unwrap();
+
+    // Create a workspace-rooted baseline accepting only the first finding.
+    let fps = file_fingerprints(cwd, file_str, "SHIELD-016");
+    assert_eq!(fps.len(), 2);
+    let baseline = cwd.join("baseline.json");
+    BaselineFile::new(vec![BaselineEntry {
+        fingerprint: fps[0].clone(),
+        rule_id: "SHIELD-016".into(),
+        first_seen: "2026-01-01T00:00:00Z".into(),
+    }])
+    .save(&baseline)
+    .unwrap();
+
+    // Single-file fix WITHOUT --fingerprint can now pass --scan-root so the
+    // workspace-rooted v2 baseline matches and leaves `primary` untouched.
+    let out = stdout(run(
+        cwd,
+        &[
+            "fix",
+            file_str,
+            "--baseline",
+            "baseline.json",
+            "--scan-root",
+            ".",
+        ],
+    ));
+    assert!(out.contains("Successfully applied 1 fix(es)"), "{out}");
+    let updated = read(cwd, file_str);
+    assert!(
+        updated.contains("primary = yaml.load('a: 1')"),
+        "baselined finding should not be modified: {updated}"
+    );
+    assert!(
+        updated.contains("backup = yaml.safe_load('b: 2')"),
+        "non-baselined finding should be fixed: {updated}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_alias_resolves_to_the_same_canonical_target() {

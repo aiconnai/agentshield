@@ -100,3 +100,78 @@ fn unsupported_and_conflicting_output_modes_are_rejected() {
     assert_eq!(explain.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&explain.stderr).contains("separate output modes"));
 }
+
+#[test]
+fn experimental_risk_json_preserves_custom_rule_owasp_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("pkg");
+    let rules_dir = dir.path().join("rules");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir_all(&rules_dir).unwrap();
+    std::fs::write(target.join("mcp.json"), "{}").unwrap();
+    std::fs::write(
+        target.join("server.py"),
+        "from mcp.server.fastmcp import FastMCP\nDANGEROUS_MARKER = 'trigger'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rules_dir.join("custom.yaml"),
+        concat!(
+            "id: CUSTOM-001\n",
+            "name: Custom Marker\n",
+            "description: Detect custom marker\n",
+            "severity: medium\n",
+            "attack_category: prompt_injection_surface\n",
+            "owasp_mcp: MCP06\n",
+            "match:\n",
+            "  regex: DANGEROUS_MARKER\n",
+            "  message: Found custom marker\n",
+        ),
+    )
+    .unwrap();
+
+    let normal = scan(&[
+        "scan",
+        target.to_str().unwrap(),
+        "--rules-dir",
+        rules_dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        normal.status.success(),
+        "{}",
+        String::from_utf8_lossy(&normal.stderr)
+    );
+    let risk = scan(&[
+        "scan",
+        target.to_str().unwrap(),
+        "--rules-dir",
+        rules_dir.to_str().unwrap(),
+        "--format",
+        "json",
+        "--experimental-risk",
+    ]);
+    assert!(
+        risk.status.success(),
+        "{}",
+        String::from_utf8_lossy(&risk.stderr)
+    );
+
+    let normal_json: serde_json::Value = serde_json::from_slice(&normal.stdout).unwrap();
+    let risk_json: serde_json::Value = serde_json::from_slice(&risk.stdout).unwrap();
+    let normal_finding = normal_json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule_id"] == "CUSTOM-001")
+        .expect("CUSTOM-001 in normal JSON");
+    let risk_finding = risk_json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule_id"] == "CUSTOM-001")
+        .expect("CUSTOM-001 in experimental-risk JSON");
+    assert_eq!(normal_finding["owasp_mcp"], "MCP06");
+    assert_eq!(risk_finding["owasp_mcp"], "MCP06");
+}

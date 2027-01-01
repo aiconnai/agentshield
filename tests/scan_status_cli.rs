@@ -368,3 +368,83 @@ fn status_file_does_not_overwrite_the_selected_report() {
     assert_eq!(report["schema_version"], "1.0.0");
     assert!(report["findings"].is_array());
 }
+
+#[test]
+fn coverage_report_and_status_file_collision_rejects_before_writing_any_file() {
+    let directory = tempdir().unwrap();
+    let target = directory.path().join("skill");
+    fs::create_dir(&target).unwrap();
+    fs::write(
+        target.join("SKILL.md"),
+        "---\nname: format-dates\ndescription: Document local date formats.\n---\n",
+    )
+    .unwrap();
+    let destination = directory.path().join("shared.json");
+    let relative_alias = directory.path().join(".").join("shared.json");
+
+    let scan = scanner()
+        .arg("scan")
+        .arg(&target)
+        .arg("--coverage-report")
+        .arg(&destination)
+        .arg("--status-file")
+        .arg(&relative_alias)
+        .output()
+        .unwrap();
+
+    assert_eq!(scan.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&scan.stderr);
+    assert!(
+        stderr.contains("coverage report must have a distinct destination"),
+        "{stderr}"
+    );
+    assert!(
+        !destination.exists(),
+        "collision must fail pre-write without creating any output file"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn coverage_report_and_dangling_symlink_status_file_collision_creates_no_files() {
+    let directory = tempdir().unwrap();
+    let target = directory.path().join("skill");
+    fs::create_dir(&target).unwrap();
+    fs::write(
+        target.join("SKILL.md"),
+        "---\nname: format-dates\ndescription: Document local date formats.\n---\n",
+    )
+    .unwrap();
+    let coverage_dest = directory.path().join("coverage.json");
+    let status_link = directory.path().join("status.json");
+    std::os::unix::fs::symlink("coverage.json", &status_link).unwrap();
+
+    let scan = scanner()
+        .arg("scan")
+        .arg(&target)
+        .arg("--coverage-report")
+        .arg(&coverage_dest)
+        .arg("--status-file")
+        .arg(&status_link)
+        .output()
+        .unwrap();
+
+    assert_eq!(scan.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&scan.stderr);
+    assert!(
+        stderr.contains("coverage report must have a distinct destination"),
+        "{stderr}"
+    );
+    assert!(
+        !coverage_dest.exists(),
+        "dangling symlink collision must fail pre-write without creating coverage.json"
+    );
+    assert!(
+        status_link
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "existing symlink must remain intact"
+    );
+}

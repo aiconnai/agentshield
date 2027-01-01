@@ -167,15 +167,53 @@ test("keeps activation passive, validates editor revisions, and drains queued sc
   assert.equal(fixCalls.length, 1);
   assert.match(errors.at(-1)!, /Rescan and select a current finding/);
 
+  // Document opened while a scan is already in flight automatically schedules
+  // one consolidated revalidation scan without requiring a second open event.
   vscodeMock.workspace.textDocuments.pop();
   const openingAfterScanStart = scan();
   vscodeMock.workspace.textDocuments.push(document);
   finishScans.shift()!(scanReport());
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(finishScans.length, 1);
+  const unboundMidFlight = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(unboundMidFlight.revision, undefined);
+  finishScans.shift()!(scanReport());
   await openingAfterScanStart;
-  const openedEntry = diagnosticContext.get(published.get(uri.fsPath)![0])!;
-  assert.equal(openedEntry.revision, undefined);
+  assert.equal(finishScans.length, 0);
+  const revalidatedMidFlight = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(revalidatedMidFlight.revision?.version, document.version);
 
-  // Opening a document with unbound diagnostics triggers a revalidation scan
+  // Dirty file reverted, closed, and reopened clean while a scan is in flight
+  // also triggers one consolidated revalidation scan even though diagnostics
+  // for the invalidated path were skipped in the initial pass.
+  document.isDirty = true;
+  const dirtyReopenScan = scan();
+  vscodeMock.workspace.textDocuments.pop();
+  const reopenedCleanDoc = { ...document, isDirty: false, version: document.version + 1 };
+  vscodeMock.workspace.textDocuments.push(reopenedCleanDoc);
+  finishScans.shift()!(scanReport());
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(finishScans.length, 1);
+  finishScans.shift()!(scanReport());
+  await dirtyReopenScan;
+  assert.equal(finishScans.length, 0);
+  const reboundClean = diagnosticContext.get(published.get(uri.fsPath)![0])!;
+  assert.equal(reboundClean.revision?.version, reopenedCleanDoc.version);
+  // Restore original document reference for subsequent assertions
+  document.isDirty = false;
+  document.version = reopenedCleanDoc.version;
+  vscodeMock.workspace.textDocuments.pop();
+  vscodeMock.workspace.textDocuments.push(document);
+
+  // Opening a document AFTER a scan completed with unbound diagnostics triggers revalidation.
+  vscodeMock.workspace.textDocuments.pop();
+  const closedThenOpenScan = scan();
+  finishScans.shift()!(scanReport());
+  await closedThenOpenScan;
+  assert.equal(diagnosticContext.get(published.get(uri.fsPath)![0])!.revision, undefined);
+  vscodeMock.workspace.textDocuments.push(document);
   openListener(document);
   assert.equal(finishScans.length, 1);
   finishScans.shift()!(scanReport());

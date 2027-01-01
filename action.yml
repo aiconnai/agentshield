@@ -486,8 +486,13 @@ runs:
                     rows = []
                     for run in data.get("runs", []):
                         results = run.get("results", [])
-                        if any(r.get("ruleId") in ("SHIELD-009", "SHIELD-016") for r in results):
-                            has_fixable = True
+                        for r in results:
+                            props = r.get("properties") or {}
+                            if "autofixable" in props:
+                                if props["autofixable"] is True:
+                                    has_fixable = True
+                            elif r.get("ruleId") in ("SHIELD-009", "SHIELD-016"):
+                                has_fixable = True
                         for r in results[:15]:
                             rule_id = r.get("ruleId", "SHIELD")
                             level = r.get("level", "error").upper()

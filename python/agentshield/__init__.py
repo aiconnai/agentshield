@@ -10,6 +10,7 @@ import inspect
 import itertools
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
@@ -20,8 +21,9 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from urllib.parse import unquote
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 
 class AgentShieldError(Exception):
@@ -307,6 +309,8 @@ def scan(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
 
@@ -361,7 +365,11 @@ _METADATA_V4 = frozenset(
 )
 _METADATA_V6 = ipaddress.IPv6Address("fd00:ec2::254")
 _NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
-_TOKEN_SPLIT_RE = re.compile(r"[\s\"'`<>(){},;=]+")
+_TOKEN_SPLIT_RE = re.compile(r"[\s\"'`<>(){},;=&?]+")
+_AUTHORITY_STOP_RE = re.compile(r"[\s\"'`<>(){},;=&?/#]")
+_SCHEME_PREFIX_RE = re.compile(r"(?i)^[a-z][a-z0-9+.-]{0,31}:/+")
+_MAX_JSON_STRING_BYTES = 1_048_576
+_MAX_JSON_DECODE_DEPTH = 8
 
 # 12 secret families aligned with src/runtime/redaction/patterns.rs
 _AWS_KEYS = r"aws_secret_access_key|secret_access_key"
@@ -371,6 +379,14 @@ _GENERIC_KEYS = (
 )
 _SECRET_KEY_NAME_RE = re.compile(rf"(?i)(?:^|[_\-\.])(?:{_AWS_KEYS}|{_GENERIC_KEYS})$")
 
+_AWS_SECRET_VALUE_RE = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])")
+
+_PEM_PRIVATE_KEY_RE = re.compile(
+    r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+)
+_PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
 SECRET_PATTERNS = [
     # 1. OpenAI / Anthropic / provider API keys
     re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),
@@ -378,18 +394,21 @@ SECRET_PATTERNS = [
     re.compile(r"(?:gh[opusr]_|github_pat_)[A-Za-z0-9_]{20,}"),
     # 3. AWS Access Key ID
     re.compile(r"AKIA[0-9A-Z]{16}"),
-    # 4. AWS Secret Access Key assignment
+    # 4. AWS Secret Access Key assignment (preserves key & quotes; replaces value only)
     re.compile(
-        rf"(?i)(?:{_AWS_KEYS})\s*[:=]\s*['\"]?([A-Za-z0-9/+=]{{16,}})['\"]?"
+        rf"(?i)(?P<kv_prefix>(?:{_AWS_KEYS})\b[\"']?\s*[:=]\s*)"
+        r"(?:\"((?:\\[^\r\n]|[^\"\\\r\n])+)\"|\"([^\"\r\n]+)\"|"
+        r"'((?:\\[^\r\n]|[^'\\\r\n])+)'|'([^'\r\n]+)'|"
+        r"([A-Za-z0-9/+=]{16,}))"
     ),
     # 5. Bearer tokens
     re.compile(r"Bearer [A-Za-z0-9._~+/=-]{20,}"),
-    # 6. JWT tokens (anchored to eyJ header)
-    re.compile(r"\beyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-    # 7. PEM private keys
+    # 6. JWT tokens (linear-time negative lookbehind avoids quadratic rescans on repeated eyJ-)
     re.compile(
-        r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+        r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])"
     ),
+    # 7. PEM private keys (dispatched to linear-time _redact_pem_blocks)
+    _PEM_PRIVATE_KEY_RE,
     # 8. Basic Auth URLs
     re.compile(r"(?i)\bhttps?://[^/@\s:]+:[^/@\s]+@[^\s\"'<>()]+"),
     # 9. Slack tokens
@@ -398,9 +417,16 @@ SECRET_PATTERNS = [
     re.compile(r"AIza[A-Za-z0-9_-]{20,}"),
     # 11. Stripe secret keys
     re.compile(r"sk_(?:live|test)_[A-Za-z0-9]{16,}"),
-    # 12. Generic secret assignments
+    # 12. Generic secret assignments (preserves key & quotes; ignores standalone null/bool
+    #     literals and JSON container starts while catching plain values starting with {/[ or
+    #     quoted values ending with a literal backslash)
     re.compile(
-        rf"(?i)(?:{_GENERIC_KEYS})\b\s*[:=]\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"',}}\];]+))"
+        rf"(?i)(?P<kv_prefix>(?:{_GENERIC_KEYS})\b[\"']?\s*[:=]\s*)"
+        r"(?:\"((?:\\[^\r\n]|[^\"\\\r\n])+)\"|\"([^\"\r\n]+)\"|"
+        r"'((?:\\[^\r\n]|[^'\\\r\n])+)'|'([^'\r\n]+)'|"
+        r"(?!(?:null|none|true|false)(?:$|[\s\"',}\];]))"
+        r"(?!(?:\{(?:$|\s|[\"\}])|\[(?:$|\s|[\"'\{\}\[\]])))"
+        r"([^\s\"',}\];]+))"
     ),
 ]
 
@@ -409,7 +435,7 @@ _MAX_TRAVERSAL_DEPTH = 64
 
 def _parse_ip_candidates(host: str) -> List[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Parse an IP literal into every effective address it resolves to (matching src/net_policy.rs)."""
-    cleaned = unicodedata.normalize("NFKC", host.strip())
+    cleaned = unicodedata.normalize("NFKC", host.strip()).rstrip(".")
     if cleaned.startswith("[") and cleaned.endswith("]"):
         cleaned = cleaned[1:-1]
     # Strip IPv6 zone identifier (raw %eth0 or percent-encoded %25eth0)
@@ -441,11 +467,13 @@ def _parse_ip_candidates(host: str) -> List[ipaddress.IPv4Address | ipaddress.IP
 
 
 def _extract_host_from_token(token: str) -> Optional[str]:
-    trimmed = token.strip()
+    trimmed = unicodedata.normalize("NFKC", token.strip())
     if not trimmed:
         return None
-    if "://" in trimmed:
-        trimmed = trimmed.split("://", 1)[1]
+    if trimmed.startswith("//"):
+        trimmed = trimmed.lstrip("/")
+    else:
+        trimmed = _SCHEME_PREFIX_RE.sub("", trimmed, count=1)
     authority = re.split(r"[/?#]", trimmed, maxsplit=1)[0]
     if "@" in authority:
         authority = authority.rsplit("@", 1)[1]
@@ -458,36 +486,140 @@ def _extract_host_from_token(token: str) -> Optional[str]:
         return authority
     if ":" in authority:
         host_part, port_part = authority.rsplit(":", 1)
-        if ":" not in host_part and port_part.isdigit():
+        if ":" not in host_part and (port_part == "" or port_part.isdigit()):
             return host_part or None
     return authority
 
 
+_METADATA_CACHE_KEY: Optional[Tuple[str, ...]] = None
+_METADATA_V4: Set[ipaddress.IPv4Address] = set()
+_METADATA_V6: Set[ipaddress.IPv6Address] = set()
+_METADATA_DOMAINS: Set[str] = set()
+_BOUNDARY_ENDPOINT_PATTERNS: List[Tuple[str, re.Pattern[str]]] = []
+
+
+def _compiled_metadata_tables() -> Tuple[
+    Set[ipaddress.IPv4Address],
+    Set[ipaddress.IPv6Address],
+    Set[str],
+    List[Tuple[str, re.Pattern[str]]],
+]:
+    global _METADATA_CACHE_KEY, _METADATA_V4, _METADATA_V6, _METADATA_DOMAINS
+    global _BOUNDARY_ENDPOINT_PATTERNS
+    key = tuple(CLOUD_METADATA_ENDPOINTS)
+    if key == _METADATA_CACHE_KEY:
+        return _METADATA_V4, _METADATA_V6, _METADATA_DOMAINS, _BOUNDARY_ENDPOINT_PATTERNS
+
+    v4: Set[ipaddress.IPv4Address] = set()
+    v6: Set[ipaddress.IPv6Address] = set()
+    domains: Set[str] = set()
+    patterns: List[Tuple[str, re.Pattern[str]]] = []
+    for ep in key:
+        ep_norm = unicodedata.normalize("NFKC", ep.strip()).lower().rstrip(".")
+        if not ep_norm:
+            continue
+        try:
+            ep_ip = ipaddress.ip_address(ep_norm)
+        except ValueError:
+            domains.add(ep_norm)
+            pat = rf"(?<![0-9a-z_-]){re.escape(ep_norm)}(?![0-9a-z_-]|\.[0-9a-z])"
+        else:
+            if isinstance(ep_ip, ipaddress.IPv4Address):
+                v4.add(ep_ip)
+                # IPv4: reject octet continuation (e.g. 168.63.129.160) and numeric
+                # dot-prefix/suffix, while catching wildcard DNS forms including
+                # 169.254.169.254.nip.io and hyphenated a-169.254.169.254.nip.io.
+                pat = rf"(?<![0-9])(?<!\d\.){re.escape(ep_norm)}(?![0-9]|\.[0-9])"
+            else:
+                v6.add(ep_ip)
+                pat = rf"(?<![0-9a-f:]){re.escape(ep_norm)}(?![0-9a-f:])"
+        patterns.append((ep, re.compile(pat)))
+
+    _METADATA_CACHE_KEY = key
+    _METADATA_V4 = v4
+    _METADATA_V6 = v6
+    _METADATA_DOMAINS = domains
+    _BOUNDARY_ENDPOINT_PATTERNS = patterns
+    return v4, v6, domains, patterns
+
+
 def _is_metadata_host(host: str) -> bool:
-    candidates = _parse_ip_candidates(host)
+    normalized = unicodedata.normalize("NFKC", host.strip()).lower().rstrip(".")
+    if not normalized:
+        return False
+
+    configured_v4, configured_v6, configured_domains, _ = _compiled_metadata_tables()
+    candidates = _parse_ip_candidates(normalized)
     if candidates:
         return any(
-            (isinstance(ip, ipaddress.IPv4Address) and ip in _METADATA_V4)
-            or (isinstance(ip, ipaddress.IPv6Address) and ip == _METADATA_V6)
+            (isinstance(ip, ipaddress.IPv4Address) and ip in configured_v4)
+            or (isinstance(ip, ipaddress.IPv6Address) and ip in configured_v6)
             for ip in candidates
         )
-    normalized = unicodedata.normalize("NFKC", host.strip()).lower().rstrip(".")
-    return normalized in ("metadata.google", "metadata.google.internal") or normalized.endswith(
-        (".metadata.google", ".metadata.google.internal")
+    return any(
+        normalized == domain or normalized.endswith(f".{domain}")
+        for domain in configured_domains
     )
 
 
-def _match_metadata_in_text(text: str) -> Optional[str]:
-    lowered = text.lower()
-    for ep in CLOUD_METADATA_ENDPOINTS:
-        if ep in lowered:
+def _match_boundary_endpoint(text: str) -> Optional[str]:
+    lowered = unicodedata.normalize("NFKC", text).lower()
+    _, _, _, patterns = _compiled_metadata_tables()
+    for ep, pat in patterns:
+        if pat.search(lowered):
             return ep
-    for token in _TOKEN_SPLIT_RE.split(text):
-        if not token:
-            continue
-        host = _extract_host_from_token(token)
-        if host and _is_metadata_host(host):
-            return host
+    return None
+
+
+def _iter_embedded_authorities(text: str) -> List[str]:
+    """Linear-time O(N) extraction of authority substrings after every ':/' or '//'."""
+    authorities: List[str] = []
+    n = len(text)
+    seen_starts: Set[int] = set()
+    for marker in (":/", "//"):
+        pos = 0
+        while pos < n:
+            idx = text.find(marker, pos)
+            if idx == -1:
+                break
+            start = idx + 1 if marker == ":/" else idx + 2
+            while start < n and text[start] == "/":
+                start += 1
+            pos = start if start > idx else idx + len(marker)
+            if start >= n or start in seen_starts:
+                continue
+            seen_starts.add(start)
+            window = text[start : start + 512]
+            stop = _AUTHORITY_STOP_RE.search(window)
+            raw_auth = window[: stop.start()] if stop else window
+            if raw_auth:
+                authorities.append(raw_auth)
+    return authorities
+
+
+def _match_metadata_in_text(text: str) -> Optional[str]:
+    variants = [text]
+    decoded = unquote(text)
+    if decoded != text:
+        variants.append(decoded)
+        decoded_twice = unquote(decoded)
+        if decoded_twice != decoded:
+            variants.append(decoded_twice)
+
+    for candidate in variants:
+        boundary_hit = _match_boundary_endpoint(candidate)
+        if boundary_hit is not None:
+            return boundary_hit
+        for raw_auth in _iter_embedded_authorities(candidate):
+            host = _extract_host_from_token(raw_auth)
+            if host and _is_metadata_host(host):
+                return host
+        for token in _TOKEN_SPLIT_RE.split(candidate):
+            if not token:
+                continue
+            host = _extract_host_from_token(token)
+            if host and _is_metadata_host(host):
+                return host
     return None
 
 
@@ -526,40 +658,191 @@ def _find_metadata_in_value(value: Any) -> Optional[str]:
     return None
 
 
-def _redact_string(text: str) -> str:
+def _looks_like_aws_secret_access_key_value(candidate: str) -> bool:
+    """Mirror src/runtime/redaction/engine.rs::looks_like_aws_secret_access_key_value."""
+    if len(candidate) != 40:
+        return False
+    has_lower = any("a" <= ch <= "z" for ch in candidate)
+    has_upper = any("A" <= ch <= "Z" for ch in candidate)
+    has_digit_or_symbol = any(("0" <= ch <= "9") or ch in "/+=" for ch in candidate)
+    return has_lower and has_upper and has_digit_or_symbol and len(set(candidate)) >= 16
+
+
+class _RawJsonNumber:
+    """Preserves valid RFC 8259 out-of-range JSON floats (e.g. 1e400) across re-serialization."""
+
+    __slots__ = ("placeholder", "raw")
+
+    def __init__(self, placeholder: str, raw: str) -> None:
+        self.placeholder = placeholder
+        self.raw = raw
+
+
+def _redact_pem_blocks(text: str) -> str:
+    """Linear-time PEM private key block redaction (avoids quadratic rescans without END)."""
+    if "-----BEGIN " not in text or "-----END " not in text:
+        return text
+    out: List[str] = []
+    cursor = 0
+    while True:
+        begin = _PEM_BEGIN_RE.search(text, cursor)
+        if begin is None:
+            out.append(text[cursor:])
+            break
+        end = _PEM_END_RE.search(text, begin.end())
+        if end is None:
+            out.append(text[cursor:])
+            break
+        out.append(text[cursor : begin.start()])
+        out.append("[REDACTED_BY_AGENTSHIELD]")
+        cursor = end.end()
+    return "".join(out)
+
+
+def _replace_kv_secret(match: re.Match[str]) -> str:
+    prefix = match.group("kv_prefix")
+    rest = match.group(0)[len(prefix) :]
+    if rest.startswith('"') and rest.endswith('"'):
+        return f'{prefix}"[REDACTED_BY_AGENTSHIELD]"'
+    if rest.startswith("'") and rest.endswith("'"):
+        return f"{prefix}'[REDACTED_BY_AGENTSHIELD]'"
+    return f"{prefix}[REDACTED_BY_AGENTSHIELD]"
+
+
+def _reject_non_standard_json_constant(constant: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {constant}")
+
+
+def _redact_string(text: str, json_depth: int = 0) -> str:
+    stripped = text.strip()
+    if (
+        json_depth < _MAX_JSON_DECODE_DEPTH
+        and len(text) <= _MAX_JSON_STRING_BYTES
+        and (
+            (stripped.startswith("{") and stripped.endswith("}"))
+            or (stripped.startswith("[") and stripped.endswith("]"))
+        )
+    ):
+        had_duplicate_keys = False
+        raw_numbers: List[Tuple[str, str]] = []
+
+        def _object_pairs_track_dups(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+            nonlocal had_duplicate_keys
+            obj: Dict[str, Any] = {}
+            for k, v in pairs:
+                if k in obj:
+                    had_duplicate_keys = True
+                obj[k] = v
+            return obj
+
+        def _parse_json_float(raw_num: str) -> Any:
+            val = float(raw_num)
+            if math.isfinite(val):
+                return val
+            idx = len(raw_numbers)
+            placeholder = f"__AGENTSHIELD_RAW_NUM_{idx}__"
+            while placeholder in text:
+                idx += 1
+                placeholder = f"__AGENTSHIELD_RAW_NUM_{idx}__"
+            raw_numbers.append((placeholder, raw_num))
+            return _RawJsonNumber(placeholder, raw_num)
+
+        try:
+            parsed = json.loads(
+                text,
+                object_pairs_hook=_object_pairs_track_dups,
+                parse_float=_parse_json_float,
+                parse_constant=_reject_non_standard_json_constant,
+            )
+            if isinstance(parsed, (dict, list)):
+                redacted_obj = _redact_value(
+                    parsed, {}, depth=0, inherited_secret=False, json_depth=json_depth + 1
+                )
+                if redacted_obj is parsed and not had_duplicate_keys:
+                    return text
+                if raw_numbers:
+                    serialized = json.dumps(
+                        redacted_obj,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                        default=lambda o: o.placeholder
+                        if isinstance(o, _RawJsonNumber)
+                        else (_ for _ in ()).throw(TypeError(type(o))),
+                    )
+                    for placeholder, raw_num in raw_numbers:
+                        serialized = serialized.replace(json.dumps(placeholder), raw_num)
+                    return serialized
+                return json.dumps(redacted_obj, ensure_ascii=False, allow_nan=False)
+        except (ValueError, RecursionError, TypeError):
+            pass
+
     redacted = text
     for pattern in SECRET_PATTERNS:
-        redacted = pattern.sub("[REDACTED_BY_AGENTSHIELD]", redacted)
+        if pattern is _PEM_PRIVATE_KEY_RE:
+            redacted = _redact_pem_blocks(redacted)
+        elif "kv_prefix" in pattern.groupindex:
+            redacted = pattern.sub(_replace_kv_secret, redacted)
+        else:
+            redacted = pattern.sub("[REDACTED_BY_AGENTSHIELD]", redacted)
+    redacted = _AWS_SECRET_VALUE_RE.sub(
+        lambda m: "[REDACTED_BY_AGENTSHIELD]"
+        if _looks_like_aws_secret_access_key_value(m.group(0))
+        else m.group(0),
+        redacted,
+    )
     return redacted
 
 
-def _redact_value(value: Any, memo: Dict[int, Any], depth: int = 0) -> Any:
+def _redact_value(
+    value: Any,
+    memo: Dict[Tuple[int, bool], Any],
+    depth: int = 0,
+    inherited_secret: bool = False,
+    json_depth: int = 0,
+) -> Any:
     marker = "[REDACTED_BY_AGENTSHIELD]"
     if depth > _MAX_TRAVERSAL_DEPTH:
         return marker
     if isinstance(value, str):
-        return _redact_string(value)
-    if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        if inherited_secret:
+            return marker if value.strip() else value
+        return _redact_string(value, json_depth=json_depth)
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, (int, float, _RawJsonNumber)):
+        return marker if inherited_secret else value
+    if isinstance(value, (bytes, bytearray)):
+        if inherited_secret:
+            return marker if value.strip() else value
+        return value
+    if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        return marker if inherited_secret else value
 
-    key = id(value)
+    key = (id(value), inherited_secret)
     if key in memo:
         return memo[key]
     # A back edge must never point into the unsanitized input graph.
     memo[key] = marker
     if isinstance(value, dict):
-        cleaned = {}
+        cleaned: Dict[Any, Any] = {}
         changed = False
         for k, v in value.items():
-            if isinstance(k, str) and _SECRET_KEY_NAME_RE.search(k) and isinstance(v, str) and v.strip():
-                child = marker
-            else:
-                child = _redact_value(v, memo, depth + 1)
-            cleaned[k] = child
-            changed |= child is not v
+            child_secret = inherited_secret or (
+                isinstance(k, str) and bool(_SECRET_KEY_NAME_RE.search(k))
+            )
+            new_k = _redact_string(k, json_depth=json_depth) if isinstance(k, str) else k
+            child = _redact_value(v, memo, depth + 1, child_secret, json_depth=json_depth)
+            target_k = new_k
+            if target_k in cleaned:
+                suffix = 2
+                while f"{new_k}#{suffix}" in cleaned:
+                    suffix += 1
+                target_k = f"{new_k}#{suffix}"
+            cleaned[target_k] = child
+            changed |= (target_k is not k) or (child is not v)
         result = cleaned if changed else value
     else:
-        items = [_redact_value(v, memo, depth + 1) for v in value]
+        items = [_redact_value(v, memo, depth + 1, inherited_secret, json_depth=json_depth) for v in value]
         if all(a is b for a, b in zip(value, items)):
             result = value
         elif isinstance(value, tuple) and hasattr(value, "_fields"):

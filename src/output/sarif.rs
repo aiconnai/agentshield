@@ -177,6 +177,7 @@ pub(crate) fn render_fingerprinted(
                 "attack_category": f.attack_category.to_string(),
                 "confidence": f.confidence.to_string(),
                 "result_severity": f.severity,
+                "autofixable": f.is_autofixable(),
             });
             if let Some(verdict) = verdict {
                 properties["verdict"] = json!(verdict.pass);
@@ -566,5 +567,40 @@ mod tests {
                 .unwrap()
                 .contains("Sink")
         );
+    }
+
+    #[test]
+    fn sarif_results_report_finding_level_autofixable_property() {
+        let evidence = vec![crate::rules::Evidence {
+            description: "pkg >=1 on pypi".into(),
+            location: None,
+            snippet: None,
+        }];
+        let mut req_finding = make_finding("SHIELD-009");
+        req_finding.evidence = evidence.clone();
+        req_finding.location = Some(SourceLocation {
+            file: PathBuf::from("requirements.txt"),
+            line: 1,
+            column: 0,
+            end_line: None,
+            end_column: None,
+        });
+        let mut pyproject_finding = make_finding("SHIELD-009");
+        pyproject_finding.evidence = evidence;
+        pyproject_finding.location = Some(SourceLocation {
+            file: PathBuf::from("pyproject.toml"),
+            line: 5,
+            column: 0,
+            end_line: None,
+            end_column: None,
+        });
+
+        let rendered =
+            super::render(&[req_finding, pyproject_finding], "deps", Path::new(".")).unwrap();
+        let log: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let results = log["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["properties"]["autofixable"], true);
+        assert_eq!(results[1]["properties"]["autofixable"], false);
     }
 }

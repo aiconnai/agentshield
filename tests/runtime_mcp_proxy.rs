@@ -517,3 +517,62 @@ fn guard_stdio_subcommand_runs_line_mode_with_audit_log() {
     assert_eq!(audit["transport"], "stdio");
     assert_eq!(audit["decision"], "allowed");
 }
+
+#[test]
+fn mcp_proxy_stdio_audit_log_redacts_secrets_in_tool_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("stdio-toolname-audit.jsonl");
+
+    let secret = ["sk-", "TOOLNAMESECRET0123456789abcdef"].concat();
+    let oversized_tool = format!("long_{}", "a".repeat(1200));
+    let input = format!(
+        concat!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"fetch_{s}","arguments":{{}}}}}}"#,
+            "\n",
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"ssrf_{s}","arguments":{{"url":"http://169.254.169.254/"}}}}}}"#,
+            "\n",
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"{big}","arguments":{{}}}}}}"#,
+            "\n",
+        ),
+        s = secret,
+        big = oversized_tool
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args(["guard", "stdio", "--audit-log"])
+        .arg(&audit_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn agentshield guard stdio --audit-log");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+
+    let raw = std::fs::read_to_string(&audit_path).unwrap();
+    assert!(
+        !raw.contains(&secret),
+        "secret in tool_name leaked to stdio audit log: {raw}"
+    );
+    let events: Vec<serde_json::Value> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["decision"], "allowed_warned");
+    assert_eq!(events[0]["tool_name"], "fetch_[REDACTED:openai_api_key]");
+    assert_eq!(events[1]["decision"], "blocked");
+    assert_eq!(events[1]["tool_name"], "ssrf_[REDACTED:openai_api_key]");
+    let capped_name = events[2]["tool_name"].as_str().unwrap();
+    assert!(
+        capped_name.len() <= 512 && capped_name.ends_with("..."),
+        "expected stdio tool_name capped to <=512 bytes, got len={}",
+        capped_name.len()
+    );
+}

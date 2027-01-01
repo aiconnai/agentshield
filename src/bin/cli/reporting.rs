@@ -735,12 +735,26 @@ fn parse_signing_key(bytes: &[u8]) -> Result<[u8; 32], agentshield::error::Shiel
     parse_ed25519_key_bytes(bytes, "signing").map_err(agentshield::error::ShieldError::Internal)
 }
 
-/// Parse a `--trusted-key` CLI argument as a key file path or inline 64-char hex key.
+/// Parse a `--trusted-key` CLI argument as an inline 64-char hex key or key file path.
+///
+/// Exact 64-character ASCII hexadecimal strings are always decoded inline before
+/// consulting the filesystem so an untrusted file in the working directory can
+/// never shadow a pinned public key. Prefix a 64-hex filename with `./` to load
+/// it from disk.
 ///
 /// Unlike private signing keys, public keys may be world-readable, so no Unix
 /// permission warning is emitted.
 fn parse_trusted_key_arg(raw: &str) -> Result<[u8; 32], agentshield::error::ShieldError> {
     use agentshield::error::ShieldError;
+
+    if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let decoded = hex::decode(raw).map_err(|e| {
+            ShieldError::Config(format!("Invalid Ed25519 public key hex encoding: {e}"))
+        })?;
+        return decoded.as_slice().try_into().map_err(|_| {
+            ShieldError::Config("Invalid decoded Ed25519 key length; expected 32 bytes".to_string())
+        });
+    }
 
     let path = Path::new(raw);
     match std::fs::metadata(path) {
@@ -758,22 +772,9 @@ fn parse_trusted_key_arg(raw: &str) -> Result<[u8; 32], agentshield::error::Shie
         Ok(_) => Err(ShieldError::Config(format!(
             "Trusted key '{raw}' is not a regular file"
         ))),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-                let decoded = hex::decode(raw).map_err(|e| {
-                    ShieldError::Config(format!("Invalid Ed25519 public key hex encoding: {e}"))
-                })?;
-                decoded.as_slice().try_into().map_err(|_| {
-                    ShieldError::Config(
-                        "Invalid decoded Ed25519 key length; expected 32 bytes".to_string(),
-                    )
-                })
-            } else {
-                Err(ShieldError::Config(format!(
-                    "Trusted key '{raw}' is neither an existing file nor a 64-character hex Ed25519 public key"
-                )))
-            }
-        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(ShieldError::Config(format!(
+            "Trusted key '{raw}' is neither an existing file nor a 64-character hex Ed25519 public key"
+        ))),
         Err(err) => Err(ShieldError::Config(format!(
             "Failed to access trusted key '{raw}': {err}"
         ))),

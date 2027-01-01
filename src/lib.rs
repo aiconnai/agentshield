@@ -713,6 +713,8 @@ fn render_report_inner(
     coverage: Option<output::json::CoverageView<'_>>,
     rule_metadata: Option<&[rules::RuleMetadata]>,
 ) -> Result<String> {
+    let metadata: &[rules::RuleMetadata] =
+        rule_metadata.unwrap_or_else(|| rules::builtin_scanner_rules());
     if matches!(format, OutputFormat::Json) {
         // Use the fingerprints computed before policy filtering so occurrence
         // indexes match the baseline and suppression semantics.
@@ -723,10 +725,9 @@ fn render_report_inner(
             &report.target_name,
             &report.scan_root,
             coverage,
+            metadata,
         );
     }
-    let metadata: &[rules::RuleMetadata] =
-        rule_metadata.unwrap_or_else(|| rules::builtin_scanner_rules());
     output::render_with_fingerprints(
         &report.findings,
         &report.finding_fingerprints(),
@@ -746,7 +747,7 @@ pub fn render_report_with_experimental_risk(
     report: &ScanReport,
     format: OutputFormat,
 ) -> Result<String> {
-    render_experimental_inner(report, format, None)
+    render_experimental_inner(report, format, None, None)
 }
 
 /// Like [`render_report_with_experimental_risk`], also adding the `coverage`
@@ -760,6 +761,7 @@ pub fn render_report_with_experimental_risk_and_coverage(
         report,
         format,
         Some(output::json::CoverageView::Legacy(coverage)),
+        None,
     )
 }
 
@@ -773,6 +775,24 @@ pub fn render_report_with_experimental_risk_and_coverage_details(
         report,
         format,
         Some(output::json::CoverageView::Detailed(coverage)),
+        None,
+    )
+}
+
+/// Render the experimental risk report with detailed coverage and explicit
+/// rule metadata (such as [`ScanOutcome::rule_metadata`], preserving custom
+/// rule `owasp_mcp` mappings in JSON output).
+pub fn render_report_with_experimental_risk_and_coverage_details_and_rules(
+    report: &ScanReport,
+    format: OutputFormat,
+    coverage: &coverage::ScanCoverageDetails,
+    rule_metadata: &[rules::RuleMetadata],
+) -> Result<String> {
+    render_experimental_inner(
+        report,
+        format,
+        Some(output::json::CoverageView::Detailed(coverage)),
+        Some(rule_metadata),
     )
 }
 
@@ -780,6 +800,7 @@ fn render_experimental_inner(
     report: &ScanReport,
     format: OutputFormat,
     coverage: Option<output::json::CoverageView<'_>>,
+    rule_metadata: Option<&[rules::RuleMetadata]>,
 ) -> Result<String> {
     if !matches!(format, OutputFormat::Console | OutputFormat::Json) {
         return Err(error::ShieldError::Config(
@@ -787,7 +808,7 @@ fn render_experimental_inner(
         ));
     }
 
-    let base_report = render_report_inner(report, format, coverage, None)?;
+    let base_report = render_report_inner(report, format, coverage, rule_metadata)?;
     let descriptor = risk::CoverageDescriptor::current();
     let assessment = risk::assess(&report.findings, &report.scan_root, &descriptor)
         .map_err(|error| error::ShieldError::Internal(error.to_string()))?;

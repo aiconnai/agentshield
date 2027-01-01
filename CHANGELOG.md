@@ -5,6 +5,26 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-29
+
+### Security
+
+- `agentshield verify --trusted-key` now unconditionally decodes exact 64-character hexadecimal values inline before consulting the filesystem so an untrusted file in the working directory can never shadow a pinned Ed25519 public key (prefix a 64-hex filename with `./` to load it from disk).
+- MCP proxy audit logs (`stdio` and `http`) now redact secret patterns in `tool_name`, `session_id`, `method`, and individual HTTP `path` segments (raw, single/double percent-decoded, and `%2F`-delimited subsegments), scrub URL query parameter values, and cap audit field lengths (`512` bytes / `1024` bytes for `path`) before writing JSONL records.
+- Python SDK `@shield(redact_secrets=True)` now parses structured JSON strings safely (preserving valid strict JSON including out-of-range floats like `1e400`, handling duplicate keys and `RecursionError`, redacting secrets inside dict/JSON keys with deterministic collision disambiguation, and leaving benign `null`/`bool` values intact), propagates secret-key context through nested containers and numeric scalars (with context-aware cycle/sharing memoization), uses linear-time JWT/PEM matching, preserves keys and quotes in regex fallbacks (including escaped quotes, trailing backslashes inside quotes, and unquoted tokens starting with `none-`/`true-`/`{`/`[` or containing `[`), and ports Rust's standalone 40-character AWS secret access key value heuristic.
+
+### Fixed
+
+- GPT Actions adapter now detects any in-scope OpenAPI filename (`openapi.*`, `swagger.*`), validates top-level document structure (`openapi` string or `swagger` string/`2.0` version + object `paths`, `webhooks`, or `components` section), and records coverage (`Parsed` / `Failed`) for every OpenAPI spec and extension-matched OpenAI tool manifest rather than stopping at the first OpenAPI match, preventing secondary or malformed specs (including `null`, `{}`, or `{"openapi": null, "paths": []}`) from passing `--require-complete-coverage` or `certify`.
+- `agentshield scan --coverage-report` pre-write destination collision checks now include `--status-file` and resolve dangling symlink targets before scanning, failing cleanly before creating any file when destinations collide.
+- `agentshield fix` now accepts `--scan-root` without requiring `--fingerprint` (and fails closed if passed with a directory target) so single-file `--baseline` runs on nested files match workspace-rooted v2 fingerprints.
+- JSON scan output (`agentshield scan --format json`, including `--experimental-risk`) now emits additive `owasp_mcp` rule mappings so Python SDK `Finding.owasp_mcp` populates reliably across built-in and custom rules.
+- SARIF result `properties` now include `autofixable`, and the GitHub Action PR comment Quick Fix banner uses finding-level `autofixable` metadata (falling back to rule IDs only on older CLIs).
+- HTTP Guard audit logging now uses a dedicated bounded-queue writer thread (`256` entries / `1 MiB` aggregate byte cap) with bounded wait, zero-wait degradation while stalled (preserving degraded state and async error accounting until a genuine write succeeds), and bounded drain on `Drop` so hung disk I/O never blocks forwarding, saturates the 64-connection pool, hangs shutdown, or retains unbounded memory.
+- Python SDK `@shield(block_ssrf=True)` now uses a linear-time embedded-URL scanner combined with host/IP classification (handling trailing dots, empty ports, scheme-relative `//` URLs, malformed single-slash schemes, nested IPv6 NAT64 URLs, wildcard metadata DNS such as `169.254.169.254.nip.io`, and percent-encoded inputs) and boundary-aware endpoint matching to eliminate false positives (`168.63.129.160`, `metadata.google.example.com`) and ReDoS; `agentshield.scan()` now passes explicit `encoding="utf-8"` to `subprocess.run`.
+- VS Code extension now schedules a consolidated revalidation scan when a clean document is opened (or cleanly reopened after an invalidating edit) while an earlier scan is already in flight, and documents minimum CLI `v1.3.0+` (`v1.3.1+` recommended) for suppression and workspace fixes.
+- PyPI workflow (`.github/workflows/python.yml`) now enforces tag-only publication with `check-release-invariants.sh` before builds, uses `!cancelled()` so cancelled runs never publish, and adds an opt-in `macos_universal2` dispatch fallback (with `lipo -archs` and `codesign --verify` checks) when hosted Apple Silicon runners are unavailable; CI SemVer checks now compare against both `v1.2.4` and `v1.3.0`.
+
 ## [1.3.0] - 2026-12-29
 
 ### Added
@@ -23,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Shared `WorkspaceSnapshot`, `ParseCache`, and `SyntaxTreeCache` (with bounded memory and entry budgets) share walks, reads, and TypeScript syntax trees across compatible adapters, `composite_flow`, and `interprocedural` analysis.
+- Shared `WorkspaceSnapshot` (including `parsed_cache`) and `SyntaxTreeCache` (with explicit input-byte and entry budgets excluding expanded IR) share walks, reads, and TypeScript syntax trees across compatible adapters, `composite_flow`, and `interprocedural` analysis.
 - Single-pass `RegexSet` prefilter + zero-alloc `Cow::Borrowed` fast path in `P_Redaction`, zero-alloc JSON secret-key classifier, single-pass `mcp_proxy::decide_with_audit`, rotation-safe persistent `AuditSink` with non-blocking HTTP audit writes, target address caching, and queued `tokio::sync::Semaphore(16)` DNS admission in `http_transport`.
 - Unified policy flags via `ScanPolicyArgs` across `scan`, `fix`, `certify`, and `verify --source`; `fix` now accepts `--config`, `--rules-dir`, `--ignore-tests`, `--baseline`, and `--trust-target-config` without requiring `--fingerprint`, and scopes local rules (`SHIELD-009`/`SHIELD-016`) to the target file while preserving `scan_root` v2 fingerprints.
 - Eliminated duplicate policy evaluation and duplicate expired-suppression warnings when running `scan --baseline`, skipped redundant `SHIELD-002` `credential_paths` re-parses and empty-tool `composite_flow` builds, replaced dynamic regex compilation in `has_containment_check`, and removed the unused `ignore` dependency.
@@ -31,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `doctor` now resolves effective settings through `ResolvedPolicy::resolve` so untrusted target configs are not displayed as active, and reports `runtime_guard` in `EnabledFeatures`.
+- `doctor` now resolves effective settings through `ResolvedPolicy::resolve` so untrusted target configs are not displayed as active.
 - SARIF rendering now retains loaded custom rule metadata (`defaultConfiguration.level`, descriptions, OWASP MCP relationships) without reconstructing `RuleEngine::new()`.
 - All 11 adapters now record out-of-language/unsupported code files as `parser_unsupported` and malformed `openapi.*` / `tools.json` manifests as `parser_failed`.
 - HTTP Guard audit logs now record `-32003` (`http_result_withheld`), `http_result_masked`, and `413`/`417` rejections; stdio proxy idle child supervision reduces idle polling overhead by 95%.
@@ -623,6 +643,8 @@ records the linked tests. Structured rewriting was not enabled.
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
+[1.3.1]: https://github.com/aiconnai/agentshield/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/aiconnai/agentshield/compare/v1.2.4...v1.3.0
 [1.2.4]: https://github.com/aiconnai/agentshield/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/aiconnai/agentshield/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/aiconnai/agentshield/compare/v1.2.1...v1.2.2

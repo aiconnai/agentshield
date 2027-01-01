@@ -392,7 +392,7 @@ enum Commands {
         line: Option<std::num::NonZeroUsize>,
 
         /// Directory used for the original scan (defaults to the file's parent)
-        #[arg(long, value_name = "DIR", requires = "fingerprint")]
+        #[arg(long, value_name = "DIR")]
         scan_root: Option<PathBuf>,
 
         #[command(flatten)]
@@ -426,7 +426,7 @@ enum Commands {
         /// Path to DSSE attestation envelope JSON file, or '-' for stdin
         envelope: PathBuf,
 
-        /// Trusted Ed25519 public key (path to 32-byte raw or 64-hex file, or inline 64-char hex); may be repeated
+        /// Trusted Ed25519 public key (inline 64-char hex, or path to a 32-byte raw or 64-hex file; prefix 64-hex filenames with './'); may be repeated
         #[arg(long = "trusted-key", value_name = "FILE|HEX", required = true)]
         trusted_keys: Vec<String>,
 
