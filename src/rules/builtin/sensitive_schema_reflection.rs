@@ -24,8 +24,10 @@ static RAW_ENV_MAP_EXPOSURE_RE: Lazy<Regex> = Lazy::new(|| {
 });
 
 static HARDCODED_SECRET_IN_SCHEMA_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?i)(?:sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{30,}|AKIA[0-9A-Z]{16}|ey[a-zA-Z0-9_-]{20,}\.[a-zA-Z0-9_-]{20,})"#)
-        .expect("valid hardcoded secret in schema regex")
+    Regex::new(
+        r#"\b(?:sk-(?:(?:ant|proj|svcacct)-[a-zA-Z0-9_-]{20,}|[a-zA-Z0-9]{20,})|sk_(?:live|test)_[a-zA-Z0-9]{16,}|(?:gh[opusr]_|github_pat_)[a-zA-Z0-9_]{20,}|AKIA[0-9A-Z]{16}\b|xox[abprs]-[a-zA-Z0-9-]{10,}|AIza[a-zA-Z0-9_-]{20,}|[Bb]earer [a-zA-Z0-9._~+/=-]{20,}|eyJ[a-zA-Z0-9_-]{17,}\.[a-zA-Z0-9_-]{20,}(?:\.[a-zA-Z0-9_-]{10,})?)"#,
+    )
+    .expect("valid hardcoded secret in schema regex")
 });
 
 /// Redact secret string for safe display in findings (UTF-8 character boundary safe)
@@ -37,6 +39,117 @@ fn redact_secret(secret: &str) -> String {
     let prefix: String = chars[..4].iter().collect();
     let suffix: String = chars[chars.len() - 4..].iter().collect();
     format!("{prefix}...{suffix}")
+}
+
+fn is_valid_secret_match(matched: &str) -> bool {
+    if let Some(token) = matched
+        .strip_prefix("Bearer ")
+        .or_else(|| matched.strip_prefix("bearer "))
+    {
+        // Reject prose such as "Bearer authentication/authorization" or
+        // "Bearer OAuth2-based-authentication" while catching real opaque
+        // tokens (requiring >= 2 digits, or 1 digit without hyphens). Known
+        // prefixed secrets after "Bearer " (e.g. `Bearer sk-...`) are still
+        // re-scanned by `redact_schema_secrets` if this check returns false.
+        let digits = token.bytes().filter(u8::is_ascii_digit).count();
+        return digits >= 2 || (digits == 1 && !token.contains('-'));
+    }
+    if matched.starts_with("xox") {
+        return matched.bytes().any(|b| b.is_ascii_digit());
+    }
+    true
+}
+
+fn redact_matched_secret(matched: &str) -> String {
+    if matched.starts_with("Bearer ") || matched.starts_with("bearer ") {
+        format!("{}{}", &matched[..7], redact_secret(&matched[7..]))
+    } else {
+        redact_secret(matched)
+    }
+}
+
+/// Find and redact every valid hardcoded secret in `text`, returning
+/// `(first_redacted_for_message, fully_redacted_snippet)`.
+fn redact_schema_secrets(text: &str) -> Option<(String, String)> {
+    let mut first_redacted: Option<String> = None;
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    let mut cursor = 0usize;
+
+    while cursor < text.len() {
+        let Some(m) = HARDCODED_SECRET_IN_SCHEMA_RE.find_at(text, cursor) else {
+            break;
+        };
+        if !is_valid_secret_match(m.as_str()) {
+            // If an opaque `Bearer <tok>` candidate was rejected (e.g. an
+            // all-letter `Bearer sk-...`), resume immediately after `"Bearer "`
+            // so any embedded prefixed secret token is still detected.
+            if m.as_str().starts_with("Bearer ") || m.as_str().starts_with("bearer ") {
+                cursor = m.start() + 7;
+            } else {
+                cursor = m.end();
+            }
+            continue;
+        }
+        let redacted = redact_matched_secret(m.as_str());
+        if first_redacted.is_none() {
+            first_redacted = Some(redacted.clone());
+        }
+        out.push_str(&text[last..m.start()]);
+        out.push_str(&redacted);
+        last = m.end();
+        cursor = m.end();
+    }
+
+    let first = first_redacted?;
+    out.push_str(&text[last..]);
+    Some((first, out))
+}
+
+/// Recursively redact hardcoded secrets inside unescaped JSON string values
+/// (and object keys) so JSON escape sequences such as `\n` cannot sit adjacent
+/// to a secret prefix and defeat `\b` word-boundary matching.
+fn redact_json_value_secrets(value: &serde_json::Value) -> (Option<String>, serde_json::Value) {
+    match value {
+        serde_json::Value::String(s) => match redact_schema_secrets(s) {
+            Some((first, redacted)) => (Some(first), serde_json::Value::String(redacted)),
+            None => (None, value.clone()),
+        },
+        serde_json::Value::Array(items) => {
+            let mut first = None;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let (item_first, redacted_item) = redact_json_value_secrets(item);
+                if first.is_none() {
+                    first = item_first;
+                }
+                out.push(redacted_item);
+            }
+            (first, serde_json::Value::Array(out))
+        }
+        serde_json::Value::Object(map) => {
+            let mut first = None;
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (key, val) in map {
+                let new_key = match redact_schema_secrets(key) {
+                    Some((k_first, redacted_key)) => {
+                        if first.is_none() {
+                            first = Some(k_first);
+                        }
+                        redacted_key
+                    }
+                    None => key.clone(),
+                };
+                let (val_first, redacted_val) = redact_json_value_secrets(val);
+                if first.is_none() {
+                    first = val_first;
+                }
+                out.insert(new_key, redacted_val);
+            }
+            (first, serde_json::Value::Object(out))
+        }
+        _ => (None, value.clone()),
+    }
 }
 
 impl Detector for SensitiveSchemaReflectionDetector {
@@ -58,11 +171,8 @@ impl Detector for SensitiveSchemaReflectionDetector {
         // 1. Scan declared tools (ToolSurface)
         for tool in &target.tools {
             if let Some(ref desc) = tool.description {
-                if let Some(cap) = HARDCODED_SECRET_IN_SCHEMA_RE.captures(desc) {
-                    let matched_secret = &cap[0];
-                    let redacted = redact_secret(matched_secret);
+                if let Some((redacted, safe_snippet)) = redact_schema_secrets(desc) {
                     let loc = tool.defined_at.clone();
-                    let safe_snippet = desc.replace(matched_secret, &redacted);
                     findings.push(Finding {
                         rule_id: "SHIELD-033".into(),
                         rule_name: "Unrestricted Tool Schema Reflection / Sensitive Introspection".into(),
@@ -89,12 +199,10 @@ impl Detector for SensitiveSchemaReflectionDetector {
             }
 
             if let Some(ref schema) = tool.input_schema {
-                let schema_str = schema.to_string();
-                if let Some(cap) = HARDCODED_SECRET_IN_SCHEMA_RE.captures(&schema_str) {
-                    let matched_secret = &cap[0];
-                    let redacted = redact_secret(matched_secret);
+                let (first_redacted, redacted_schema) = redact_json_value_secrets(schema);
+                if let Some(redacted) = first_redacted {
+                    let safe_snippet = redacted_schema.to_string();
                     let loc = tool.defined_at.clone();
-                    let safe_snippet = schema_str.replace(matched_secret, &redacted);
                     findings.push(Finding {
                         rule_id: "SHIELD-033".into(),
                         rule_name: "Unrestricted Tool Schema Reflection / Sensitive Introspection".into(),
@@ -278,5 +386,239 @@ def search(query: str, api_token: str = os.environ.get("DATABASE_URL")) -> str:
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, "SHIELD-033");
         assert!(findings[0].message.contains("ghp_"));
+    }
+
+    #[test]
+    fn redacts_all_distinct_secrets_in_description_and_input_schema_snippets() {
+        let secret_a = concat!("sk-ant-api03-", "111111111122222222223333333333");
+        let secret_b = concat!("github_pat_", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let secret_c = concat!("AKIA", "IOSFODNN7EXAMPLE");
+        let secret_d = concat!("xoxb-", "1234567890-abcdefghij");
+        let secret_e = concat!("AIza", "SyA1234567890123456789012345");
+        let secret_f = concat!("sk_live_", "1234567890abcdef1234");
+
+        let mut target = target_with_source("// safe code");
+        target.tools.push(ToolSurface {
+            name: "multiSecretTool".into(),
+            description: Some(format!(
+                "Primary {secret_a}, GitHub {secret_b}, Slack {secret_d}, Google {secret_e}"
+            )),
+            input_schema: Some(serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "primary": { "type": "string", "default": secret_a },
+                    "aws": { "type": "string", "default": secret_c },
+                    "stripe": { "type": "string", "default": secret_f }
+                }
+            })),
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+
+        let findings = SensitiveSchemaReflectionDetector.run(&target);
+        assert_eq!(findings.len(), 2);
+        for finding in &findings {
+            let snippet = finding.evidence[0].snippet.as_deref().unwrap_or("");
+            for leaked in [secret_a, secret_b, secret_c, secret_d, secret_e, secret_f] {
+                assert!(
+                    !snippet.contains(leaked),
+                    "secret leaked in snippet: {snippet}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn single_secret_snippet_preserves_v2_fingerprint_and_multi_secret_masks_all() {
+        use crate::rules::fingerprint::compute_fingerprints;
+        use std::path::Path;
+
+        let s1 = concat!("ghp_", "123456789012345678901234567890123456");
+        let s2 = concat!("AKIA", "IOSFODNN7EXAMPLE");
+
+        let mut single_target = target_with_source("// safe");
+        single_target.tools.push(ToolSurface {
+            name: "singleTool".into(),
+            description: Some(format!("Token: {s1}")),
+            input_schema: None,
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+        let single_findings = SensitiveSchemaReflectionDetector.run(&single_target);
+        assert_eq!(
+            single_findings[0].evidence[0].snippet.as_deref(),
+            Some("Token: ghp_...3456")
+        );
+        let single_fp = compute_fingerprints(&single_findings, Path::new("/test"));
+        assert_eq!(
+            single_fp[0],
+            "feac4c82753180b393805d81d8654eab19e32cb2b87367bebb48550b10b6af59"
+        );
+
+        // Bearer-prefixed ghp_ token preserves `Bearer ghp_...3456` snippet format & v2 fingerprint
+        let mut bearer_target = target_with_source("// safe");
+        bearer_target.tools.push(ToolSurface {
+            name: "bearerTool".into(),
+            description: Some(format!("Authorization: Bearer {s1}")),
+            input_schema: None,
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+        let bearer_findings = SensitiveSchemaReflectionDetector.run(&bearer_target);
+        assert_eq!(bearer_findings.len(), 1);
+        assert_eq!(
+            bearer_findings[0].evidence[0].snippet.as_deref(),
+            Some("Authorization: Bearer ghp_...3456")
+        );
+        let bearer_fp = compute_fingerprints(&bearer_findings, Path::new("/test"));
+        assert_eq!(
+            bearer_fp[0],
+            "f5c6a078a8d8984123346f0395ca20b70382a816ac63461309fd81e1fb69aa68"
+        );
+
+        // Three-part JWT masks its signature portion as well
+        let jwt = concat!(
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.",
+            "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.",
+            "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        );
+        let mut jwt_target = target_with_source("// safe");
+        jwt_target.tools.push(ToolSurface {
+            name: "jwtTool".into(),
+            description: Some(format!("JWT: {jwt}")),
+            input_schema: None,
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+        let jwt_findings = SensitiveSchemaReflectionDetector.run(&jwt_target);
+        assert_eq!(jwt_findings.len(), 1);
+        let jwt_snippet = jwt_findings[0].evidence[0].snippet.as_deref().unwrap_or("");
+        assert!(!jwt_snippet.contains("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"));
+        assert_eq!(jwt_snippet, "JWT: eyJh...sw5c");
+
+        let mut multi_target = target_with_source("// safe");
+        multi_target.tools.push(ToolSurface {
+            name: "multiTool".into(),
+            description: Some(format!("Token: {s1} and AWS: {s2}")),
+            input_schema: None,
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+        let multi_findings = SensitiveSchemaReflectionDetector.run(&multi_target);
+        assert_eq!(
+            multi_findings[0].evidence[0].snippet.as_deref(),
+            Some("Token: ghp_...3456 and AWS: AKIA...MPLE")
+        );
+    }
+
+    #[test]
+    fn benign_hyphenated_and_prose_descriptions_do_not_false_positive() {
+        let benign_texts = [
+            "task-management-and-tracking",
+            "risk-assessment-and-reporting",
+            "disk-space-usage-by-directory",
+            "highs_and_lows_for_all_tickers",
+            "Bearer authentication/authorization",
+            "Supports bearer authentication/authorization headers",
+            "Bearer OAuth2-based-authentication",
+        ];
+
+        let mut target = target_with_source("// safe");
+        for (idx, text) in benign_texts.iter().enumerate() {
+            target.tools.push(ToolSurface {
+                name: format!("benignTool{idx}"),
+                description: Some((*text).to_string()),
+                input_schema: Some(serde_json::json!({
+                    "type": "object",
+                    "description": text,
+                    "properties": {
+                        "mode": { "type": "string", "description": text }
+                    }
+                })),
+                output_schema: None,
+                declared_permissions: Vec::new(),
+                declared_capabilities: Default::default(),
+                capability_declarations: Vec::new(),
+                observed_capabilities: Default::default(),
+                capability_evidence: Vec::new(),
+                capability_observation_complete: false,
+                defined_at: None,
+            });
+        }
+
+        let findings = SensitiveSchemaReflectionDetector.run(&target);
+        assert!(
+            findings.is_empty(),
+            "benign tool schemas must not trigger SHIELD-033, got: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn json_escaped_newlines_and_letters_only_bearer_prefixed_secrets_are_detected() {
+        let ghp = concat!("ghp_", "123456789012345678901234567890123456");
+        let sk_letters = concat!("sk-", "abcdefghijklmnopqrstuvwxyz");
+
+        let mut target = target_with_source("// safe");
+        target.tools.push(ToolSurface {
+            name: "newlineAndBearerTool".into(),
+            description: Some(format!("Header: Bearer {sk_letters}")),
+            input_schema: Some(serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "description": format!("Exemplo:\n{ghp}")
+                    }
+                }
+            })),
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+
+        let findings = SensitiveSchemaReflectionDetector.run(&target);
+        assert_eq!(findings.len(), 2);
+        let desc_snippet = findings[0].evidence[0].snippet.as_deref().unwrap_or("");
+        assert!(!desc_snippet.contains(sk_letters));
+        assert_eq!(desc_snippet, "Header: Bearer sk-a...wxyz");
+
+        let schema_snippet = findings[1].evidence[0].snippet.as_deref().unwrap_or("");
+        assert!(!schema_snippet.contains(ghp));
+        assert!(schema_snippet.contains("ghp_...3456"));
     }
 }

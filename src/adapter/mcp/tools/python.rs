@@ -15,7 +15,8 @@ pub(crate) fn extract_mcp_python_decorators(path: &Path, content: &str) -> Vec<T
     let mut pending_description: Option<String> = None;
     let mut pending_line: Option<usize> = None;
     let mut pending_explicit_description = false;
-    let lines: Vec<&str> = content.lines().collect();
+    let normalized = crate::parser::python::scanner::normalize_python_newlines(content);
+    let lines: Vec<&str> = normalized.lines().collect();
 
     for (line_idx, logical) in logical_lines(&lines) {
         let trimmed = logical.as_ref();
@@ -184,4 +185,19 @@ pub(crate) fn parse_python_function_name(line: &str) -> Option<String> {
         return None;
     }
     Some(func.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_mcp_python_tool_with_standalone_cr_newlines() {
+        let code =
+            "@mcp.tool()\rdef cr_tool(cmd: str):\r    \"\"\"CR docstring\"\"\"\r    return cmd\r";
+        let tools = extract_mcp_python_decorators(Path::new("cr_tool.py"), code);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "cr_tool");
+        assert_eq!(tools[0].description.as_deref(), Some("CR docstring"));
+    }
 }

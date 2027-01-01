@@ -2253,3 +2253,116 @@ async fn audit_writer_serializes_telemetry_in_write_order_and_drains_in_flight_o
     }
     assert_eq!(written.lock().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn transport_rejections_increment_blocked_metrics_and_audit() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+
+    // 413 Payload Too Large
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("413 request must never contact upstream") },
+    )
+    .await;
+    let resp = send_wire(
+        addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20000000\r\n\r\n",
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 413 Payload Too Large"), "{resp}");
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    // 417 Expectation Failed
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("417 request must never contact upstream") },
+    )
+    .await;
+    let resp = send_wire(
+        addr,
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nExpect: unsupported-token\r\nContent-Length: 2\r\n\r\n{}",
+    )
+    .await;
+    assert!(
+        resp.starts_with("HTTP/1.1 417 Expectation Failed"),
+        "{resp}"
+    );
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    // 400 Incomplete HTTP request body
+    let (addr, metrics, _sessions) = spawn_proxy_with_upstream(
+        Vec::new(),
+        Some(audit_path.clone()),
+        |_upstream| async move { panic!("incomplete body must never contact upstream") },
+    )
+    .await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{}")
+        .await
+        .unwrap();
+    client.shutdown().await.unwrap();
+    let mut raw = Vec::new();
+    client.read_to_end(&mut raw).await.unwrap();
+    let resp = String::from_utf8_lossy(&raw).into_owned();
+    assert!(resp.starts_with("HTTP/1.1 400 Bad Request"), "{resp}");
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    let events = audit_events(&audit_path);
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["decision"], "rejected_payload_too_large");
+    assert_eq!(events[1]["decision"], "rejected_expectation_failed");
+    assert_eq!(events[2]["decision"], "rejected_incomplete_body");
+}
+
+#[tokio::test]
+async fn body_timeout_returns_408_increments_blocked_and_audits() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let audit_path = temp.path().to_path_buf();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = Arc::new(test_config(
+        addr,
+        Url::parse("http://127.0.0.1:9").unwrap(),
+        Some(audit_path.clone()),
+        Vec::new(),
+    ));
+    let metrics = Arc::new(AtomicMetrics::new());
+    let sessions = Arc::new(SessionRegistry::new());
+    let server_metrics = Arc::clone(&metrics);
+    let server_sessions = Arc::clone(&sessions);
+    let server = tokio::spawn(async move {
+        let (stream, peer) = listener.accept().await.unwrap();
+        let _ = super::server::handle_connection_with_body_timeout(
+            stream,
+            peer,
+            config,
+            server_metrics,
+            server_sessions,
+            &[],
+            Duration::from_millis(50),
+        )
+        .await;
+    });
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{}")
+        .await
+        .unwrap();
+
+    let mut raw = Vec::new();
+    client.read_to_end(&mut raw).await.unwrap();
+    server.await.unwrap();
+    let resp = String::from_utf8_lossy(&raw).into_owned();
+    assert!(resp.starts_with("HTTP/1.1 408 Request Timeout"), "{resp}");
+    assert_eq!(metrics.blocked_requests.load(Ordering::Relaxed), 1);
+
+    let events = audit_events(&audit_path);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["decision"], "rejected_body_timeout");
+}

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 const Module = require("node:module");
@@ -296,4 +298,14 @@ test("reports unsupported v1.2.4 policy flags without retrying mutations", async
     assert.match(result.message, /newer AgentShield CLI/);
   }
   assert.equal(attempts, 2);
+});
+
+test("restricts agentshield.binaryPath setting to machine scope in package.json", () => {
+  const pkgPath = path.resolve(__dirname, "../../package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  assert.equal(
+    pkg.contributes?.configuration?.properties?.["agentshield.binaryPath"]?.scope,
+    "machine",
+    "agentshield.binaryPath must be machine-scoped so workspace settings cannot override the executable",
+  );
 });

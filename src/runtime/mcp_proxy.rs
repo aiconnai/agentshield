@@ -357,13 +357,12 @@ fn tool_call_to_event(request: &Value) -> Option<RuntimeEvent> {
         None
     };
 
-    // The metadata-SSRF check inspects only `url`/`command`. An attacker can
-    // hide a metadata endpoint in a nested argument or pass `arguments` as a
-    // bare string, which top-level hoisting misses. Walk the whole arguments
-    // subtree and, if any string references a metadata endpoint, hoist it into
-    // `url` so the guard blocks it. Fail-closed against nested/odd shapes.
-    let url = string_arg(&["url", "uri", "endpoint", "target_url"])
-        .or_else(|| first_metadata_string(&arguments));
+    // Surface common top-level request-target fields. `evaluate_runtime_event`
+    // unconditionally inspects `url`, `command`, AND the full `arguments`
+    // subtree (values and keys) before redaction, so we do NOT duplicate a
+    // recursive scan here or hoist values out of secret-named JSON keys into
+    // `event.url` (preserving both single-pass cost and key-based redaction).
+    let url = string_arg(&["url", "uri", "endpoint", "target_url"]);
     let command = string_arg(&["command", "cmd", "script", "bash", "exec", "code"]);
     let path = string_arg(&[
         "path",
@@ -387,28 +386,6 @@ fn tool_call_to_event(request: &Value) -> Option<RuntimeEvent> {
         arguments,
         redacted: false,
     })
-}
-
-/// Walk a JSON value (iteratively, so a deeply nested payload cannot overflow
-/// the stack) and return the first string that references a cloud metadata
-/// endpoint, anywhere in the tree.
-fn first_metadata_string(value: &Value) -> Option<String> {
-    use crate::rules::builtin::metadata_ssrf::references_metadata_endpoint;
-
-    let mut stack = vec![value];
-    while let Some(node) = stack.pop() {
-        match node {
-            Value::String(text) => {
-                if references_metadata_endpoint(text) {
-                    return Some(text.clone());
-                }
-            }
-            Value::Array(items) => stack.extend(items.iter()),
-            Value::Object(entries) => stack.extend(entries.values()),
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Build the safe JSON-RPC error response for a blocked call. Carries only the
@@ -716,5 +693,67 @@ mod tests {
             result.tool_names,
             (0..1024).map(|n| format!("tool_{n}")).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn benign_top_level_url_does_not_mask_metadata_in_sibling_or_nested_arguments() {
+        let sibling_req = tools_call(
+            "http.fetch",
+            json!({
+                "url": "https://api.example.com/public",
+                "fallback": "http://169.254.169.254/latest/meta-data/"
+            }),
+        );
+        match decide(&sibling_req, &ProxyPolicy::default()) {
+            ProxyDecision::Block(err) => {
+                assert_eq!(
+                    err["error"]["data"]["rule_id"],
+                    "AGENTSHIELD-RUNTIME-METADATA-SSRF"
+                );
+                assert!(!err.to_string().contains("169.254.169.254"));
+            }
+            other => panic!("expected sibling metadata to block, got {other:?}"),
+        }
+
+        let nested_with_secret = tools_call(
+            "http.fetch",
+            json!({
+                "url": "https://api.example.com/public",
+                "headers": {
+                    "x-next": "http://user:sk-ant-12345678901234567890123456@169.254.169.254/latest/meta-data/"
+                }
+            }),
+        );
+        match decide(&nested_with_secret, &ProxyPolicy::default()) {
+            ProxyDecision::Block(err) => {
+                assert_eq!(
+                    err["error"]["data"]["rule_id"],
+                    "AGENTSHIELD-RUNTIME-METADATA-SSRF"
+                );
+                assert!(!err.to_string().contains("sk-ant-"));
+                assert!(!err.to_string().contains("169.254.169.254"));
+            }
+            other => panic!("expected nested metadata+secret to block, got {other:?}"),
+        }
+
+        // H-1 regression through mcp_proxy::decide: decimal/slashless/tab-injected URLs
+        for payload in [
+            "curl -s 2852039166/latest/meta-data/",
+            "http://a=b@2852039166/",
+            "http:2852039166/",
+            "http://0x00000000a9fea9fe/",
+            "http://169.254.\t169.254/latest/",
+        ] {
+            let req = tools_call("http.fetch", json!({"cmd": payload}));
+            match decide(&req, &ProxyPolicy::default()) {
+                ProxyDecision::Block(err) => {
+                    assert_eq!(
+                        err["error"]["data"]["rule_id"], "AGENTSHIELD-RUNTIME-METADATA-SSRF",
+                        "expected SSRF block for {payload:?}"
+                    );
+                }
+                other => panic!("expected block for {payload:?}, got {other:?}"),
+            }
+        }
     }
 }

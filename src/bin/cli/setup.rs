@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use agentshield::config::{Config, ScanPathFilterSummary};
 use agentshield::doctor::DoctorReport;
@@ -32,19 +33,13 @@ pub(super) fn cmd_quickstart(
     println!("AgentShield quickstart");
     println!("Project: {}", path.display());
 
-    if config_path.exists() && !force {
+    let starter = agentshield::ux::quickstart_config_toml(fail_on, ignore_tests);
+    if !write_file_no_follow(&config_path, &starter, force)? {
         println!(
             "Config: {} already exists; left unchanged",
             config_path.display()
         );
     } else {
-        if let Some(parent) = non_empty_parent(&config_path) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(
-            &config_path,
-            agentshield::ux::quickstart_config_toml(fail_on, ignore_tests),
-        )?;
         println!("Config: created {}", config_path.display());
     }
 
@@ -103,18 +98,6 @@ pub(super) fn cmd_ci_install(
     let fail_on = require_severity(&request.fail_on)?;
     let fail_on = fail_on.to_string();
 
-    if request.output.exists() && !request.force {
-        eprintln!(
-            "{} already exists. Use --force to overwrite.",
-            request.output.display()
-        );
-        return Ok(1);
-    }
-
-    if let Some(parent) = non_empty_parent(&request.output) {
-        std::fs::create_dir_all(parent)?;
-    }
-
     let options = CiInstallOptions {
         fail_on: &fail_on,
         ignore_tests: !request.include_tests,
@@ -127,7 +110,13 @@ pub(super) fn cmd_ci_install(
     } else {
         agentshield::ux::github_actions_workflow(&options)
     };
-    std::fs::write(&request.output, workflow)?;
+    if !write_file_no_follow(&request.output, &workflow, request.force)? {
+        eprintln!(
+            "{} already exists. Use --force to overwrite.",
+            request.output.display()
+        );
+        return Ok(1);
+    }
     println!("Created {}", request.output.display());
     if request.suite {
         println!("Security suite: runs CodeQL, Gitleaks, Semgrep CE, and AgentShield.");
@@ -170,15 +159,96 @@ pub(super) fn cmd_init(force: bool, egress: bool) -> Result<i32, agentshield::er
     };
     let path = PathBuf::from(filename);
 
-    if path.exists() && !force {
+    if !write_file_no_follow(&path, contents, force)? {
         eprintln!("{filename} already exists. Use --force to overwrite.");
         return Ok(1);
     }
 
-    std::fs::write(&path, contents)?;
     println!("Created {filename}");
 
     Ok(0)
+}
+
+/// Write `contents` to `path` without following an existing or dangling
+/// symlink at the final path component.
+///
+/// - When `force` is `false`, uses `OpenOptions::create_new(true)` (`O_CREAT |
+///   O_EXCL` on Unix, `CREATE_NEW` on Windows) so existing files and symlinks
+///   (including dangling symlinks) return `Ok(false)` atomically while newly
+///   created files inherit the process `umask`.
+/// - When `force` is `true`, atomically replaces the final directory entry via
+///   a sibling temporary file (`rename`), never following a symlink to its
+///   target, preserving permissions of an overwritten regular file (and using
+///   world-readable `0o644` on Unix when creating or replacing a symlink), and
+///   refusing directory destinations.
+fn write_file_no_follow(
+    path: &Path,
+    contents: &str,
+    force: bool,
+) -> Result<bool, agentshield::error::ShieldError> {
+    let existing_file_perms = match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !force {
+                return Ok(false);
+            }
+            if meta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("destination '{}' is a directory", path.display()),
+                )
+                .into());
+            }
+            if meta.file_type().is_file() {
+                Some(meta.permissions())
+            } else {
+                None
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+
+    if let Some(parent) = non_empty_parent(path) {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    if !force {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => {
+                file.write_all(contents.as_bytes())?;
+                file.flush()?;
+                file.sync_all()?;
+                return Ok(true);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(false);
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    let temp_dir = non_empty_parent(path).unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(temp_dir)?;
+    temp.write_all(contents.as_bytes())?;
+    temp.flush()?;
+    if let Some(perms) = existing_file_perms {
+        temp.as_file().set_permissions(perms)?;
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        }
+    }
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
+
+    Ok(true)
 }
 
 fn require_severity(value: &str) -> Result<Severity, agentshield::error::ShieldError> {

@@ -59,6 +59,7 @@
         "agentshield.binaryPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path to agentshield binary (leave empty to use PATH)"
         },
         "agentshield.configPath": {

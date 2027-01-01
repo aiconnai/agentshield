@@ -29,8 +29,10 @@ pub fn apply_cross_file_sanitization(
     let mut downgraded_count = 0;
     let mut sanitized_functions = Vec::new();
 
-    // Phase 1: Build function definition map.
+    // Phase 1: Build function definition map (production files only; test-file
+    // mocks must not introduce homonyms that suppress production analysis).
     // Key: function name → (file index, param names)
+    let scan_root = common_parent(parsed_files);
     let mut func_defs: HashMap<String, Vec<(usize, Vec<String>, bool)>> = HashMap::new();
     // Per-file set of (param name, sink) that are UNAMBIGUOUSLY safe:
     // every function in the file declaring `param_name` is itself proven
@@ -40,7 +42,11 @@ pub fn apply_cross_file_sanitization(
     // name but only one is proven safe, that (param, sink) is excluded.
     let mut file_safe_param_sinks: HashMap<usize, HashSet<(String, SinkClass)>> = HashMap::new();
     let mut entry_point_defs: Vec<(usize, Vec<String>)> = Vec::new();
-    for (idx, (_, parsed)) in parsed_files.iter().enumerate() {
+    let mut entry_point_names: HashSet<String> = HashSet::new();
+    for (idx, (path, parsed)) in parsed_files.iter().enumerate() {
+        if crate::semantics::is_test_file_in(&scan_root, path) {
+            continue;
+        }
         let has_cmd = !parsed.commands.is_empty();
         let has_file = !parsed.file_operations.is_empty();
         let has_net = !parsed.network_operations.is_empty();
@@ -75,6 +81,7 @@ pub fn apply_cross_file_sanitization(
             }
             if parsed.entry_points.contains(&def.name) {
                 entry_point_defs.push((idx, def.params.clone()));
+                entry_point_names.insert(def.name.clone());
                 continue;
             }
             func_defs.entry(def.name.clone()).or_default().push((
@@ -98,7 +105,6 @@ pub fn apply_cross_file_sanitization(
     // Call sites in test files are not evidence about production inputs: a
     // test calling `run_cmd("ls")` must not prove that the `run_cmd` tool
     // handler only ever receives literals.
-    let scan_root = common_parent(parsed_files);
     let mut call_sites: HashMap<String, Vec<Vec<ArgumentSource>>> = HashMap::new();
     for (path, parsed) in parsed_files.iter() {
         if crate::semantics::is_test_file_in(&scan_root, path) {
@@ -121,6 +127,17 @@ pub fn apply_cross_file_sanitization(
     let mut params_to_downgrade: Vec<(usize, String, String, SinkClass)> = Vec::new();
 
     for (func_name, defs) in &func_defs {
+        // Conservative homonymy guard: when multiple definitions across files
+        // share the same unqualified name (or collide with an entry-point
+        // name), call sites cannot prove which definition receives sanitized
+        // arguments. Refuse to downgrade any of the ambiguous definitions.
+        if defs.len() > 1 || entry_point_names.contains(func_name) {
+            for (file_idx, params, _) in defs {
+                invalidate_params(&mut file_safe_param_sinks, *file_idx, params);
+            }
+            continue;
+        }
+
         let sites = match call_sites.get(func_name) {
             Some(s) if !s.is_empty() => s,
             _ => {

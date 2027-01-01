@@ -115,7 +115,7 @@ impl Pattern {
             Some(rest) => {
                 let dotted = rest.starts_with('.');
                 let body = rest.strip_prefix('.').unwrap_or(rest);
-                let body = normalize_part(body)?;
+                let body = normalize_wildcard_part(body)?;
                 let suffix = if dotted { format!(".{body}") } else { body };
                 Ok(Self::Wildcard { suffix, dotted })
             }
@@ -133,6 +133,19 @@ impl Pattern {
             Self::Exact(name) => host == name,
         }
     }
+}
+
+/// Normalize the body of a wildcard suffix pattern without folding short
+/// numeric suffixes (e.g. `*.169.254`) via legacy `inet_aton` IPv4 parsing.
+fn normalize_wildcard_part(part: &str) -> Result<String, PatternError> {
+    crate::net_policy::normalize_wildcard_body(part).ok_or_else(|| {
+        let name = part.strip_suffix('.').unwrap_or(part);
+        if name.is_empty() || name.split('.').any(str::is_empty) {
+            PatternError::EmptyLabel
+        } else {
+            PatternError::InvalidHost
+        }
+    })
 }
 
 /// Normalize the host part of a pattern, telling an empty label apart from
@@ -236,5 +249,19 @@ mod tests {
         assert!(pattern.matches("example.com"));
         assert!(pattern.matches("evilexample.com"));
         assert!(!pattern.matches("example.org"));
+    }
+
+    #[test]
+    fn dotted_numeric_wildcard_preserves_suffix_without_legacy_ipv4_folding() {
+        let pattern = Pattern::parse("*.169.254").unwrap();
+        assert_eq!(
+            pattern,
+            Pattern::Wildcard {
+                suffix: ".169.254".into(),
+                dotted: true
+            }
+        );
+        assert!(pattern.matches("169.254.169.254"));
+        assert!(domain_matches("169.254.169.254", "*.169.254"));
     }
 }

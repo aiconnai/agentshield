@@ -18,12 +18,19 @@ pub(crate) fn classify_argument(
         return ArgumentSource::Unknown;
     }
 
-    // Check if this is a sanitized variable first
-    let ident = first_arg.split('.').next().unwrap_or(first_arg);
-    let ident = ident.split('[').next().unwrap_or(ident);
-    if let Some(sanitizer) = sanitized_label_for_var(ident, sanitized_vars) {
+    // Check if this is a sanitized variable first. Only pure references to a
+    // sanitized variable (plain identifier, attribute chain / zero-arg method
+    // call, or single literal subscript with no trailing operators) stay
+    // sanitized; compound expressions like `safe[:0] + user_path` or
+    // `safe.strip() + user_path` must stay tainted.
+    if let Some(sanitized_ident) = pure_sanitized_base_ident(first_arg)
+        && let Some(sanitizer) = sanitized_label_for_var(sanitized_ident, sanitized_vars)
+    {
         return ArgumentSource::Sanitized { sanitizer };
     }
+
+    let ident = first_arg.split('.').next().unwrap_or(first_arg);
+    let ident = ident.split('[').next().unwrap_or(ident);
 
     // String literal. Single quote tokens can appear when a regex-level parse
     // sees an incomplete multiline literal; keep those conservative.
@@ -240,6 +247,95 @@ fn matching_close(text: &str) -> Option<usize> {
 
 pub(crate) use crate::parser::common::sanitized_label_for_var;
 
+fn split_leading_ident(text: &str) -> Option<(&str, &str)> {
+    let mut chars = text.char_indices();
+    let (_, first) = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+    let end = chars
+        .find(|&(_, ch)| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .map_or(text.len(), |(idx, _)| idx);
+    Some((&text[..end], &text[end..]))
+}
+
+fn is_pure_subscript_literal(inner: &str) -> bool {
+    let inner = inner.trim();
+    if inner.is_empty() {
+        return false;
+    }
+    if python_string_literal(inner).is_some() {
+        return true;
+    }
+    let digits = inner.strip_prefix('-').unwrap_or(inner);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_pure_literal_arg(piece: &str) -> bool {
+    let trimmed = piece.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let value = keyword_argument(trimmed).map_or(trimmed, |(_, v)| v);
+    if python_string_literal(value).is_some() || matches!(value, "True" | "False" | "None") {
+        return true;
+    }
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    if digits.is_empty() {
+        return false;
+    }
+    let mut saw_dot = false;
+    digits.bytes().all(|b| {
+        if b == b'.' && !saw_dot {
+            saw_dot = true;
+            true
+        } else {
+            b.is_ascii_digit()
+        }
+    })
+}
+
+/// Extract the leading identifier when `expr` is strictly a reference to that
+/// variable (plain name, attribute chain with zero-arg or all-literal method
+/// calls such as `safe.with_suffix(".json")`, or a literal subscript) with no
+/// outer binary operators or non-literal arguments.
+fn pure_sanitized_base_ident(expr: &str) -> Option<&str> {
+    let trimmed = expr.trim();
+    let (base, mut rest) = split_leading_ident(trimmed)?;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Some(base);
+        }
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            let (_, after_attr) = split_leading_ident(after_dot.trim_start())?;
+            let after_attr = after_attr.trim_start();
+            if after_attr.starts_with('(') {
+                let close = matching_close(after_attr)?;
+                let inner = after_attr[1..close].trim();
+                if !inner.is_empty()
+                    && !split_top_level_args(inner)
+                        .into_iter()
+                        .all(is_pure_literal_arg)
+                {
+                    return None;
+                }
+                rest = &after_attr[close + 1..];
+            } else {
+                rest = after_attr;
+            }
+        } else if rest.starts_with('[') {
+            let close = matching_close(rest)?;
+            if !is_pure_subscript_literal(&rest[1..close]) {
+                return None;
+            }
+            rest = &rest[close + 1..];
+        } else {
+            return None;
+        }
+    }
+}
+
 pub(crate) fn loc(file: &Path, line: usize) -> SourceLocation {
     SourceLocation {
         file: file.to_path_buf(),
@@ -312,5 +408,54 @@ mod tests {
         assert_eq!(python_string_literal("\"ls \" user"), None);
         assert_eq!(python_string_literal("\"ls \" \"open"), None);
         assert_eq!(python_string_literal("user"), None);
+    }
+
+    #[test]
+    fn compound_expressions_on_sanitized_vars_remain_tainted() {
+        use super::classify_argument;
+        use crate::ir::ArgumentSource;
+        use std::collections::HashSet;
+
+        let params: HashSet<String> = ["user_path".to_string()].into_iter().collect();
+        let sanitized: HashSet<String> =
+            ["safe".to_string(), "safe::path:validate_path".to_string()]
+                .into_iter()
+                .collect();
+
+        assert!(matches!(
+            classify_argument("safe", &params, &sanitized),
+            ArgumentSource::Sanitized { .. }
+        ));
+        assert!(matches!(
+            classify_argument("safe.as_posix()", &params, &sanitized),
+            ArgumentSource::Sanitized { .. }
+        ));
+        assert!(matches!(
+            classify_argument("safe[0]", &params, &sanitized),
+            ArgumentSource::Sanitized { .. }
+        ));
+        assert!(matches!(
+            classify_argument("safe.with_suffix(\".json\")", &params, &sanitized),
+            ArgumentSource::Sanitized { .. }
+        ));
+        assert!(matches!(
+            classify_argument("safe.encode(\"utf-8\")", &params, &sanitized),
+            ArgumentSource::Sanitized { .. }
+        ));
+
+        for bypass in [
+            "safe[:0] + user_path",
+            "safe.strip() + user_path",
+            "safe.with_suffix(\".json\") + user_path",
+            "safe / user_path",
+            "safe.replace('a', user_path)",
+            "safe[user_path]",
+        ] {
+            let src = classify_argument(bypass, &params, &sanitized);
+            assert!(
+                src.is_tainted(),
+                "compound expression {bypass:?} must remain tainted, got {src:?}"
+            );
+        }
     }
 }

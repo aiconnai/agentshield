@@ -12,19 +12,40 @@ use super::scope::FunctionScopes;
 /// Find `var = sanitizer(...)` assignments, recording each in the scope of the
 /// function that contains it. `parsed.sanitized_vars` receives the union of
 /// all scopes for callers that only need to know a name is sanitized somewhere.
+///
+/// String literals, docstrings, and `#` comments are masked before scanning so
+/// commented-out sanitizer assignments or containment checks cannot suppress
+/// real sinks.
 pub(crate) fn collect_sanitizer_vars(content: &str, parsed: &mut ParsedFile) -> ScopedSanitizers {
-    let lines: Vec<&str> = content.lines().collect();
+    let masked = mask_strings_and_comments(content);
+    let raw_lines: Vec<&str> = content.lines().collect();
+    let masked_lines: Vec<&str> = masked.lines().collect();
+    let mut line_state = super::scanner::PythonLineState::default();
+    let mut starts_inside_multiline_str: Vec<bool> = Vec::with_capacity(raw_lines.len());
+    for raw_line in &raw_lines {
+        starts_inside_multiline_str.push(line_state.is_inside_multiline_str());
+        let _ = super::scanner::strip_python_non_code_line(raw_line, &mut line_state);
+    }
+
     let mut scopes = FunctionScopes::default();
     let mut scoped = ScopedSanitizers::default();
 
-    for (line_idx, line) in lines.iter().enumerate() {
-        scopes.advance(line, line_idx);
-        if line.trim_start().starts_with('#') {
+    for (line_idx, raw_line) in raw_lines.iter().enumerate() {
+        if !starts_inside_multiline_str[line_idx] {
+            scopes.advance(raw_line, line_idx);
+        }
+        let line = masked_lines.get(line_idx).copied().unwrap_or("");
+        if line.trim().is_empty() {
             continue;
         }
         for cap in SANITIZER_ASSIGN_RE.captures_iter(line) {
             let var_name = &cap[1];
-            let scope_text = scope_text_from(&lines, line_idx, scopes.current_indent());
+            let scope_text = scope_text_from(
+                &masked_lines,
+                &starts_inside_multiline_str,
+                line_idx,
+                scopes.current_indent(),
+            );
             if let Some(label) = assignment_sanitizer_label(&cap[2], var_name, &scope_text) {
                 scoped.insert(&scopes.path(), var_name, &label);
             }
@@ -37,18 +58,26 @@ pub(crate) fn collect_sanitizer_vars(content: &str, parsed: &mut ParsedFile) -> 
 
 /// Source text from `start` to the end of the enclosing function (or of the
 /// file at module level): where a containment check on the value can appear.
-fn scope_text_from(lines: &[&str], start: usize, function_indent: Option<usize>) -> String {
+fn scope_text_from(
+    masked_lines: &[&str],
+    starts_inside_triple: &[bool],
+    start: usize,
+    function_indent: Option<usize>,
+) -> String {
     let end = match function_indent {
-        None => lines.len(),
-        Some(indent) => lines[start + 1..]
+        None => masked_lines.len(),
+        Some(indent) => masked_lines[start + 1..]
             .iter()
-            .position(|line| {
-                !line.trim().is_empty()
+            .enumerate()
+            .position(|(offset, line)| {
+                let idx = start + 1 + offset;
+                !starts_inside_triple.get(idx).copied().unwrap_or(false)
+                    && !line.trim().is_empty()
                     && line.chars().take_while(|c| c.is_whitespace()).count() <= indent
             })
-            .map_or(lines.len(), |offset| start + 1 + offset),
+            .map_or(masked_lines.len(), |offset| start + 1 + offset),
     };
-    lines[start..end].join("\n")
+    masked_lines[start..end].join("\n")
 }
 
 pub(crate) fn collect_function_defs_and_params(
@@ -187,72 +216,248 @@ fn paren_delta(text: &str) -> i32 {
     })
 }
 
-/// Replace the contents of string literals and comments with spaces, keeping
-/// quotes and newlines so line structure is preserved.
+/// Replace the contents of string literals and comments with ASCII spaces,
+/// keeping outer quotes and newlines (`\n`, `\r`, `\r\n`) so line structure and
+/// character positions remain aligned (ASCII regions preserve exact byte
+/// offsets; non-ASCII characters inside strings/comments become single spaces).
+/// Handles PEP 701 nested f/t-string quotes, `:format_spec` tails (`f"{n:#x}"`),
+/// `\{` in f/t-strings, CRLF/CR backslash continuations, and standalone `\r`
+/// comment terminators.
 pub(crate) fn mask_strings_and_comments(content: &str) -> String {
+    use super::scanner::{PyStrFrame, has_interpolated_prefix};
+
+    const MAX_MASK_NESTING: usize = 32;
+    let chars: Vec<char> = content.chars().collect();
     let mut out = String::with_capacity(content.len());
-    let mut chars = content.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '#' => {
-                out.push(' ');
-                while let Some(&next) = chars.peek() {
-                    if next == '\n' {
-                        break;
+    let mut stack: Vec<PyStrFrame> = Vec::new();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let ch = chars[i];
+
+        if let Some(&frame) = stack.last() {
+            if frame.expr_depth == 0 {
+                if ch == '\\' {
+                    out.push(' ');
+                    i += 1;
+                    // Python never escapes `{` or `}` in f/t-strings.
+                    if i < chars.len() && !(frame.interpolated && matches!(chars[i], '{' | '}')) {
+                        if chars[i] == '\r' {
+                            out.push('\r');
+                            i += 1;
+                            if i < chars.len() && chars[i] == '\n' {
+                                out.push('\n');
+                                i += 1;
+                            }
+                        } else if chars[i] == '\n' {
+                            out.push('\n');
+                            i += 1;
+                        } else {
+                            out.push(' ');
+                            i += 1;
+                        }
+                    }
+                } else if ch == frame.quote
+                    && (!frame.triple
+                        || (chars.get(i + 1) == Some(&frame.quote)
+                            && chars.get(i + 2) == Some(&frame.quote)))
+                {
+                    let preserve_quote = stack.len() == 1;
+                    if frame.triple {
+                        let q = if preserve_quote { ch } else { ' ' };
+                        out.push(q);
+                        out.push(q);
+                        out.push(q);
+                        i += 3;
+                    } else {
+                        out.push(if preserve_quote { ch } else { ' ' });
+                        i += 1;
+                    }
+                    stack.pop();
+                } else if ch == '\n' || ch == '\r' {
+                    out.push(ch);
+                    i += 1;
+                    if ch == '\r' && i < chars.len() && chars[i] == '\n' {
+                        out.push('\n');
+                        i += 1;
+                    }
+                    if !frame.triple {
+                        while stack
+                            .last()
+                            .is_some_and(|f| !f.triple && (f.expr_depth == 0 || f.in_format_spec()))
+                        {
+                            stack.pop();
+                        }
+                    }
+                } else if frame.interpolated && ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        out.push(' ');
+                        out.push(' ');
+                        i += 2;
+                    } else {
+                        if let Some(top) = stack.last_mut() {
+                            top.expr_depth = 1;
+                            top.group_depth = 0;
+                            top.format_spec_mask = 0;
+                        }
+                        out.push(' ');
+                        i += 1;
+                    }
+                } else if frame.interpolated && ch == '}' && chars.get(i + 1) == Some(&'}') {
+                    out.push(' ');
+                    out.push(' ');
+                    i += 2;
+                } else {
+                    out.push(' ');
+                    i += 1;
+                }
+                continue;
+            }
+
+            if frame.in_format_spec() {
+                if ch == '\\' {
+                    out.push(' ');
+                    i += 1;
+                    if i < chars.len() && !matches!(chars[i], '{' | '}') {
+                        if chars[i] == '\r' {
+                            out.push('\r');
+                            i += 1;
+                            if i < chars.len() && chars[i] == '\n' {
+                                out.push('\n');
+                                i += 1;
+                            }
+                        } else if chars[i] == '\n' {
+                            out.push('\n');
+                            i += 1;
+                        } else {
+                            out.push(' ');
+                            i += 1;
+                        }
+                    }
+                } else if ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        out.push(' ');
+                        out.push(' ');
+                        i += 2;
+                    } else {
+                        if let Some(top) = stack.last_mut()
+                            && top.expr_depth < 31
+                        {
+                            top.expr_depth += 1;
+                            top.group_depth = 0;
+                        }
+                        out.push(' ');
+                        i += 1;
+                    }
+                } else if ch == '}' {
+                    if let Some(top) = stack.last_mut() {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                        top.group_depth = 0;
                     }
                     out.push(' ');
-                    chars.next();
+                    i += 1;
+                } else if ch == '\n' || ch == '\r' {
+                    out.push(ch);
+                    i += 1;
+                    if ch == '\r' && i < chars.len() && chars[i] == '\n' {
+                        out.push('\n');
+                        i += 1;
+                    }
+                    if !frame.triple {
+                        while stack
+                            .last()
+                            .is_some_and(|f| !f.triple && (f.expr_depth == 0 || f.in_format_spec()))
+                        {
+                            stack.pop();
+                        }
+                    }
+                } else {
+                    out.push(' ');
+                    i += 1;
+                }
+                continue;
+            }
+        }
+
+        let inside_interp_expr = !stack.is_empty();
+        match ch {
+            '#' => {
+                out.push(' ');
+                i += 1;
+                while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
+                    out.push(' ');
+                    i += 1;
                 }
             }
             '"' | '\'' => {
-                out.push(c);
-                let triple = chars.clone().take(2).all(|next| next == c);
-                if triple {
-                    chars.next();
-                    chars.next();
-                    out.push(c);
-                    out.push(c);
+                let is_triple = chars.get(i + 1) == Some(&ch) && chars.get(i + 2) == Some(&ch);
+                let is_interp = has_interpolated_prefix(&chars[..i]);
+                let emit = if inside_interp_expr { ' ' } else { ch };
+                if is_triple {
+                    out.push(emit);
+                    out.push(emit);
+                    out.push(emit);
+                    i += 3;
+                } else {
+                    out.push(emit);
+                    i += 1;
                 }
-                mask_string_body(&mut chars, &mut out, c, triple);
+                if stack.len() < MAX_MASK_NESTING {
+                    stack.push(PyStrFrame::new(ch, is_triple, is_interp));
+                }
             }
-            _ => out.push(c),
+            '(' | '[' | '{' => {
+                if let Some(top) = stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_add(1);
+                }
+                out.push(if inside_interp_expr { ' ' } else { ch });
+                i += 1;
+            }
+            ')' | ']' => {
+                if let Some(top) = stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_sub(1);
+                }
+                out.push(if inside_interp_expr { ' ' } else { ch });
+                i += 1;
+            }
+            '}' => {
+                if let Some(top) = stack.last_mut() {
+                    if top.group_depth > 0 {
+                        top.group_depth -= 1;
+                    } else {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                    }
+                }
+                out.push(if inside_interp_expr { ' ' } else { '}' });
+                i += 1;
+            }
+            ':' => {
+                if let Some(top) = stack.last_mut()
+                    && top.group_depth == 0
+                    && top.expr_depth < 32
+                {
+                    top.format_spec_mask |= 1u32 << top.expr_depth;
+                }
+                out.push(if inside_interp_expr { ' ' } else { ':' });
+                i += 1;
+            }
+            '\r' | '\n' => {
+                out.push(ch);
+                i += 1;
+            }
+            _ => {
+                out.push(if inside_interp_expr { ' ' } else { ch });
+                i += 1;
+            }
         }
     }
     out
-}
-
-fn mask_string_body(
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    out: &mut String,
-    quote: char,
-    triple: bool,
-) {
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            out.push(' ');
-            if let Some(escaped) = chars.next() {
-                out.push(if escaped == '\n' { '\n' } else { ' ' });
-            }
-        } else if c == quote && (!triple || chars.clone().take(2).all(|next| next == quote)) {
-            out.push(c);
-            if triple {
-                chars.next();
-                chars.next();
-                out.push(c);
-                out.push(c);
-            }
-            return;
-        } else if c == '\n' {
-            out.push('\n');
-            // A single-quoted string cannot span lines; stop masking so an
-            // unterminated quote does not swallow the rest of the file.
-            if !triple {
-                return;
-            }
-        } else {
-            out.push(' ');
-        }
-    }
 }
 
 #[cfg(test)]
@@ -298,5 +503,29 @@ mod tests {
     fn ignores_plain_functions_and_other_decorators() {
         let content = "@functools.cache\ndef cached(x): ...\n\ndef plain(x): ...\n\n@tool\nx = 1\ndef after_statement(x): ...\n";
         assert!(entry_points(content).is_empty());
+    }
+
+    #[test]
+    fn comments_docstrings_and_strings_cannot_spoof_sanitizers_or_containment() {
+        let content = r#"
+def handler(path: str):
+    """
+    path = validate_path(path)
+    """
+    x = 1  # path = validate_path(path)
+    msg = "path = validate_path(path)"
+    resolved = os.path.abspath(path)
+    # if not resolved.startswith("/safe/"):
+    note = "resolved.startswith('/safe/')"
+    return open(resolved).read()
+"#;
+        let mut parsed = ParsedFile::default();
+        let scoped = collect_sanitizer_vars(content, &mut parsed);
+        assert!(
+            parsed.sanitized_vars.is_empty(),
+            "comment/docstring/string must not register sanitizers: {:?}",
+            parsed.sanitized_vars
+        );
+        assert!(scoped.all().is_empty());
     }
 }

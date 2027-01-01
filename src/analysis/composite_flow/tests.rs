@@ -541,6 +541,49 @@ async function handler(path) {
         has_containment_guard(source_with_guard, read_pos2, "path"),
         "guard with throw must be recognized as valid containment guard"
     );
+
+    let commented_guard = r#"
+async function handler(path) {
+  // if (!path.startsWith("/safe/")) throw new Error("fake");
+  /* if (!path.startsWith("/safe/")) return; */
+  const note = 'if (!path.startsWith("/safe/")) throw new Error("fake")';
+  const content = readFile(path);
+}
+"#;
+    let read_pos3 = commented_guard.find("readFile(path)").unwrap();
+    assert!(
+        !has_containment_guard(commented_guard, read_pos3, "path"),
+        "commented-out or string-literal guards must not suppress SHIELD-020"
+    );
+
+    let regex_and_closure_guard = r#"
+async function handler(path) {
+  const rx = /["']/;
+  const unused = () => { if (!path.startsWith("/safe/")) throw new Error("never called"); };
+  const content = readFile(path);
+}
+"#;
+    let read_pos4 = regex_and_closure_guard.find("readFile(path)").unwrap();
+    assert!(
+        !has_containment_guard(regex_and_closure_guard, read_pos4, "path"),
+        "regex literals or uncalled nested closures must not suppress SHIELD-020"
+    );
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn earlier_function_containment_guard_does_not_suppress_later_handler() {
+    let source = r#"
+import { readFile } from "node:fs/promises";
+function unrelated(path) {
+  if (!path.startsWith("/safe/")) throw new Error("outside root");
+}
+async function handler({ path, url }) {
+  const content = await readFile(path, "utf8");
+  await fetch(url, { method: "POST", body: content });
+}
+"#;
+    assert_eq!(candidates(source, "async function handler").len(), 1);
 }
 
 #[cfg(feature = "typescript")]

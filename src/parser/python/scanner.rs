@@ -17,15 +17,20 @@ use super::imports::PythonImports;
 use super::patterns::*;
 use super::scope::FunctionScopes;
 
-fn has_f_prefix(before: &[char]) -> bool {
+const MAX_PY_STR_NESTING: usize = 32;
+
+pub(crate) fn has_interpolated_prefix(before: &[char]) -> bool {
     let mut prefix_count = 0usize;
-    let mut saw_f = false;
+    let mut saw_interp = false;
     let mut idx = before.len();
     while idx > 0 && prefix_count < 2 {
         let ch = before[idx - 1];
-        if matches!(ch, 'r' | 'R' | 'u' | 'U' | 'b' | 'B' | 'f' | 'F') {
-            if matches!(ch, 'f' | 'F') {
-                saw_f = true;
+        if matches!(
+            ch,
+            'r' | 'R' | 'u' | 'U' | 'b' | 'B' | 'f' | 'F' | 't' | 'T'
+        ) {
+            if matches!(ch, 'f' | 'F' | 't' | 'T') {
+                saw_interp = true;
             }
             prefix_count += 1;
             idx -= 1;
@@ -37,74 +42,295 @@ fn has_f_prefix(before: &[char]) -> bool {
         return false;
     }
     let valid_boundary = idx == 0 || (!before[idx - 1].is_alphanumeric() && before[idx - 1] != '_');
-    valid_boundary && saw_f
+    valid_boundary && saw_interp
 }
 
-/// Strip Python non-executable text (non-f-string docstrings/multiline literals
-/// and inline `#` comments outside string literals) while preserving line and
-/// column positions of real code and keeping triple-quoted `f"""..."""` content
-/// inspectable against f-string execution bypasses.
-pub(crate) fn strip_python_non_code_line(line: &str, state: &mut Option<(char, bool)>) -> String {
+pub(crate) fn has_interpolated_prefix_str(before: &str) -> bool {
+    let bytes = before.as_bytes();
+    let mut prefix_count = 0usize;
+    let mut saw_interp = false;
+    let mut idx = bytes.len();
+    while idx > 0 && prefix_count < 2 {
+        let b = bytes[idx - 1];
+        if matches!(
+            b,
+            b'r' | b'R' | b'u' | b'U' | b'b' | b'B' | b'f' | b'F' | b't' | b'T'
+        ) {
+            if matches!(b, b'f' | b'F' | b't' | b'T') {
+                saw_interp = true;
+            }
+            prefix_count += 1;
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    if prefix_count == 0 || !saw_interp {
+        return false;
+    }
+    if idx == 0 {
+        return true;
+    }
+    !before[..idx]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+}
+
+/// Normalize Python universal newlines (`\r\n` and standalone `\r` per PEP 278)
+/// to `\n` so line-based scanner/def passes split lines identically to Python.
+pub(crate) fn normalize_python_newlines(content: &str) -> std::borrow::Cow<'_, str> {
+    if !content.contains('\r') {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut chars = content.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PyStrFrame {
+    pub(crate) quote: char,
+    pub(crate) triple: bool,
+    pub(crate) interpolated: bool,
+    pub(crate) expr_depth: usize,
+    pub(crate) group_depth: usize,
+    pub(crate) format_spec_mask: u32,
+}
+
+impl PyStrFrame {
+    pub(crate) fn new(quote: char, triple: bool, interpolated: bool) -> Self {
+        Self {
+            quote,
+            triple,
+            interpolated,
+            expr_depth: 0,
+            group_depth: 0,
+            format_spec_mask: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn in_format_spec(&self) -> bool {
+        self.expr_depth > 0
+            && self.expr_depth < 32
+            && (self.format_spec_mask & (1u32 << self.expr_depth)) != 0
+    }
+}
+
+/// Multiline lexical state carried across Python lines when stripping
+/// non-executable text (triple-quoted strings, PEP 701 nested f/t-string
+/// expressions and `:format_spec` tails, and backslash-continued quotes).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct PythonLineState {
+    pub(crate) stack: Vec<PyStrFrame>,
+}
+
+impl PythonLineState {
+    pub(crate) fn is_inside_multiline_str(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    /// Unwind non-triple string frames at an unescaped end-of-line so malformed
+    /// or unterminated single-line quotes or format specs cannot swallow the
+    /// remainder of the file. Multiline `{...}` expressions inside f/t-strings
+    /// (`expr_depth > 0 && !in_format_spec()`) remain open per PEP 701.
+    pub(crate) fn unwind_single_line_at_eol(&mut self, escaped: bool) {
+        if !escaped {
+            while self
+                .stack
+                .last()
+                .is_some_and(|f| !f.triple && (f.expr_depth == 0 || f.in_format_spec()))
+            {
+                self.stack.pop();
+            }
+        }
+    }
+}
+
+/// Strip Python non-executable text (non-interpolated docstrings/multiline
+/// literals and inline `#` comments outside string literals) while preserving
+/// line and column positions of real code, handling backslash line-continuations
+/// (`'a\\\n"""'`), `\{` literal backslashes before `{` in f/t-strings, format
+/// specs containing `#` or quotes (`f"{addr:#x}"`, `f"{dt:%d %b '%y}"`), PEP 701
+/// nested quotes inside f/t-string `{...}` expressions (`f"{""""""}"`,
+/// `f"{"#"}"`), and keeping `f"""..."""` / `t"""..."""` content inspectable.
+pub(crate) fn strip_python_non_code_line(line: &str, state: &mut PythonLineState) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
     let mut i = 0usize;
     let mut escaped = false;
-    let mut inline_quote: Option<char> = None;
 
     while i < chars.len() {
-        if let Some((tq, is_f)) = *state {
-            let ch = chars[i];
-            if escaped {
-                escaped = false;
-                out.push(if is_f { ch } else { ' ' });
-                i += 1;
-            } else if ch == '\\' {
-                escaped = true;
-                out.push(if is_f { ch } else { ' ' });
-                i += 1;
-            } else if ch == tq && chars.get(i + 1) == Some(&tq) && chars.get(i + 2) == Some(&tq) {
-                out.push(tq);
-                out.push(tq);
-                out.push(tq);
-                *state = None;
-                i += 3;
-            } else {
-                out.push(if is_f { ch } else { ' ' });
-                i += 1;
-            }
-            continue;
-        }
-
         let ch = chars[i];
-        if let Some(q) = inline_quote {
-            out.push(ch);
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                inline_quote = None;
+
+        if let Some(&frame) = state.stack.last() {
+            if frame.expr_depth == 0 {
+                let mask_body = frame.triple && !frame.interpolated;
+                if escaped {
+                    escaped = false;
+                    out.push(if mask_body { ' ' } else { ch });
+                    i += 1;
+                } else if ch == '\\' {
+                    // Python never escapes `{` or `}` in f/t-strings: `\{` is a
+                    // literal backslash immediately followed by an expression.
+                    if !(frame.interpolated && matches!(chars.get(i + 1), Some(&'{' | &'}'))) {
+                        escaped = true;
+                    }
+                    out.push(if mask_body { ' ' } else { ch });
+                    i += 1;
+                } else if ch == frame.quote
+                    && (!frame.triple
+                        || (chars.get(i + 1) == Some(&frame.quote)
+                            && chars.get(i + 2) == Some(&frame.quote)))
+                {
+                    if frame.triple {
+                        out.push(ch);
+                        out.push(ch);
+                        out.push(ch);
+                        i += 3;
+                    } else {
+                        out.push(ch);
+                        i += 1;
+                    }
+                    state.stack.pop();
+                } else if frame.interpolated && ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        out.push('{');
+                        out.push('{');
+                        i += 2;
+                    } else {
+                        if let Some(top) = state.stack.last_mut() {
+                            top.expr_depth = 1;
+                            top.group_depth = 0;
+                            top.format_spec_mask = 0;
+                        }
+                        out.push('{');
+                        i += 1;
+                    }
+                } else if frame.interpolated && ch == '}' && chars.get(i + 1) == Some(&'}') {
+                    out.push('}');
+                    out.push('}');
+                    i += 2;
+                } else {
+                    out.push(if mask_body { ' ' } else { ch });
+                    i += 1;
+                }
+                continue;
             }
-            i += 1;
-            continue;
+
+            if frame.in_format_spec() {
+                if escaped {
+                    escaped = false;
+                    out.push(ch);
+                    i += 1;
+                } else if ch == '\\' {
+                    if !matches!(chars.get(i + 1), Some(&'{' | &'}')) {
+                        escaped = true;
+                    }
+                    out.push(ch);
+                    i += 1;
+                } else if ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        out.push('{');
+                        out.push('{');
+                        i += 2;
+                    } else {
+                        if let Some(top) = state.stack.last_mut()
+                            && top.expr_depth < 31
+                        {
+                            top.expr_depth += 1;
+                            top.group_depth = 0;
+                        }
+                        out.push('{');
+                        i += 1;
+                    }
+                } else if ch == '}' {
+                    if let Some(top) = state.stack.last_mut() {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                        top.group_depth = 0;
+                    }
+                    out.push('}');
+                    i += 1;
+                } else {
+                    // Format specs treat `#` and quotes as formatting text, not
+                    // comments or string delimiters.
+                    out.push(ch);
+                    i += 1;
+                }
+                continue;
+            }
         }
 
+        // Top-level code OR inside an interpolated `{...}` expression
         match ch {
             '#' => break,
             '"' | '\'' => {
                 let is_triple = chars.get(i + 1) == Some(&ch) && chars.get(i + 2) == Some(&ch);
+                let is_interp = has_interpolated_prefix(&chars[..i]);
                 if is_triple {
-                    let is_f = has_f_prefix(&chars[..i]);
                     out.push(ch);
                     out.push(ch);
                     out.push(ch);
-                    *state = Some((ch, is_f));
                     i += 3;
                 } else {
                     out.push(ch);
-                    inline_quote = Some(ch);
                     i += 1;
                 }
+                if state.stack.len() < MAX_PY_STR_NESTING {
+                    state.stack.push(PyStrFrame::new(ch, is_triple, is_interp));
+                }
+            }
+            '(' | '[' | '{' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_add(1);
+                }
+                out.push(ch);
+                i += 1;
+            }
+            ')' | ']' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_sub(1);
+                }
+                out.push(ch);
+                i += 1;
+            }
+            '}' => {
+                if let Some(top) = state.stack.last_mut() {
+                    if top.group_depth > 0 {
+                        top.group_depth -= 1;
+                    } else {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                    }
+                }
+                out.push('}');
+                i += 1;
+            }
+            ':' => {
+                if let Some(top) = state.stack.last_mut()
+                    && top.group_depth == 0
+                    && top.expr_depth < 32
+                {
+                    top.format_spec_mask |= 1u32 << top.expr_depth;
+                }
+                out.push(':');
+                i += 1;
             }
             _ => {
                 out.push(ch);
@@ -113,6 +339,7 @@ pub(crate) fn strip_python_non_code_line(line: &str, state: &mut Option<(char, b
         }
     }
 
+    state.unwind_single_line_at_eol(escaped);
     out
 }
 
@@ -484,12 +711,12 @@ pub(crate) fn scan_python_source(
     parsed: &mut ParsedFile,
 ) {
     let raw_lines: Vec<&str> = content.lines().collect();
-    let mut triple_state: Option<(char, bool)> = None;
+    let mut line_state = PythonLineState::default();
     let mut masked_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
-    let mut starts_inside_non_f_docstring: Vec<bool> = Vec::with_capacity(raw_lines.len());
+    let mut starts_inside_multiline_str: Vec<bool> = Vec::with_capacity(raw_lines.len());
     for raw_line in &raw_lines {
-        starts_inside_non_f_docstring.push(matches!(triple_state, Some((_, false))));
-        masked_lines.push(strip_python_non_code_line(raw_line, &mut triple_state));
+        starts_inside_multiline_str.push(line_state.is_inside_multiline_str());
+        masked_lines.push(strip_python_non_code_line(raw_line, &mut line_state));
     }
     let masked_refs: Vec<&str> = masked_lines.iter().map(String::as_str).collect();
 
@@ -505,7 +732,7 @@ pub(crate) fn scan_python_source(
         let line = masked_refs[line_idx];
         let trimmed = line.trim();
 
-        if !starts_inside_non_f_docstring[line_idx] {
+        if !starts_inside_multiline_str[line_idx] {
             scopes.advance(raw_line, line_idx);
         }
         let scope_path = scopes.path();

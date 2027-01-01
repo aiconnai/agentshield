@@ -20,7 +20,7 @@ use defs::{
     collect_entry_points, collect_function_defs_and_params, collect_http_client_vars,
     collect_sanitizer_vars,
 };
-use scanner::scan_python_source;
+use scanner::{normalize_python_newlines, scan_python_source};
 
 impl LanguageParser for PythonParser {
     fn language(&self) -> Language {
@@ -28,6 +28,8 @@ impl LanguageParser for PythonParser {
     }
 
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile> {
+        let normalized = normalize_python_newlines(content);
+        let content = normalized.as_ref();
         let mut parsed = ParsedFile::default();
         let file_path = PathBuf::from(path);
 
@@ -362,6 +364,34 @@ def handler(raw_path: str):
 "#;
         let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
         assert!(parsed.sanitized_vars.contains("safe_path"));
+    }
+
+    #[test]
+    fn multiline_fstring_keeps_function_scope_aligned_with_sanitizers() {
+        let code = "def handler(path):\n    q = f\"\"\"\nSELECT {path}\n\"\"\"\n    safe = validate_path(path)\n    return open(safe).read()\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        assert_eq!(parsed.file_operations.len(), 1);
+        assert!(
+            matches!(
+                &parsed.file_operations[0].path_arg,
+                ArgumentSource::Sanitized { .. }
+            ),
+            "safe must stay Sanitized after unindented multiline f-string: {:?}",
+            parsed.file_operations[0].path_arg
+        );
+    }
+
+    #[test]
+    fn backslash_continued_string_with_triple_quotes_cannot_hide_following_sinks() {
+        let code =
+            "def handler(cmd):\n    x = 'a\\\n\"\"\"'\n    subprocess.run(cmd, shell=True)\n";
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "sinks after backslash-continued string containing triple quotes must still be detected"
+        );
+        assert!(parsed.commands[0].command_arg.is_tainted());
     }
 
     #[test]
@@ -965,5 +995,202 @@ def f():
             command_arg_of("subprocess.run([\"git\", user])"),
             ArgumentSource::Unknown
         ));
+    }
+
+    #[test]
+    fn pep701_fstrings_tstrings_standalone_cr_and_crlf_continuations_cannot_hide_sinks() {
+        // 1. Python 3.12+ nested triple quotes inside f-string expression
+        let pep701_triple =
+            "def f(cmd):\n    x = f\"{\"\"\"\"\"\"}\"\n    subprocess.run(cmd, shell=True)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("pep701_triple.py"), pep701_triple)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "f\"{{\"\"\"\"\"\"}}\" must not open a fake docstring"
+        );
+
+        // 2. Python 3.12+ `#` inside nested quote inside f-string expression
+        let pep701_hash = "def f(cmd):\n    x = f\"{\"#\"}\"; subprocess.run(cmd, shell=True)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("pep701_hash.py"), pep701_hash)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "f\"{{\"#\"}}\" must not comment out trailing sink"
+        );
+
+        // 3. Python 3.14+ t-string triple-quoted interpolation
+        let tstring = "import os\ndef f(cmd):\n    t\"\"\"{os.system(cmd)}\"\"\"\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("tstring.py"), tstring)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "t\"\"\"{{os.system(cmd)}}\"\"\" must remain inspectable"
+        );
+
+        // 4. Standalone CR (\r) line terminator after `#` comment
+        let standalone_cr = "def f(cmd):\r    # comment\r    subprocess.run(cmd, shell=True)\r";
+        let parsed = PythonParser
+            .parse_file(Path::new("cr.py"), standalone_cr)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "standalone CR after comment must split line"
+        );
+
+        // 5. CRLF backslash line continuation in mask_strings_and_comments
+        let crlf_cont = "x = 'a\\\r\n\"\"\"'\r\n@mcp.tool()\r\ndef run(cmd):\r\n    subprocess.run(cmd, shell=True)\r\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("crlf.py"), crlf_cont)
+            .unwrap();
+        assert!(
+            parsed.entry_points.contains("run"),
+            "CRLF continuation must not hide @mcp.tool()"
+        );
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "CRLF continuation must not hide sink"
+        );
+
+        // Also check raw mask_strings_and_comments directly on CRLF bytes (preserving exact length)
+        let masked = defs::mask_strings_and_comments(crlf_cont);
+        assert_eq!(masked.len(), crlf_cont.len());
+        assert!(masked.contains("@mcp.tool()"));
+    }
+
+    #[test]
+    fn fstring_format_specs_escaped_braces_and_nested_calls_stay_synchronized() {
+        // R3-1: `#` and quotes inside `:format_spec` must not act as comments/strings
+        let format_spec_file = "\
+@mcp.tool()
+def dump(addr: int, title: str, dt):
+    a = f\"{addr:#x}\"; subprocess.run(title, shell=True)
+    b = f\"{addr:#06x}\"
+    c = f\"{title:#^60}\"
+    d = f\"{dt:%d %b '%y}\"
+    e = f\"{addr:{8:#x}}\"
+    g = f\"{ {'a': '#'} }\"
+    return a, b, c, d, e, g
+
+@mcp.tool()
+def run(cmd: str):
+    return subprocess.run(cmd, shell=True)
+
+def safe_reader(user_path: str):
+    safe = validate_path(user_path)
+    return open(safe)
+";
+        let parsed = PythonParser
+            .parse_file(Path::new("fmt_spec.py"), format_spec_file)
+            .unwrap();
+        assert!(
+            parsed.entry_points.contains("dump") && parsed.entry_points.contains("run"),
+            "format spec `#` or quote must not mask subsequent @mcp.tool() entry points: {:?}",
+            parsed.entry_points
+        );
+        assert_eq!(
+            parsed.commands.len(),
+            2,
+            "both inline sink after `f\"{{addr:#x}}\"` and subsequent function sink must be detected"
+        );
+        assert_eq!(parsed.file_operations.len(), 1);
+        assert!(
+            matches!(
+                parsed.file_operations[0].path_arg,
+                ArgumentSource::Sanitized { .. }
+            ),
+            "sanitizer after format-spec function must still be collected, got {:?}",
+            parsed.file_operations[0].path_arg
+        );
+
+        // R3-2a: `\{` in raw/normal f-strings does not escape `{`
+        let raw_brace_hash =
+            "def f(cmd):\n    x = rf\"\\{\"#\"}\"; subprocess.run(cmd, shell=True)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("raw_brace_hash.py"), raw_brace_hash)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "rf\"\\{{\"#\"}}\" must not hide trailing sink"
+        );
+
+        let raw_brace_triple =
+            "def f(cmd):\n    x = rf\"\\{\"\"\"\"\"\"}\"\n    subprocess.run(cmd, shell=True)\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("raw_brace_triple.py"), raw_brace_triple)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "rf\"\\{{\"\"\"\"\"\"}}\" must not open fake docstring"
+        );
+
+        // R3-2b: nested call after PEP 701 f-string inside call arguments (`calls.rs::code_parens`)
+        let nested_in_call = "import os\ndef f(cmd):\n    print(f\"{\"#\"}\", os.system(cmd))\n";
+        let parsed = PythonParser
+            .parse_file(Path::new("nested_call.py"), nested_in_call)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "os.system(cmd) after PEP 701 f-string inside print(...) must be detected"
+        );
+    }
+
+    #[test]
+    fn fstring_sign_aware_alignment_and_walrus_stay_synchronized() {
+        // R4-1: `:=` at top-level of an f-string field is the sign-aware
+        // alignment format spec (`f"{n:=#10x}"`), NOT a walrus operator.
+        let triple_sign_align = "\
+def report(n: int, cmd: str):
+    text = f\"\"\"
+addr: {n:=#10x}
+\"\"\"
+    subprocess.run(cmd, shell=True)
+";
+        let parsed = PythonParser
+            .parse_file(Path::new("triple_align.py"), triple_sign_align)
+            .unwrap();
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "triple-quoted f-string with `{{n:=#10x}}` must not desync into a fake docstring"
+        );
+
+        let inline_sign_align_and_walrus = "\
+@mcp.tool()
+def fmt(n: int, a: list, w: int, titulo: str, cmd: str):
+    s1 = f\"{n:=#10x}\"; subprocess.run(cmd, shell=True)
+    s2 = f\"{(x := 1)}\"
+    s3 = f\"{titulo:=^{w}}\"
+    s4 = f\"{a[1:2]}\"
+    s5 = f\"{n=:#x}\"
+    return s1, s2, s3, s4, s5
+
+@mcp.tool()
+def run(cmd: str):
+    return subprocess.run(cmd, shell=True)
+";
+        let parsed = PythonParser
+            .parse_file(Path::new("inline_align.py"), inline_sign_align_and_walrus)
+            .unwrap();
+        assert!(
+            parsed.entry_points.contains("fmt") && parsed.entry_points.contains("run"),
+            "inline `{{n:=#10x}}` and `{{(x := 1)}}` must not mask subsequent @mcp.tool(): {:?}",
+            parsed.entry_points
+        );
+        assert_eq!(
+            parsed.commands.len(),
+            2,
+            "both inline sink after `{{n:=#10x}}` and subsequent function sink must be detected"
+        );
     }
 }

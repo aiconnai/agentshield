@@ -768,7 +768,7 @@
         "src/runtime/mcp_proxy.rs#decide",
         "src/runtime/mcp_proxy.rs#decide_batch",
         "src/runtime/mcp_proxy.rs#tool_call_to_event",
-        "src/runtime/mcp_proxy.rs#first_metadata_string"
+        "src/runtime/guard.rs#find_metadata_in_value"
       ],
       "expected": "O proxy avalia todos os membros antes de decidir sobre o lote. Um lote vazio, um membro inválido ou qualquer bloqueio (incluindo SSRF aninhado em arguments) impedem atomicamente o envio de todo o lote.",
       "tests": [

@@ -365,9 +365,57 @@ _METADATA_V4 = frozenset(
 )
 _METADATA_V6 = ipaddress.IPv6Address("fd00:ec2::254")
 _NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
-_TOKEN_SPLIT_RE = re.compile(r"[\s\"'`<>(){},;=&?]+")
-_AUTHORITY_STOP_RE = re.compile(r"[\s\"'`<>(){},;=&?/#]")
-_SCHEME_PREFIX_RE = re.compile(r"(?i)^[a-z][a-z0-9+.-]{0,31}:/+")
+_TOKEN_SPLIT_RE = re.compile(r"[\s\x00-\x1f\x7f\"'`<>(){},;=&?|\\]+")
+_AUTHORITY_STOP_RE = re.compile(r"[\s\x00-\x1f\x7f\"'`<>(){},;&?|/\\#]")
+_SCHEME_PREFIX_RE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]{0,31}:[/\\]+|https?:[/\\]*)")
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+_UTS46_HOST_TABLE = str.maketrans(
+    {
+        "\u3002": ".",  # IDEOGRAPHIC FULL STOP
+        "\uff0e": ".",  # FULLWIDTH FULL STOP
+        "\uff61": ".",  # HALFWIDTH IDEOGRAPHIC FULL STOP
+        "\u00ad": "",   # SOFT HYPHEN
+        "\u034f": "",   # COMBINING GRAPHEME JOINER
+        "\u061c": "",   # ARABIC LETTER MARK
+        "\u115f": "",   # HANGUL CHOSEONG FILLER
+        "\u1160": "",   # HANGUL JUNGSEONG FILLER
+        "\u17b4": "",   # KHMER VOWEL INHERENT AQ
+        "\u17b5": "",   # KHMER VOWEL INHERENT AA
+        "\u180b": "",
+        "\u180c": "",
+        "\u180d": "",
+        "\u180e": "",
+        "\u180f": "",   # MONGOLIAN FREE VARIATION SELECTOR FOUR
+        "\u200b": "",   # ZERO WIDTH SPACE
+        "\u200c": "",   # ZERO WIDTH NON-JOINER
+        "\u200d": "",   # ZERO WIDTH JOINER
+        "\u2060": "",   # WORD JOINER
+        "\u2061": "",
+        "\u2062": "",
+        "\u2063": "",
+        "\u2064": "",
+        "\u206a": "",
+        "\u206b": "",
+        "\u206c": "",
+        "\u206d": "",
+        "\u206e": "",
+        "\u206f": "",
+        "\u3164": "",
+        "\ufeff": "",   # BOM / ZWNBSP
+        "\uffa0": "",
+        **{chr(cp): "" for cp in range(0xFE00, 0xFE10)},
+        **{chr(cp): "" for cp in range(0x1BCA0, 0x1BCA4)},
+        **{chr(cp): "" for cp in range(0xE0100, 0xE01F0)},
+    }
+)
+
+
+def _normalize_host_unicode(text: str) -> str:
+    """Normalize IDNA/UTS #46 dot equivalents, ignorable chars, and NFKC forms."""
+    return unicodedata.normalize("NFKC", text.translate(_UTS46_HOST_TABLE))
 _MAX_JSON_STRING_BYTES = 1_048_576
 _MAX_JSON_DECODE_DEPTH = 8
 
@@ -433,9 +481,66 @@ SECRET_PATTERNS = [
 _MAX_TRAVERSAL_DEPTH = 64
 
 
+def _parse_ipv4_part(part: str) -> Optional[int]:
+    if not part:
+        return None
+    if part.startswith(("0x", "0X")):
+        hex_digits = part[2:]
+        if not hex_digits or not all(ch in "0123456789abcdefABCDEF" for ch in hex_digits):
+            return None
+        sig = hex_digits.lstrip("0")
+        if not sig:
+            return 0
+        if len(sig) > 8:
+            return None
+        return int(sig, 16)
+    if len(part) > 1 and part.startswith("0"):
+        if not all("0" <= ch <= "7" for ch in part):
+            return None
+        sig = part.lstrip("0")
+        if not sig:
+            return 0
+        if len(sig) > 11:
+            return None
+        return int(sig, 8)
+    if len(part) > 10 or not part.isascii() or not part.isdigit():
+        return None
+    return int(part, 10)
+
+
+def _parse_legacy_ipv4(host: str) -> Optional[ipaddress.IPv4Address]:
+    """Parse WHATWG / inet_aton IPv4 spellings (decimal, hex, octal, short dotted)."""
+    trimmed = host.strip()
+    if not trimmed or trimmed.startswith("[") or ":" in trimmed or "%" in trimmed:
+        return None
+    without_dot = trimmed[:-1] if trimmed.endswith(".") else trimmed
+    if not without_dot or without_dot.endswith("."):
+        return None
+    parts = without_dot.split(".", 4)
+    if len(parts) > 4:
+        return None
+    nums: List[int] = []
+    for part in parts:
+        val = _parse_ipv4_part(part)
+        if val is None:
+            return None
+        nums.append(val)
+    last_limit = 1 << (8 * (5 - len(nums)))
+    if nums[-1] >= last_limit:
+        return None
+    ipv4 = nums[-1]
+    for idx, num in enumerate(nums[:-1]):
+        if num > 255:
+            return None
+        ipv4 |= num << (24 - 8 * idx)
+    return ipaddress.IPv4Address(ipv4)
+
+
 def _parse_ip_candidates(host: str) -> List[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Parse an IP literal into every effective address it resolves to (matching src/net_policy.rs)."""
-    cleaned = unicodedata.normalize("NFKC", host.strip()).rstrip(".")
+    cleaned = _normalize_host_unicode(host.strip())
+    if cleaned.endswith(".") and not cleaned.endswith(".."):
+        cleaned = cleaned[:-1]
     if cleaned.startswith("[") and cleaned.endswith("]"):
         cleaned = cleaned[1:-1]
     # Strip IPv6 zone identifier (raw %eth0 or percent-encoded %25eth0)
@@ -444,7 +549,8 @@ def _parse_ip_candidates(host: str) -> List[ipaddress.IPv4Address | ipaddress.IP
     try:
         ip = ipaddress.ip_address(cleaned)
     except ValueError:
-        return []
+        legacy = _parse_legacy_ipv4(cleaned)
+        return [legacy] if legacy is not None else []
 
     if isinstance(ip, ipaddress.IPv4Address):
         return [ip]
@@ -466,15 +572,21 @@ def _parse_ip_candidates(host: str) -> List[ipaddress.IPv4Address | ipaddress.IP
     return candidates
 
 
+def _strip_scheme_prefix(trimmed: str) -> Tuple[str, bool]:
+    if trimmed.startswith(("//", "\\\\")):
+        return trimmed.lstrip("/\\"), True
+    replaced = _SCHEME_PREFIX_RE.sub("", trimmed, count=1)
+    if replaced != trimmed:
+        return replaced, True
+    return trimmed, False
+
+
 def _extract_host_from_token(token: str) -> Optional[str]:
-    trimmed = unicodedata.normalize("NFKC", token.strip())
+    trimmed = _normalize_host_unicode(token.strip())
     if not trimmed:
         return None
-    if trimmed.startswith("//"):
-        trimmed = trimmed.lstrip("/")
-    else:
-        trimmed = _SCHEME_PREFIX_RE.sub("", trimmed, count=1)
-    authority = re.split(r"[/?#]", trimmed, maxsplit=1)[0]
+    trimmed, _ = _strip_scheme_prefix(trimmed)
+    authority = re.split(r"[/\\?#]", trimmed, maxsplit=1)[0]
     if "@" in authority:
         authority = authority.rsplit("@", 1)[1]
     if not authority:
@@ -544,7 +656,7 @@ def _compiled_metadata_tables() -> Tuple[
 
 
 def _is_metadata_host(host: str) -> bool:
-    normalized = unicodedata.normalize("NFKC", host.strip()).lower().rstrip(".")
+    normalized = _normalize_host_unicode(host.strip()).lower().rstrip(".")
     if not normalized:
         return False
 
@@ -563,7 +675,7 @@ def _is_metadata_host(host: str) -> bool:
 
 
 def _match_boundary_endpoint(text: str) -> Optional[str]:
-    lowered = unicodedata.normalize("NFKC", text).lower()
+    lowered = _normalize_host_unicode(text).lower()
     _, _, _, patterns = _compiled_metadata_tables()
     for ep, pat in patterns:
         if pat.search(lowered):
@@ -572,18 +684,21 @@ def _match_boundary_endpoint(text: str) -> Optional[str]:
 
 
 def _iter_embedded_authorities(text: str) -> List[str]:
-    """Linear-time O(N) extraction of authority substrings after every ':/' or '//'."""
+    """Linear-time O(N) extraction of authority substrings after URL markers."""
     authorities: List[str] = []
+    # ASCII-only case folding preserves exact character offsets even for
+    # multi-codepoint Unicode lowercases such as Turkish U+0130 ('İ').
+    lowered = text.translate(_ASCII_LOWER_TABLE)
     n = len(text)
     seen_starts: Set[int] = set()
-    for marker in (":/", "//"):
+    for marker in (":/", ":\\", "//", "http:", "https:"):
         pos = 0
         while pos < n:
-            idx = text.find(marker, pos)
+            idx = lowered.find(marker, pos)
             if idx == -1:
                 break
-            start = idx + 1 if marker == ":/" else idx + 2
-            while start < n and text[start] == "/":
+            start = idx + len(marker)
+            while start < n and text[start] in "/\\":
                 start += 1
             pos = start if start > idx else idx + len(marker)
             if start >= n or start in seen_starts:
@@ -597,7 +712,12 @@ def _iter_embedded_authorities(text: str) -> List[str]:
     return authorities
 
 
-def _match_metadata_in_text(text: str) -> Optional[str]:
+def _is_bare_decimal_integer(host: str) -> bool:
+    stripped = host[:-1] if host.endswith(".") else host
+    return bool(stripped) and not stripped.startswith("0") and stripped.isascii() and stripped.isdigit()
+
+
+def _match_metadata_variants(text: str) -> Optional[str]:
     variants = [text]
     decoded = unquote(text)
     if decoded != text:
@@ -617,9 +737,24 @@ def _match_metadata_in_text(text: str) -> Optional[str]:
         for token in _TOKEN_SPLIT_RE.split(candidate):
             if not token:
                 continue
+            _, had_scheme = _strip_scheme_prefix(_normalize_host_unicode(token.strip()))
             host = _extract_host_from_token(token)
-            if host and _is_metadata_host(host):
+            if not host:
+                continue
+            if not had_scheme and token == host and _is_bare_decimal_integer(host):
+                continue
+            if _is_metadata_host(host):
                 return host
+    return None
+
+
+def _match_metadata_in_text(text: str) -> Optional[str]:
+    hit = _match_metadata_variants(text)
+    if hit is not None:
+        return hit
+    if "\t" in text or "\r" in text or "\n" in text:
+        stripped = text.replace("\t", "").replace("\r", "").replace("\n", "")
+        return _match_metadata_variants(stripped)
     return None
 
 

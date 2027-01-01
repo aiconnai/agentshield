@@ -491,3 +491,65 @@ fn suppress_validates_workspace_independently_of_policy_location() {
         assert!(scan()["findings"].as_array().unwrap().is_empty());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn init_refuses_dangling_symlink_and_force_replaces_without_following() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let outside_target = temp.path().join("outside-target.toml");
+    let link_path = workspace.join(".agentshield.toml");
+    symlink(&outside_target, &link_path).unwrap();
+
+    // Without --force, dangling symlink must be treated as existing and not followed.
+    let refused = run(&workspace, &["init"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "init must refuse dangling symlink without --force, stderr: {}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        !outside_target.exists(),
+        "init must never create the target of a dangling symlink"
+    );
+
+    // With --force, init atomically replaces the symlink itself with a regular file
+    // without touching the external target.
+    let forced = run(&workspace, &["init", "--force"]);
+    assert_eq!(
+        forced.status.code(),
+        Some(0),
+        "init --force should replace symlink cleanly, stderr: {}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+    assert!(
+        !outside_target.exists(),
+        "init --force must not follow symlink to external target"
+    );
+    let meta = std::fs::symlink_metadata(&link_path).unwrap();
+    assert!(
+        meta.file_type().is_file(),
+        "replaced .agentshield.toml must be a regular file, not a symlink"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        meta.permissions().mode() & 0o777,
+        0o644,
+        "replaced starter config must not stay 0600"
+    );
+
+    // Overwriting an existing regular file with --force preserves its permissions.
+    std::fs::set_permissions(&link_path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let forced_again = run(&workspace, &["init", "--force"]);
+    assert_eq!(forced_again.status.code(), Some(0));
+    let meta2 = std::fs::symlink_metadata(&link_path).unwrap();
+    assert_eq!(
+        meta2.permissions().mode() & 0o777,
+        0o640,
+        "init --force must preserve existing regular file permissions"
+    );
+}

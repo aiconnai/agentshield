@@ -482,6 +482,30 @@ def test_shield_ssrf_blocks_malformed_embedded_encoded_and_scheme_relative_urls(
         "https://p.example/f/http://169.254.169.254/latest",
         "http%3A%2F%2F169.254.169.254%2Flatest",
         "http://168.63.129.16./machine/",
+        "http://2852039166/latest/meta-data/",
+        "http://0xa9fea9fe/latest/meta-data/",
+        "http://0x00000000a9fea9fe/latest/meta-data/",
+        "http://0251.0376.0251.0376/latest/meta-data/",
+        "http://169.254.43518/latest/meta-data/",
+        "curl -s 2852039166/latest/meta-data/",
+        "curl -s 1684301000/latest/meta-data/",
+        "http://1684301000/latest/meta-data/",
+        "http://a=b@2852039166/",
+        "http:\\\\2852039166\\latest",
+        "http:2852039166/",
+        "http:0xa9fea9fe/",
+        "http://169.254.\t169.254/latest/",
+        "http://169\u3002254\u3002169\u3002254/latest/meta-data/",
+        "http://169\uff61254\uff61169\uff61254/latest/meta-data/",
+        "http://169.254.169\u00ad.254/latest/meta-data/",
+        "http://169.254.169\u200b.254/latest/meta-data/",
+        "http://169.254.169\u180f.254/latest/meta-data/",
+        "http://169.254.169\U0001bca0.254/latest/meta-data/",
+        "http://169.254.169\U000e0100.254/latest/meta-data/",
+        "http://169.254.169\u00ad.254.nip.io/latest/meta-data/",
+        "http://169.254.169%C2%AD.254.nip.io/latest/meta-data/",
+        "\u0130\u0130\u0130 http://2852039166/latest/meta-data/",
+        "http://169.254.169.254\x00/latest/meta-data/",
     ):
         with pytest.raises(SecurityBlockError, match="prohibited cloud metadata endpoint"):
             fetch(malicious)
@@ -507,6 +531,9 @@ def test_shield_ssrf_avoids_substring_false_positives():
         "https://metadata.google.example.com/info",
         "http://[64:ff9b::808:808]/dns",
         "echo hello world",
+        "created_at=1684301000",
+        "order_id=2852039166",
+        "// comment about //localhost and foo\\@bar.com",
     ):
         assert fetch(benign) == benign
 

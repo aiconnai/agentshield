@@ -117,4 +117,20 @@ mod tests {
         assert_eq!(six_to_four_gateway(ip), Some(Ipv4Addr::new(127, 0, 0, 1)));
         assert_eq!(six_to_four_gateway("::1".parse().unwrap()), None);
     }
+
+    #[test]
+    fn legacy_ipv4_literals_normalize_and_classify_for_egress() {
+        assert_eq!(normalize_host("2852039166"), Some("169.254.169.254".into()));
+        assert_eq!(
+            normalize_host("0x00000000a9fea9fe"),
+            Some("169.254.169.254".into())
+        );
+        assert_eq!(
+            normalize_host("0251.0376.0251.0376"),
+            Some("169.254.169.254".into())
+        );
+        assert_eq!(normalize_host("0177.0.0.1"), Some("127.0.0.1".into()));
+        assert!(crate::net_policy::is_metadata_ip("2852039166"));
+        assert!(crate::net_policy::is_localhost("0177.0.0.1"));
+    }
 }

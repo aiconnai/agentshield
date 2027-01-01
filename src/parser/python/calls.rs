@@ -72,36 +72,154 @@ pub(crate) fn first_unclosed_paren(line: &str) -> Option<usize> {
 
 /// Every `(` on `line` outside string literals and comments, in order, with
 /// the byte offset of the `)` that balances it on the same line, if any.
+/// Understands PEP 701 nested f/t-string quotes, `:format_spec` tails, and `\{`.
 pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
+    use super::scanner::{PyStrFrame, PythonLineState, has_interpolated_prefix};
+
+    let indexed: Vec<(usize, char)> = line.char_indices().collect();
+    let chars: Vec<char> = indexed.iter().map(|&(_, c)| c).collect();
     let mut parens: Vec<(usize, Option<usize>)> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    let mut quote: Option<char> = None;
+    let mut state = PythonLineState::default();
+    let mut i = 0usize;
     let mut escaped = false;
 
-    for (idx, ch) in line.char_indices() {
-        if let Some(current) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == current {
-                quote = None;
+    while i < chars.len() {
+        let (byte_idx, ch) = indexed[i];
+        if let Some(&frame) = state.stack.last() {
+            if frame.expr_depth == 0 {
+                if escaped {
+                    escaped = false;
+                    i += 1;
+                } else if ch == '\\' {
+                    if !(frame.interpolated && matches!(chars.get(i + 1), Some(&'{' | &'}'))) {
+                        escaped = true;
+                    }
+                    i += 1;
+                } else if ch == frame.quote
+                    && (!frame.triple
+                        || (chars.get(i + 1) == Some(&frame.quote)
+                            && chars.get(i + 2) == Some(&frame.quote)))
+                {
+                    i += if frame.triple { 3 } else { 1 };
+                    state.stack.pop();
+                } else if frame.interpolated && ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        i += 2;
+                    } else {
+                        if let Some(top) = state.stack.last_mut() {
+                            top.expr_depth = 1;
+                            top.group_depth = 0;
+                            top.format_spec_mask = 0;
+                        }
+                        i += 1;
+                    }
+                } else if frame.interpolated && ch == '}' && chars.get(i + 1) == Some(&'}') {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
             }
-            continue;
+            if frame.in_format_spec() {
+                if escaped {
+                    escaped = false;
+                    i += 1;
+                } else if ch == '\\' {
+                    if !matches!(chars.get(i + 1), Some(&'{' | &'}')) {
+                        escaped = true;
+                    }
+                    i += 1;
+                } else if ch == '{' {
+                    if chars.get(i + 1) == Some(&'{') {
+                        i += 2;
+                    } else {
+                        if let Some(top) = state.stack.last_mut()
+                            && top.expr_depth < 31
+                        {
+                            top.expr_depth += 1;
+                            top.group_depth = 0;
+                        }
+                        i += 1;
+                    }
+                } else if ch == '}' {
+                    if let Some(top) = state.stack.last_mut() {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                        top.group_depth = 0;
+                    }
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
         }
+
         match ch {
             '#' => break,
-            '"' | '\'' => quote = Some(ch),
-            '(' => {
-                open.push(parens.len());
-                parens.push((idx, None));
-            }
-            ')' => {
-                if let Some(pending) = open.pop() {
-                    parens[pending].1 = Some(idx);
+            '"' | '\'' => {
+                let is_triple = chars.get(i + 1) == Some(&ch) && chars.get(i + 2) == Some(&ch);
+                let is_interp = has_interpolated_prefix(&chars[..i]);
+                i += if is_triple { 3 } else { 1 };
+                if state.stack.len() < 32 {
+                    state.stack.push(PyStrFrame::new(ch, is_triple, is_interp));
                 }
             }
-            _ => {}
+            '(' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_add(1);
+                }
+                open.push(parens.len());
+                parens.push((byte_idx, None));
+                i += 1;
+            }
+            ')' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_sub(1);
+                }
+                if let Some(pending) = open.pop() {
+                    parens[pending].1 = Some(byte_idx);
+                }
+                i += 1;
+            }
+            '[' | '{' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_add(1);
+                }
+                i += 1;
+            }
+            ']' => {
+                if let Some(top) = state.stack.last_mut() {
+                    top.group_depth = top.group_depth.saturating_sub(1);
+                }
+                i += 1;
+            }
+            '}' => {
+                if let Some(top) = state.stack.last_mut() {
+                    if top.group_depth > 0 {
+                        top.group_depth -= 1;
+                    } else {
+                        if top.expr_depth < 32 {
+                            top.format_spec_mask &= !(1u32 << top.expr_depth);
+                        }
+                        top.expr_depth = top.expr_depth.saturating_sub(1);
+                    }
+                }
+                i += 1;
+            }
+            ':' => {
+                if let Some(top) = state.stack.last_mut()
+                    && top.group_depth == 0
+                    && top.expr_depth < 32
+                {
+                    top.format_spec_mask |= 1u32 << top.expr_depth;
+                }
+                i += 1;
+            }
+            _ => i += 1,
         }
     }
     parens
@@ -128,9 +246,11 @@ pub(crate) fn join_closed_call_arguments(
 }
 
 fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (String, usize, bool) {
+    use super::scanner::{PyStrFrame, PythonLineState, has_interpolated_prefix_str};
+
     let mut joined = String::new();
     let mut depth = 1usize;
-    let mut quote: Option<(char, bool)> = None;
+    let mut state = PythonLineState::default();
     let last = (start + MAX_CALL_LINES).min(lines.len());
 
     for (idx, line) in lines.iter().enumerate().take(last).skip(start) {
@@ -142,58 +262,158 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
         // Walk the text in place: a call usually closes long before the end
         // of its line, so copying the rest of the line per call would cost
         // quadratic time on a line with many calls.
-        let mut pos = 0;
+        let mut pos = 0usize;
         let mut escaped = false;
 
         while let Some(ch) = text[pos..].chars().next() {
+            let char_start = pos;
             pos += ch.len_utf8();
-            if let Some((current, triple)) = quote {
-                joined.push(ch);
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == current {
-                    if !triple {
-                        quote = None;
-                    } else if text[pos..].starts_with(doubled_quote(current)) {
-                        joined.push_str(doubled_quote(current));
-                        pos += 2;
-                        quote = None;
+            let rest = &text[pos..];
+
+            if let Some(&frame) = state.stack.last() {
+                if frame.expr_depth == 0 {
+                    if escaped {
+                        escaped = false;
+                        joined.push(ch);
+                    } else if ch == '\\' {
+                        if !(frame.interpolated
+                            && matches!(rest.as_bytes().first(), Some(b'{' | b'}')))
+                        {
+                            escaped = true;
+                        }
+                        joined.push(ch);
+                    } else if ch == frame.quote
+                        && (!frame.triple || rest.starts_with(doubled_quote(frame.quote)))
+                    {
+                        joined.push(ch);
+                        if frame.triple {
+                            joined.push_str(doubled_quote(frame.quote));
+                            pos += 2;
+                        }
+                        state.stack.pop();
+                    } else if frame.interpolated && ch == '{' {
+                        if rest.starts_with('{') {
+                            joined.push_str("{{");
+                            pos += 1;
+                        } else {
+                            if let Some(top) = state.stack.last_mut() {
+                                top.expr_depth = 1;
+                                top.group_depth = 0;
+                                top.format_spec_mask = 0;
+                            }
+                            joined.push('{');
+                        }
+                    } else if frame.interpolated && ch == '}' && rest.starts_with('}') {
+                        joined.push_str("}}");
+                        pos += 1;
+                    } else {
+                        joined.push(ch);
                     }
+                    continue;
                 }
-                continue;
+                if frame.in_format_spec() {
+                    if escaped {
+                        escaped = false;
+                        joined.push(ch);
+                    } else if ch == '\\' {
+                        if !matches!(rest.as_bytes().first(), Some(b'{' | b'}')) {
+                            escaped = true;
+                        }
+                        joined.push(ch);
+                    } else if ch == '{' {
+                        if rest.starts_with('{') {
+                            joined.push_str("{{");
+                            pos += 1;
+                        } else {
+                            if let Some(top) = state.stack.last_mut()
+                                && top.expr_depth < 31
+                            {
+                                top.expr_depth += 1;
+                                top.group_depth = 0;
+                            }
+                            joined.push('{');
+                        }
+                    } else if ch == '}' {
+                        if let Some(top) = state.stack.last_mut() {
+                            if top.expr_depth < 32 {
+                                top.format_spec_mask &= !(1u32 << top.expr_depth);
+                            }
+                            top.expr_depth = top.expr_depth.saturating_sub(1);
+                            top.group_depth = 0;
+                        }
+                        joined.push('}');
+                    } else {
+                        joined.push(ch);
+                    }
+                    continue;
+                }
             }
+
             match ch {
                 '#' => break,
                 '"' | '\'' => {
-                    let triple = text[pos..].starts_with(doubled_quote(ch));
+                    let is_triple = rest.starts_with(doubled_quote(ch));
+                    let is_interp = has_interpolated_prefix_str(&text[..char_start]);
                     joined.push(ch);
-                    if triple {
+                    if is_triple {
                         joined.push_str(doubled_quote(ch));
                         pos += 2;
                     }
-                    quote = Some((ch, triple));
+                    if state.stack.len() < 32 {
+                        state.stack.push(PyStrFrame::new(ch, is_triple, is_interp));
+                    }
                 }
                 '(' | '[' | '{' => {
-                    depth += 1;
-                    joined.push(ch);
-                }
-                ')' | ']' | '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return (joined, idx, true);
+                    if let Some(top) = state.stack.last_mut() {
+                        top.group_depth = top.group_depth.saturating_add(1);
+                    } else {
+                        depth += 1;
                     }
                     joined.push(ch);
+                }
+                ')' | ']' => {
+                    if let Some(top) = state.stack.last_mut() {
+                        top.group_depth = top.group_depth.saturating_sub(1);
+                    } else {
+                        depth -= 1;
+                        if depth == 0 {
+                            return (joined, idx, true);
+                        }
+                    }
+                    joined.push(ch);
+                }
+                '}' => {
+                    if let Some(top) = state.stack.last_mut() {
+                        if top.group_depth > 0 {
+                            top.group_depth -= 1;
+                        } else {
+                            if top.expr_depth < 32 {
+                                top.format_spec_mask &= !(1u32 << top.expr_depth);
+                            }
+                            top.expr_depth = top.expr_depth.saturating_sub(1);
+                        }
+                    } else {
+                        depth -= 1;
+                        if depth == 0 {
+                            return (joined, idx, true);
+                        }
+                    }
+                    joined.push('}');
+                }
+                ':' => {
+                    if let Some(top) = state.stack.last_mut()
+                        && top.group_depth == 0
+                        && top.expr_depth < 32
+                    {
+                        top.format_spec_mask |= 1u32 << top.expr_depth;
+                    }
+                    joined.push(':');
                 }
                 _ => joined.push(ch),
             }
         }
 
-        // A single-quoted string cannot continue on the next line.
-        if matches!(quote, Some((_, false))) {
-            quote = None;
-        }
+        state.unwind_single_line_at_eol(escaped);
         joined.push(' ');
     }
 

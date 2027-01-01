@@ -219,6 +219,58 @@ fn linked_git_worktree_is_pruned_and_reported_while_claude_files_stay_scanned() 
 }
 
 #[test]
+fn linked_git_worktree_with_canonical_absolute_gitdir_is_pruned() {
+    let dir = package(&[]);
+    #[cfg(windows)]
+    let git_root = std::path::absolute(dir.path())
+        .expect("absolute repo")
+        .to_string_lossy()
+        .replace('\\', "/");
+    #[cfg(not(windows))]
+    let git_root = std::fs::canonicalize(dir.path())
+        .expect("canonicalize repo")
+        .to_string_lossy()
+        .into_owned();
+    write(dir.path(), ".git/HEAD", "ref: refs/heads/main\n");
+    write(
+        dir.path(),
+        ".git/worktrees/wt1/HEAD",
+        "ref: refs/heads/wt1\n",
+    );
+    write(dir.path(), ".git/worktrees/wt1/commondir", "../..\n");
+    write(
+        dir.path(),
+        ".git/worktrees/wt1/gitdir",
+        format!("{git_root}/.claude/worktrees/wt1/.git\n"),
+    );
+    write(
+        dir.path(),
+        ".claude/worktrees/wt1/.git",
+        format!("gitdir: {git_root}/.git/worktrees/wt1\n"),
+    );
+    write(
+        dir.path(),
+        ".claude/worktrees/wt1/package.json",
+        PACKAGE_JSON,
+    );
+    write(dir.path(), ".claude/worktrees/wt1/payload.py", payload());
+
+    let (rep, coverage) = covered(dir.path());
+    assert!(
+        !rep.findings.iter().any(|f| f.rule_id == "SHIELD-001"),
+        "linked git worktree should be pruned with canonical absolute gitdir: {:?}",
+        rep.findings
+    );
+    assert!(
+        coverage.skipped.iter().any(|entry| {
+            entry.path.replace('\\', "/") == ".claude/worktrees/wt1"
+                && entry.reason.as_str() == "pruned"
+        }),
+        "pruned linked git worktree must be surfaced in coverage: {coverage:?}"
+    );
+}
+
+#[test]
 fn root_node_modules_stays_pruned() {
     let dir = package(&[("node_modules/dep/payload.py", payload())]);
     assert!(!has_command_injection(dir.path()));

@@ -77,6 +77,7 @@ pub async fn run_http_sse_proxy_with_response_redaction(
                 &redact_tools,
                 Some(&target_cache),
                 audit_file.as_ref(),
+                BODY_TIMEOUT,
             )
             .await
             {
@@ -106,6 +107,32 @@ pub(crate) async fn handle_connection(
         redact_tools,
         None,
         None,
+        BODY_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handle_connection_with_body_timeout(
+    client_stream: TcpStream,
+    peer_addr: SocketAddr,
+    config: Arc<HttpSseProxyConfig>,
+    metrics: Arc<AtomicMetrics>,
+    sessions: Arc<SessionRegistry>,
+    redact_tools: &[String],
+    body_timeout: std::time::Duration,
+) -> Result<(), ShieldError> {
+    handle_connection_with_state(
+        client_stream,
+        peer_addr,
+        config,
+        metrics,
+        sessions,
+        redact_tools,
+        None,
+        None,
+        body_timeout,
     )
     .await
 }
@@ -120,6 +147,7 @@ async fn handle_connection_with_state(
     redact_tools: &[String],
     target_cache: Option<&TargetAddrCache>,
     audit_file: Option<&Arc<AuditFileHandle>>,
+    body_timeout: std::time::Duration,
 ) -> Result<(), ShieldError> {
     let (client_read, mut client_write) = client_stream.split();
     let mut reader = BufReader::new(client_read);
@@ -360,15 +388,23 @@ async fn handle_connection_with_state(
             }
 
             let mut body_reader = (&mut reader).take(raw_content_length);
-            let body_result = with_timeout(BODY_TIMEOUT, body_reader.read_to_end(&mut body)).await;
+            let body_result = with_timeout(body_timeout, body_reader.read_to_end(&mut body)).await;
             if !matches!(body_result, Ok(bytes) if bytes == content_length) {
                 metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-                let (status, reason, response): (_, _, &[u8]) =
-                    if body_result.is_err_and(|err| err.kind() == std::io::ErrorKind::TimedOut) {
-                        (408, "Request Timeout", b"HTTP request body timed out\n")
+                let timed_out =
+                    body_result.is_err_and(|err| err.kind() == std::io::ErrorKind::TimedOut);
+                audit
+                    .log(if timed_out {
+                        "rejected_body_timeout"
                     } else {
-                        (400, "Bad Request", b"Incomplete HTTP request body\n")
-                    };
+                        "rejected_incomplete_body"
+                    })
+                    .await;
+                let (status, reason, response): (_, _, &[u8]) = if timed_out {
+                    (408, "Request Timeout", b"HTTP request body timed out\n")
+                } else {
+                    (400, "Bad Request", b"Incomplete HTTP request body\n")
+                };
                 return send_http_response(
                     &mut client_write,
                     status,

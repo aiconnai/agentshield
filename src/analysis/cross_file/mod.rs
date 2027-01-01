@@ -670,4 +670,100 @@ mod tests {
         );
         assert!(files[1].1.file_operations[0].path_arg.is_tainted());
     }
+
+    #[test]
+    fn homonymous_functions_across_files_are_not_downgraded() {
+        // caller.ts calls `helper(validatePath(x))`, safe.ts defines `helper`,
+        // and evil.ts also exports an uncalled `helper(path)` with a file sink.
+        // Without module resolution, `helper` is ambiguous and must NOT be
+        // downgraded in either file.
+        let mut caller = ParsedFile::default();
+        caller.call_sites.push(CallSite {
+            callee: "helper".into(),
+            arguments: vec![ArgumentSource::Sanitized {
+                sanitizer: "validatePath".into(),
+            }],
+            caller: Some("handler".into()),
+            location: loc("caller.ts", 5),
+        });
+
+        let mut safe_mod = ParsedFile::default();
+        safe_mod.function_defs.push(FunctionDef {
+            name: "helper".into(),
+            params: vec!["path".into()],
+            is_exported: true,
+            location: loc("safe.ts", 1),
+        });
+
+        let mut evil_mod = ParsedFile::default();
+        evil_mod.function_defs.push(FunctionDef {
+            name: "helper".into(),
+            params: vec!["path".into()],
+            is_exported: true,
+            location: loc("evil.ts", 1),
+        });
+        evil_mod.file_operations.push(FileOperation {
+            path_arg: ArgumentSource::Parameter {
+                name: "path".into(),
+            },
+            operation: FileOpType::Read,
+            location: loc("evil.ts", 3),
+        });
+
+        let mut files = vec![
+            (PathBuf::from("caller.ts"), caller),
+            (PathBuf::from("safe.ts"), safe_mod),
+            (PathBuf::from("evil.ts"), evil_mod),
+        ];
+
+        let result = apply_cross_file_sanitization(&mut files);
+        assert_eq!(result.downgraded_count, 0);
+        assert!(files[2].1.file_operations[0].path_arg.is_tainted());
+    }
+
+    #[test]
+    fn test_file_mock_with_same_name_does_not_block_production_cross_file_sanitization() {
+        let mut caller = ParsedFile::default();
+        caller.call_sites.push(CallSite {
+            callee: "readFileContent".into(),
+            arguments: vec![ArgumentSource::Sanitized {
+                sanitizer: "validatePath".into(),
+            }],
+            caller: Some("handleRead".into()),
+            location: loc("src/index.ts", 5),
+        });
+
+        let mut prod_lib = ParsedFile::default();
+        prod_lib.function_defs.push(FunctionDef {
+            name: "readFileContent".into(),
+            params: vec!["filePath".into()],
+            is_exported: true,
+            location: loc("src/lib.ts", 1),
+        });
+        prod_lib.file_operations.push(FileOperation {
+            path_arg: ArgumentSource::Parameter {
+                name: "filePath".into(),
+            },
+            operation: FileOpType::Read,
+            location: loc("src/lib.ts", 3),
+        });
+
+        let mut test_mock = ParsedFile::default();
+        test_mock.function_defs.push(FunctionDef {
+            name: "readFileContent".into(),
+            params: vec!["filePath".into()],
+            is_exported: true,
+            location: loc("tests/mock.test.ts", 1),
+        });
+
+        let mut files = vec![
+            (PathBuf::from("src/index.ts"), caller),
+            (PathBuf::from("src/lib.ts"), prod_lib),
+            (PathBuf::from("tests/mock.test.ts"), test_mock),
+        ];
+
+        let result = apply_cross_file_sanitization(&mut files);
+        assert_eq!(result.downgraded_count, 1);
+        assert!(!files[1].1.file_operations[0].path_arg.is_tainted());
+    }
 }

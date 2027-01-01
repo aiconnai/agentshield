@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 use super::super::ast::{
-    call_arguments, call_name, collect_events, function_body, location, named_children,
-    normalized_subtree_hash, simple_binding_name, span, text, unwrap_expression,
+    call_arguments, call_name, collect_events, function_body, is_function, location,
+    named_children, normalized_subtree_hash, simple_binding_name, span, text, unwrap_expression,
 };
 use super::super::guard::{
-    contains_opaque_control_flow, has_ambiguous_shadowing, has_containment_guard,
+    contains_opaque_control_flow, has_ambiguous_shadowing, has_ast_containment_guard,
 };
 use super::super::types::{
     CompositeFlowCandidate, DefinitionId, FlowEdge, FlowEdgeKind, ScopeId, ValueId,
@@ -191,11 +191,14 @@ impl Analyzer<'_> {
         if let Some(api) = resolved_file_read_api(unit, expression) {
             let path_expression = call_arguments(expression).into_iter().next()?;
             let path_lineage = resolve_lineage(path_expression, unit.content, variables)?;
-            if has_containment_guard(
-                unit.content,
-                path_expression.start_byte(),
-                text(path_expression, unit.content),
-            ) {
+            if let Some(enclosing_body) = enclosing_function_body(expression)
+                && has_ast_containment_guard(
+                    enclosing_body,
+                    path_expression.start_byte(),
+                    unit.content,
+                    text(path_expression, unit.content),
+                )
+            {
                 return None;
             }
             let output = ValueId {
@@ -341,4 +344,14 @@ impl Analyzer<'_> {
             depth + 1,
         ));
     }
+}
+
+fn enclosing_function_body(mut node: Node<'_>) -> Option<Node<'_>> {
+    while let Some(parent) = node.parent() {
+        if is_function(parent) {
+            return function_body(parent).or(Some(parent));
+        }
+        node = parent;
+    }
+    None
 }

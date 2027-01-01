@@ -6,7 +6,9 @@ use crate::parser::python::PythonParser;
 use crate::parser::python::calls::join_call_arguments;
 use crate::parser::python::defs::{decorated_entry_points, mask_strings_and_comments};
 use crate::parser::python::patterns::FUNC_DEF_RE;
-use crate::parser::python::scanner::strip_python_non_code_line;
+use crate::parser::python::scanner::{
+    PythonLineState, normalize_python_newlines, strip_python_non_code_line,
+};
 use crate::parser::python::scope::FunctionScopes;
 use crate::parser::{CallSite, LanguageParser};
 
@@ -19,14 +21,16 @@ pub(super) fn scopes(file: &SourceFile) -> Vec<Scope> {
     let Ok(parsed) = PythonParser.parse_file(&file.path, &file.content) else {
         return Vec::new();
     };
-    let raw_lines: Vec<_> = file.content.lines().collect();
-    let mut triple = None;
+    let normalized = normalize_python_newlines(&file.content);
+    let content = normalized.as_ref();
+    let raw_lines: Vec<_> = content.lines().collect();
+    let mut line_state = PythonLineState::default();
     let cleansed: Vec<_> = raw_lines
         .iter()
-        .map(|line| strip_python_non_code_line(line, &mut triple))
+        .map(|line| strip_python_non_code_line(line, &mut line_state))
         .collect();
     let lines: Vec<_> = cleansed.iter().map(String::as_str).collect();
-    let masked = mask_strings_and_comments(&file.content);
+    let masked = mask_strings_and_comments(content);
     let mask: Vec<_> = masked.lines().collect();
     let tool_lines: HashSet<_> = decorated_entry_points(&masked)
         .into_iter()
