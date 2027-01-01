@@ -1,0 +1,526 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T04" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T04" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:dataStore id="DS4_Policy" name="agentshield.egress.toml + Restrictive Override" />
+  <bpmn:dataStore id="DS4_Audit" name="Egress Audit JSONL (Denial-Guaranteed)" />
+  <bpmn:collaboration id="Collab_T04">
+    <bpmn:documentation>Egress Wrap TO-BE (None Start Event chamado por T00): usa eventBasedGateway GE4_DaemonWait aguardando eventos concorrentes (conexão recebida ICE4_ConnArrived atendida em pool &lt;=64 conexões ou término do filho ICE4_ChildExited), valida framing RFC 9110/9112, aplica CanonicalHost estrito, valida TODOS os IPs DNS resolvidos (len(ips)&gt;0 and all_ips_permitted), disca exclusivamente no SocketAddr fixado com ramo explícito 502/504 e audita toda decisão.</bpmn:documentation>
+    <bpmn:participant id="PT_T04_Child" name="Wrapped Child Process (Proxy Env Set, NO_PROXY Stripped)" />
+    <bpmn:participant id="PT_T04_Wrap" name="AgentShield Egress Wrap &amp; Forward Proxy (TO-BE)" processRef="PR_T04" />
+    <bpmn:participant id="PT_T04_Net" name="DNS Resolver &amp; External Upstream Host" />
+    <bpmn:messageFlow id="MF_T04_CliProxy" sourceRef="PT_T04_Child" targetRef="ICE4_ConnArrived" name="HTTP / CONNECT Request" />
+    <bpmn:messageFlow id="MF_T04_Dns" sourceRef="T4_ResolveDns16" targetRef="PT_T04_Net" name="DNS Query &amp; Response" />
+    <bpmn:messageFlow id="MF_T04_Up" sourceRef="T4_DialPinned" targetRef="PT_T04_Net" name="Pinned SocketAddr Stream" />
+    <bpmn:messageFlow id="MF_T04_Err" sourceRef="T4_SendErrResp" targetRef="PT_T04_Child" name="403 / 502 / 504 Error" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T04" name="Egress Wrap &amp; Forward Proxy" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T04">
+      <bpmn:lane id="L4_Policy" name="Policy Load, Strict Merge &amp; Event-Driven Daemon">
+        <bpmn:flowNodeRef>SE4</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_LoadValidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_MergeKeepAudit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_CompilePolicy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_BindSpawn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GE4_DaemonWait</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>ICE4_ChildExited</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_WaitShutdown</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE4_ChildExit</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L4_Conn" name="Per-Connection Handler (Concurrent Pool &lt;= 64, Anti-Rebinding)">
+        <bpmn:flowNodeRef>ICE4_ConnArrived</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_AcquirePermit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_ReadHead8K</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_Framing</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_CanonStrict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_Policy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_ResolveDns16</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_Resolved</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_DialPinned</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_DialOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_Method</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_Tunnel</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_ForwardHttp</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L4_Audit" name="Guaranteed Error/Denial Audit (403/502/504/200)">
+        <bpmn:flowNodeRef>GX4_RejM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_SendErrResp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX4_AudM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4_WriteAudit</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE4" name="agentshield wrap (None Start)">
+      <bpmn:outgoing>SF_PR_T04_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T4_LoadValidate" name="Load &amp; Validate Policy (Reject Inert Rules / Empty Allow)">
+      <bpmn:incoming>SF_PR_T04_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_02</bpmn:outgoing>
+      <bpmn:property id="Prop_T4_LoadValidate" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T04_01">
+        <bpmn:sourceRef>DSR4_Pol</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T4_LoadValidate</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T4_MergeKeepAudit" name="Restrict-Only Override Merge (Preserve Base Audit Config)">
+      <bpmn:incoming>SF_PR_T04_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_03</bpmn:outgoing>
+      <bpmn:property id="Prop_T4_MergeKeepAudit" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T04_02">
+        <bpmn:sourceRef>DSR4_Pol</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T4_MergeKeepAudit</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T4_CompilePolicy" name="Compile CompiledPolicy &amp; Pre-Open Audit Sink">
+      <bpmn:incoming>SF_PR_T04_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_04</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T4_BindSpawn" name="Bind 127.0.0.1:0 &amp; Spawn Child (Strip NO_PROXY/ALL_PROXY)">
+      <bpmn:incoming>SF_PR_T04_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_05</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:eventBasedGateway id="GE4_DaemonWait" name="Await Connection or Child Exit" gatewayDirection="Mixed">
+      <bpmn:incoming>SF_PR_T04_05</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_06</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_07</bpmn:outgoing>
+    </bpmn:eventBasedGateway>
+    <bpmn:intermediateCatchEvent id="ICE4_ChildExited" name="Child Exited / Shutdown Signal">
+      <bpmn:incoming>SF_PR_T04_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_08</bpmn:outgoing>
+      <bpmn:signalEventDefinition id="SED_ICE4_ChildExited" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:task id="T4_WaitShutdown" name="Wait Child &amp; Bounded Shutdown Drain (1s)">
+      <bpmn:incoming>SF_PR_T04_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_09</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE4_ChildExit" name="Propagate Child Exit Code">
+      <bpmn:incoming>SF_PR_T04_09</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:intermediateCatchEvent id="ICE4_ConnArrived" name="Proxy Connection Accepted">
+      <bpmn:incoming>SF_PR_T04_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_10</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_ICE4_ConnArrived" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:task id="T4_AcquirePermit" name="Acquire Concurrent Permit (MAX_CONNECTIONS = 64; 503 if Full)">
+      <bpmn:incoming>SF_PR_T04_10</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_11</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T4_ReadHead8K" name="Shared http_transport Read Head (8 KiB / 10s, 10 MiB Body Cap)">
+      <bpmn:incoming>SF_PR_T04_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_Framing" name="Valid RFC 9110/9112 Framing?" gatewayDirection="Diverging" default="SF_PR_T04_14">
+      <bpmn:incoming>SF_PR_T04_12</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_13</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_CanonStrict" name="net_policy CanonicalHost (Strict Auth Mode) + Rate Limit">
+      <bpmn:incoming>SF_PR_T04_13</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_15</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_Policy" name="Domain &amp; Rate Allowed?" gatewayDirection="Diverging" default="SF_PR_T04_17">
+      <bpmn:incoming>SF_PR_T04_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_16</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_ResolveDns16" name="Resolve DNS (MAX_DNS_QUERIES = 16)">
+      <bpmn:incoming>SF_PR_T04_16</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_18</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_Resolved" name="Non-Empty &amp; ALL Resolved IPs Permitted?" gatewayDirection="Diverging" default="SF_PR_T04_20">
+      <bpmn:incoming>SF_PR_T04_18</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_19</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_20</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_DialPinned" name="Dial Verified SocketAddr Only (Anti-DNS-Rebinding)">
+      <bpmn:incoming>SF_PR_T04_19</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_DialOk" name="Pinned Dial Succeeded?" gatewayDirection="Diverging" default="SF_PR_T04_23">
+      <bpmn:incoming>SF_PR_T04_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_22</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX4_Method" name="HTTP CONNECT?" gatewayDirection="Diverging" default="SF_PR_T04_25">
+      <bpmn:incoming>SF_PR_T04_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_24</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T04_25</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_Tunnel" name="Bidirectional CONNECT Tunnel">
+      <bpmn:incoming>SF_PR_T04_24</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_26</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T4_ForwardHttp" name="Forward Plain HTTP Request/Response">
+      <bpmn:incoming>SF_PR_T04_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_27</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_RejM" name="Reject / Dial Error Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T04_14</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_17</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_20</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_28</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_SendErrResp" name="Return Explicit HTTP 400/403/408/413/417/431/501/502/504">
+      <bpmn:incoming>SF_PR_T04_28</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_29</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX4_AudM" name="Audit Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T04_26</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_27</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T04_29</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_30</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T4_WriteAudit" name="Write Egress AuditEntry (Denial Wait + Loss Counter)">
+      <bpmn:incoming>SF_PR_T04_30</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T04_31</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T04_03">
+        <bpmn:targetRef>DSR4_Aud</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:dataStoreReference id="DSR4_Pol" name="Egress Policy" dataStoreRef="DS4_Policy" />
+    <bpmn:dataStoreReference id="DSR4_Aud" name="Egress Audit" dataStoreRef="DS4_Audit" />
+    <bpmn:sequenceFlow id="SF_PR_T04_01" sourceRef="SE4" targetRef="T4_LoadValidate" />
+    <bpmn:sequenceFlow id="SF_PR_T04_02" sourceRef="T4_LoadValidate" targetRef="T4_MergeKeepAudit" />
+    <bpmn:sequenceFlow id="SF_PR_T04_03" sourceRef="T4_MergeKeepAudit" targetRef="T4_CompilePolicy" />
+    <bpmn:sequenceFlow id="SF_PR_T04_04" sourceRef="T4_CompilePolicy" targetRef="T4_BindSpawn" />
+    <bpmn:sequenceFlow id="SF_PR_T04_05" sourceRef="T4_BindSpawn" targetRef="GE4_DaemonWait" />
+    <bpmn:sequenceFlow id="SF_PR_T04_06" sourceRef="GE4_DaemonWait" targetRef="ICE4_ConnArrived" />
+    <bpmn:sequenceFlow id="SF_PR_T04_07" sourceRef="GE4_DaemonWait" targetRef="ICE4_ChildExited" />
+    <bpmn:sequenceFlow id="SF_PR_T04_08" sourceRef="ICE4_ChildExited" targetRef="T4_WaitShutdown" />
+    <bpmn:sequenceFlow id="SF_PR_T04_09" sourceRef="T4_WaitShutdown" targetRef="EE4_ChildExit" />
+    <bpmn:sequenceFlow id="SF_PR_T04_10" sourceRef="ICE4_ConnArrived" targetRef="T4_AcquirePermit" />
+    <bpmn:sequenceFlow id="SF_PR_T04_11" sourceRef="T4_AcquirePermit" targetRef="T4_ReadHead8K" />
+    <bpmn:sequenceFlow id="SF_PR_T04_12" sourceRef="T4_ReadHead8K" targetRef="GX4_Framing" />
+    <bpmn:sequenceFlow id="SF_PR_T04_13" sourceRef="GX4_Framing" targetRef="T4_CanonStrict" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">framing_valid</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T04_14" sourceRef="GX4_Framing" targetRef="GX4_RejM" name="Não (400/413/501)" />
+    <bpmn:sequenceFlow id="SF_PR_T04_15" sourceRef="T4_CanonStrict" targetRef="GX4_Policy" />
+    <bpmn:sequenceFlow id="SF_PR_T04_16" sourceRef="GX4_Policy" targetRef="T4_ResolveDns16" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">domain_and_rate_allowed</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T04_17" sourceRef="GX4_Policy" targetRef="GX4_RejM" name="Não (403/429)" />
+    <bpmn:sequenceFlow id="SF_PR_T04_18" sourceRef="T4_ResolveDns16" targetRef="GX4_Resolved" />
+    <bpmn:sequenceFlow id="SF_PR_T04_19" sourceRef="GX4_Resolved" targetRef="T4_DialPinned" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">len(ips) &gt; 0 and all_ips_permitted</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T04_20" sourceRef="GX4_Resolved" targetRef="GX4_RejM" name="Não (403/502)" />
+    <bpmn:sequenceFlow id="SF_PR_T04_21" sourceRef="T4_DialPinned" targetRef="GX4_DialOk" />
+    <bpmn:sequenceFlow id="SF_PR_T04_22" sourceRef="GX4_DialOk" targetRef="GX4_Method" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">dial_succeeded</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T04_23" sourceRef="GX4_DialOk" targetRef="GX4_RejM" name="Não (502/504)" />
+    <bpmn:sequenceFlow id="SF_PR_T04_24" sourceRef="GX4_Method" targetRef="T4_Tunnel" name="Sim (CONNECT)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">method == 'CONNECT'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T04_25" sourceRef="GX4_Method" targetRef="T4_ForwardHttp" name="Não (HTTP)" />
+    <bpmn:sequenceFlow id="SF_PR_T04_26" sourceRef="T4_Tunnel" targetRef="GX4_AudM" />
+    <bpmn:sequenceFlow id="SF_PR_T04_27" sourceRef="T4_ForwardHttp" targetRef="GX4_AudM" />
+    <bpmn:sequenceFlow id="SF_PR_T04_28" sourceRef="GX4_RejM" targetRef="T4_SendErrResp" />
+    <bpmn:sequenceFlow id="SF_PR_T04_29" sourceRef="T4_SendErrResp" targetRef="GX4_AudM" />
+    <bpmn:sequenceFlow id="SF_PR_T04_30" sourceRef="GX4_AudM" targetRef="T4_WriteAudit" />
+    <bpmn:sequenceFlow id="SF_PR_T04_31" sourceRef="T4_WriteAudit" targetRef="GE4_DaemonWait" name="Await Next Event" />
+    <bpmn:textAnnotation id="ANN_T04_Scope">
+      <bpmn:text>Escopo: clientes que ignoram HTTP_PROXY/HTTPS_PROXY ficam fora da contenção; conexões aceitas rodam concorrentemente (&lt;=64).</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_T04_01" sourceRef="T4_BindSpawn" targetRef="ANN_T04_Scope" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T04" name="T04 — Egress Wrap &amp; Unified net_policy Proxy (TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T04" bpmnElement="Collab_T04">
+      <bpmndi:BPMNShape id="Shape_PT_T04_Child" bpmnElement="PT_T04_Child" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="4586.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T04_Wrap" bpmnElement="PT_T04_Wrap" isHorizontal="true">
+        <dc:Bounds x="40.0" y="144.0" width="4586.0" height="830.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L4_Policy" bpmnElement="L4_Policy" isHorizontal="true">
+        <dc:Bounds x="72.0" y="144.0" width="4554.0" height="200.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L4_Conn" bpmnElement="L4_Conn" isHorizontal="true">
+        <dc:Bounds x="72.0" y="344.0" width="4554.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L4_Audit" bpmnElement="L4_Audit" isHorizontal="true">
+        <dc:Bounds x="72.0" y="670.0" width="4554.0" height="304.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE4" bpmnElement="SE4">
+        <dc:Bounds x="208.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_LoadValidate" bpmnElement="T4_LoadValidate">
+        <dc:Bounds x="362.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_MergeKeepAudit" bpmnElement="T4_MergeKeepAudit">
+        <dc:Bounds x="586.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_CompilePolicy" bpmnElement="T4_CompilePolicy">
+        <dc:Bounds x="810.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_BindSpawn" bpmnElement="T4_BindSpawn">
+        <dc:Bounds x="1034.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GE4_DaemonWait" bpmnElement="GE4_DaemonWait">
+        <dc:Bounds x="1324.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ICE4_ChildExited" bpmnElement="ICE4_ChildExited">
+        <dc:Bounds x="1552.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_WaitShutdown" bpmnElement="T4_WaitShutdown">
+        <dc:Bounds x="1706.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE4_ChildExit" bpmnElement="EE4_ChildExit">
+        <dc:Bounds x="2000.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ICE4_ConnArrived" bpmnElement="ICE4_ConnArrived">
+        <dc:Bounds x="1552.0" y="402.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_AcquirePermit" bpmnElement="T4_AcquirePermit">
+        <dc:Bounds x="1706.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_ReadHead8K" bpmnElement="T4_ReadHead8K">
+        <dc:Bounds x="1930.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_Framing" bpmnElement="GX4_Framing">
+        <dc:Bounds x="2220.0" y="398.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_CanonStrict" bpmnElement="T4_CanonStrict">
+        <dc:Bounds x="2378.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_Policy" bpmnElement="GX4_Policy">
+        <dc:Bounds x="2668.0" y="398.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_ResolveDns16" bpmnElement="T4_ResolveDns16">
+        <dc:Bounds x="2826.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_Resolved" bpmnElement="GX4_Resolved">
+        <dc:Bounds x="3116.0" y="398.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_DialPinned" bpmnElement="T4_DialPinned">
+        <dc:Bounds x="3274.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_DialOk" bpmnElement="GX4_DialOk">
+        <dc:Bounds x="3564.0" y="398.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_Method" bpmnElement="GX4_Method">
+        <dc:Bounds x="3788.0" y="398.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_Tunnel" bpmnElement="T4_Tunnel">
+        <dc:Bounds x="3946.0" y="387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_ForwardHttp" bpmnElement="T4_ForwardHttp">
+        <dc:Bounds x="3946.0" y="513.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_RejM" bpmnElement="GX4_RejM">
+        <dc:Bounds x="3788.0" y="724.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_SendErrResp" bpmnElement="T4_SendErrResp">
+        <dc:Bounds x="3946.0" y="713.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX4_AudM" bpmnElement="GX4_AudM">
+        <dc:Bounds x="4236.0" y="724.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4_WriteAudit" bpmnElement="T4_WriteAudit">
+        <dc:Bounds x="4394.0" y="713.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR4_Pol" bpmnElement="DSR4_Pol">
+        <dc:Bounds x="146.0" y="892.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR4_Aud" bpmnElement="DSR4_Aud">
+        <dc:Bounds x="248.0" y="892.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_T04_Scope" bpmnElement="ANN_T04_Scope">
+        <dc:Bounds x="350.0" y="892.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T04_Net" bpmnElement="PT_T04_Net" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1010.0" width="4586.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T04_01" bpmnElement="DIA_PR_T04_01">
+        <di:waypoint x="200.0" y="915.0" />
+        <di:waypoint x="281.0" y="915.0" />
+        <di:waypoint x="281.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T04_02" bpmnElement="DIA_PR_T04_02">
+        <di:waypoint x="200.0" y="915.0" />
+        <di:waypoint x="393.0" y="915.0" />
+        <di:waypoint x="393.0" y="220.0" />
+        <di:waypoint x="586.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T04_03" bpmnElement="DOA_PR_T04_03">
+        <di:waypoint x="4482.0" y="713.0" />
+        <di:waypoint x="4482.0" y="693.0" />
+        <di:waypoint x="275.0" y="693.0" />
+        <di:waypoint x="275.0" y="892.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_01" bpmnElement="SF_PR_T04_01">
+        <di:waypoint x="244.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_02" bpmnElement="SF_PR_T04_02">
+        <di:waypoint x="538.0" y="220.0" />
+        <di:waypoint x="586.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_03" bpmnElement="SF_PR_T04_03">
+        <di:waypoint x="762.0" y="220.0" />
+        <di:waypoint x="810.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_04" bpmnElement="SF_PR_T04_04">
+        <di:waypoint x="986.0" y="220.0" />
+        <di:waypoint x="1034.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_05" bpmnElement="SF_PR_T04_05">
+        <di:waypoint x="1210.0" y="220.0" />
+        <di:waypoint x="1324.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_06" bpmnElement="SF_PR_T04_06">
+        <di:waypoint x="1368.0" y="220.0" />
+        <di:waypoint x="1460.0" y="220.0" />
+        <di:waypoint x="1460.0" y="420.0" />
+        <di:waypoint x="1552.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_07" bpmnElement="SF_PR_T04_07">
+        <di:waypoint x="1368.0" y="220.0" />
+        <di:waypoint x="1552.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_08" bpmnElement="SF_PR_T04_08">
+        <di:waypoint x="1588.0" y="220.0" />
+        <di:waypoint x="1706.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_09" bpmnElement="SF_PR_T04_09">
+        <di:waypoint x="1882.0" y="220.0" />
+        <di:waypoint x="2000.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_10" bpmnElement="SF_PR_T04_10">
+        <di:waypoint x="1588.0" y="420.0" />
+        <di:waypoint x="1706.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_11" bpmnElement="SF_PR_T04_11">
+        <di:waypoint x="1882.0" y="420.0" />
+        <di:waypoint x="1930.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_12" bpmnElement="SF_PR_T04_12">
+        <di:waypoint x="2106.0" y="420.0" />
+        <di:waypoint x="2220.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_13" bpmnElement="SF_PR_T04_13">
+        <di:waypoint x="2264.0" y="420.0" />
+        <di:waypoint x="2378.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_14" bpmnElement="SF_PR_T04_14">
+        <di:waypoint x="2264.0" y="420.0" />
+        <di:waypoint x="3026.0" y="420.0" />
+        <di:waypoint x="3026.0" y="746.0" />
+        <di:waypoint x="3788.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_15" bpmnElement="SF_PR_T04_15">
+        <di:waypoint x="2554.0" y="420.0" />
+        <di:waypoint x="2668.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_16" bpmnElement="SF_PR_T04_16">
+        <di:waypoint x="2712.0" y="420.0" />
+        <di:waypoint x="2826.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_17" bpmnElement="SF_PR_T04_17">
+        <di:waypoint x="2712.0" y="420.0" />
+        <di:waypoint x="3250.0" y="420.0" />
+        <di:waypoint x="3250.0" y="746.0" />
+        <di:waypoint x="3788.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_18" bpmnElement="SF_PR_T04_18">
+        <di:waypoint x="3002.0" y="420.0" />
+        <di:waypoint x="3116.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_19" bpmnElement="SF_PR_T04_19">
+        <di:waypoint x="3160.0" y="420.0" />
+        <di:waypoint x="3274.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_20" bpmnElement="SF_PR_T04_20">
+        <di:waypoint x="3160.0" y="420.0" />
+        <di:waypoint x="3474.0" y="420.0" />
+        <di:waypoint x="3474.0" y="746.0" />
+        <di:waypoint x="3788.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_21" bpmnElement="SF_PR_T04_21">
+        <di:waypoint x="3450.0" y="420.0" />
+        <di:waypoint x="3564.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_22" bpmnElement="SF_PR_T04_22">
+        <di:waypoint x="3608.0" y="420.0" />
+        <di:waypoint x="3788.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_23" bpmnElement="SF_PR_T04_23">
+        <di:waypoint x="3608.0" y="420.0" />
+        <di:waypoint x="3698.0" y="420.0" />
+        <di:waypoint x="3698.0" y="746.0" />
+        <di:waypoint x="3788.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_24" bpmnElement="SF_PR_T04_24">
+        <di:waypoint x="3832.0" y="420.0" />
+        <di:waypoint x="3946.0" y="420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_25" bpmnElement="SF_PR_T04_25">
+        <di:waypoint x="3832.0" y="420.0" />
+        <di:waypoint x="3889.0" y="420.0" />
+        <di:waypoint x="3889.0" y="546.0" />
+        <di:waypoint x="3946.0" y="546.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_26" bpmnElement="SF_PR_T04_26">
+        <di:waypoint x="4122.0" y="420.0" />
+        <di:waypoint x="4179.0" y="420.0" />
+        <di:waypoint x="4179.0" y="746.0" />
+        <di:waypoint x="4236.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_27" bpmnElement="SF_PR_T04_27">
+        <di:waypoint x="4122.0" y="546.0" />
+        <di:waypoint x="4179.0" y="546.0" />
+        <di:waypoint x="4179.0" y="746.0" />
+        <di:waypoint x="4236.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_28" bpmnElement="SF_PR_T04_28">
+        <di:waypoint x="3832.0" y="746.0" />
+        <di:waypoint x="3946.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_29" bpmnElement="SF_PR_T04_29">
+        <di:waypoint x="4122.0" y="746.0" />
+        <di:waypoint x="4236.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_30" bpmnElement="SF_PR_T04_30">
+        <di:waypoint x="4280.0" y="746.0" />
+        <di:waypoint x="4394.0" y="746.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T04_31" bpmnElement="SF_PR_T04_31">
+        <di:waypoint x="4482.0" y="713.0" />
+        <di:waypoint x="4482.0" y="178.0" />
+        <di:waypoint x="1346.0" y="178.0" />
+        <di:waypoint x="1346.0" y="198.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_T04_01" bpmnElement="Assoc_PR_T04_01">
+        <di:waypoint x="1122.0" y="187.0" />
+        <di:waypoint x="1122.0" y="167.0" />
+        <di:waypoint x="455.0" y="167.0" />
+        <di:waypoint x="455.0" y="892.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T04_CliProxy" bpmnElement="MF_T04_CliProxy">
+        <di:waypoint x="2333.0" y="40.0" />
+        <di:waypoint x="2333.0" y="20.0" />
+        <di:waypoint x="1570.0" y="20.0" />
+        <di:waypoint x="1570.0" y="402.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T04_Dns" bpmnElement="MF_T04_Dns">
+        <di:waypoint x="2914.0" y="387.0" />
+        <di:waypoint x="2914.0" y="367.0" />
+        <di:waypoint x="2333.0" y="367.0" />
+        <di:waypoint x="2333.0" y="1010.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T04_Up" bpmnElement="MF_T04_Up">
+        <di:waypoint x="3362.0" y="387.0" />
+        <di:waypoint x="3362.0" y="367.0" />
+        <di:waypoint x="2333.0" y="367.0" />
+        <di:waypoint x="2333.0" y="1010.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T04_Err" bpmnElement="MF_T04_Err">
+        <di:waypoint x="4034.0" y="713.0" />
+        <di:waypoint x="4034.0" y="20.0" />
+        <di:waypoint x="2333.0" y="20.0" />
+        <di:waypoint x="2333.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -1,0 +1,642 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T05" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T05" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:dataStore id="DS5_Schema" name="Canonical JSON Schema (Report + Status) &amp; Parity Corpus" />
+  <bpmn:collaboration id="Collab_T05">
+    <bpmn:documentation>Integrações TO-BE: boundaryEvent em CA5R_Scan para PR_T01, validação fail-closed com coerência de código de saída em PR_T05_PyScan, corpus único de paridade SSRF/redaction antecipado para Onda A, agentshield.binaryPath com scope='machine' no VS Code, e Action com opt-in explícito (--trust-target-config) e messageFlows separados para execução CLI e upload SARIF.</bpmn:documentation>
+    <bpmn:participant id="PT_T05_Rust" name="Rust Library Facade (ScanRequest)" processRef="PR_T05_Rust" />
+    <bpmn:participant id="PT_T05_PyScan" name="Python SDK scan() (aiconnai-agentshield)" processRef="PR_T05_PyScan" />
+    <bpmn:participant id="PT_T05_PyShield" name="Python SDK @shield Runtime Decorator" processRef="PR_T05_PyShield" />
+    <bpmn:participant id="PT_T05_VSCode" name="VS Code Extension (v1.3.1+)" processRef="PR_T05_VSCode" />
+    <bpmn:participant id="PT_T05_Action" name="GitHub Composite Action (action.yml)" processRef="PR_T05_Action" />
+    <bpmn:participant id="PT_T05_CLI" name="AgentShield CLI Binary &amp; GitHub Code Scanning" />
+    <bpmn:messageFlow id="MF_T05_PyCli" sourceRef="T5P_RunCli" targetRef="PT_T05_CLI" name="CLI --format json" />
+    <bpmn:messageFlow id="MF_T05_VsCli" sourceRef="T5V_RunPerFolder" targetRef="PT_T05_CLI" name="Local CLI Exec" />
+    <bpmn:messageFlow id="MF_T05_ActCli" sourceRef="T5A_RunCliTrust" targetRef="PT_T05_CLI" name="CLI Scan Execution" />
+    <bpmn:messageFlow id="MF_T05_ActSarif" sourceRef="T5A_UploadPR" targetRef="PT_T05_CLI" name="SARIF Upload &amp; PR Comment" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T05_Rust" name="Rust Facade Integration" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T05_Rust">
+      <bpmn:lane id="L5_Rust" name="Rust Host">
+        <bpmn:flowNodeRef>SE5R</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5R_BuildReq</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA5R_Scan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE5R_ScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5R_Out</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5R_Err</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE5R" name="Rust Caller">
+      <bpmn:outgoing>SF_PR_T05_Rust_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T5R_BuildReq" name="Build ScanRequest (Typed Options)">
+      <bpmn:incoming>SF_PR_T05_Rust_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Rust_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:callActivity id="CA5R_Scan" name="Execute T01 Static Scan" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T05_Rust_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Rust_03</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE5R_ScanErr" name="Catch ShieldError" attachedToRef="CA5R_Scan" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T05_Rust_04</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE5R_ScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="EE5R_Out" name="Return ScanOutcome">
+      <bpmn:incoming>SF_PR_T05_Rust_03</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE5R_Err" name="Return ShieldError">
+      <bpmn:incoming>SF_PR_T05_Rust_04</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_PR_T05_Rust_01" sourceRef="SE5R" targetRef="T5R_BuildReq" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Rust_02" sourceRef="T5R_BuildReq" targetRef="CA5R_Scan" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Rust_03" sourceRef="CA5R_Scan" targetRef="EE5R_Out" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Rust_04" sourceRef="BE5R_ScanErr" targetRef="EE5R_Err" />
+  </bpmn:process>
+  <bpmn:process id="PR_T05_PyScan" name="Python SDK scan()" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T05_PyScan">
+      <bpmn:lane id="L5_PyScan" name="Python scan()">
+        <bpmn:flowNodeRef>SE5P</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5P_ResolveBin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5P_Pin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5P_RunCli</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5P_ValidateSchema</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5P_Valid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5P_Report</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5P_Err</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE5P" name="agentshield.scan()">
+      <bpmn:outgoing>SF_PR_T05_PyScan_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T5P_ResolveBin" name="Resolve Binary (Strict AGENTSHIELD_BIN Fail-Closed)">
+      <bpmn:incoming>SF_PR_T05_PyScan_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyScan_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX5P_Pin" name="Binary Valid &amp; Executable?" gatewayDirection="Diverging" default="SF_PR_T05_PyScan_04">
+      <bpmn:incoming>SF_PR_T05_PyScan_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyScan_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_PyScan_04</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T5P_RunCli" name="Run CLI --format json (encoding='utf-8')">
+      <bpmn:incoming>SF_PR_T05_PyScan_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyScan_05</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5P_ValidateSchema" name="Validate JSON Contract &amp; Exit-Code Coherence (Fail-Closed)">
+      <bpmn:incoming>SF_PR_T05_PyScan_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyScan_06</bpmn:outgoing>
+      <bpmn:property id="Prop_T5P_ValidateSchema" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T05_PyScan_01">
+        <bpmn:sourceRef>DSR5_PySch</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T5P_ValidateSchema</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX5P_Valid" name="Contract &amp; Exit Coherent?" gatewayDirection="Diverging" default="SF_PR_T05_PyScan_08">
+      <bpmn:incoming>SF_PR_T05_PyScan_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyScan_07</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_PyScan_08</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE5P_Report" name="Return Typed ScanReport (+owasp_mcp)">
+      <bpmn:incoming>SF_PR_T05_PyScan_07</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE5P_Err" name="Raise AgentShieldError">
+      <bpmn:incoming>SF_PR_T05_PyScan_04</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T05_PyScan_08</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR5_PySch" name="Report Schema" dataStoreRef="DS5_Schema" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_01" sourceRef="SE5P" targetRef="T5P_ResolveBin" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_02" sourceRef="T5P_ResolveBin" targetRef="GX5P_Pin" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_03" sourceRef="GX5P_Pin" targetRef="T5P_RunCli" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">binary_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_04" sourceRef="GX5P_Pin" targetRef="EE5P_Err" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_05" sourceRef="T5P_RunCli" targetRef="T5P_ValidateSchema" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_06" sourceRef="T5P_ValidateSchema" targetRef="GX5P_Valid" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_07" sourceRef="GX5P_Valid" targetRef="EE5P_Report" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">schema_valid and verdict_present and exit_code_coherent</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_PyScan_08" sourceRef="GX5P_Valid" targetRef="EE5P_Err" name="Não" />
+  </bpmn:process>
+  <bpmn:process id="PR_T05_PyShield" name="Python SDK @shield Decorator" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T05_PyShield">
+      <bpmn:lane id="L5_PyShield" name="@shield (sync/async)">
+        <bpmn:flowNodeRef>SE5S</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5S_InspectArgs</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5S_Safe</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5S_InvokeTool</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5S_RedactResExc</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5S_Ret</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5S_Blk</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE5S" name="Decorated Tool Call">
+      <bpmn:outgoing>SF_PR_T05_PyShield_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T5S_InspectArgs" name="Linear SSRF &amp; Secret Inspection (Parity Corpus Aligned)">
+      <bpmn:incoming>SF_PR_T05_PyShield_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyShield_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX5S_Safe" name="Inspection Complete &amp; Safe?" gatewayDirection="Diverging" default="SF_PR_T05_PyShield_04">
+      <bpmn:incoming>SF_PR_T05_PyShield_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyShield_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_PyShield_04</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T5S_InvokeTool" name="Invoke Underlying Sync/Async Function">
+      <bpmn:incoming>SF_PR_T05_PyShield_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyShield_05</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5S_RedactResExc" name="Redact Structured JSON Result AND Raised Exception Messages">
+      <bpmn:incoming>SF_PR_T05_PyShield_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_PyShield_06</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE5S_Ret" name="Return Redacted Result">
+      <bpmn:incoming>SF_PR_T05_PyShield_06</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE5S_Blk" name="Raise ShieldBlockedError">
+      <bpmn:incoming>SF_PR_T05_PyShield_04</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_01" sourceRef="SE5S" targetRef="T5S_InspectArgs" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_02" sourceRef="T5S_InspectArgs" targetRef="GX5S_Safe" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_03" sourceRef="GX5S_Safe" targetRef="T5S_InvokeTool" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">safe and inspection_complete</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_04" sourceRef="GX5S_Safe" targetRef="EE5S_Blk" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_05" sourceRef="T5S_InvokeTool" targetRef="T5S_RedactResExc" />
+    <bpmn:sequenceFlow id="SF_PR_T05_PyShield_06" sourceRef="T5S_RedactResExc" targetRef="EE5S_Ret" />
+  </bpmn:process>
+  <bpmn:process id="PR_T05_VSCode" name="VS Code Extension" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T05_VSCode">
+      <bpmn:lane id="L5_VSCode" name="Editor Lifecycle">
+        <bpmn:flowNodeRef>SE5V</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5V_Active</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5V_MarkPending</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5V_Queued</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5V_ResolveMachineBin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5V_RunPerFolder</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5V_Report</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5V_PublishCov</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5V_KeepPriorErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5V_Idle</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE5V" name="Open / Save / Reopen Event">
+      <bpmn:outgoing>SF_PR_T05_VSCode_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="GX5V_Active" name="Scan In-Flight?" gatewayDirection="Diverging" default="SF_PR_T05_VSCode_03">
+      <bpmn:incoming>SF_PR_T05_VSCode_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_02</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_VSCode_03</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T5V_MarkPending" name="Coalesce Single Revalidation (rescanPending)">
+      <bpmn:incoming>SF_PR_T05_VSCode_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_04</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE5V_Queued" name="Revalidation Queued">
+      <bpmn:incoming>SF_PR_T05_VSCode_04</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:task id="T5V_ResolveMachineBin" name="Resolve Trusted Binary (scope='machine')">
+      <bpmn:incoming>SF_PR_T05_VSCode_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_05</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5V_RunPerFolder" name="Scan All Workspace Folders (Multi-Root) + WeakMap Revision">
+      <bpmn:incoming>SF_PR_T05_VSCode_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_06</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX5V_Report" name="Schema Valid?" gatewayDirection="Diverging" default="SF_PR_T05_VSCode_08">
+      <bpmn:incoming>SF_PR_T05_VSCode_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_07</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_VSCode_08</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T5V_PublishCov" name="Publish Diagnostics, Quick Fixes &amp; Coverage Warning">
+      <bpmn:incoming>SF_PR_T05_VSCode_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_09</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5V_KeepPriorErr" name="Show Parse Error (Never Wipe Prior Diagnostics)">
+      <bpmn:incoming>SF_PR_T05_VSCode_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_VSCode_10</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE5V_Idle" name="Diagnostics Ready">
+      <bpmn:incoming>SF_PR_T05_VSCode_09</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T05_VSCode_10</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_01" sourceRef="SE5V" targetRef="GX5V_Active" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_02" sourceRef="GX5V_Active" targetRef="T5V_MarkPending" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">scan_in_flight</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_03" sourceRef="GX5V_Active" targetRef="T5V_ResolveMachineBin" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_04" sourceRef="T5V_MarkPending" targetRef="EE5V_Queued" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_05" sourceRef="T5V_ResolveMachineBin" targetRef="T5V_RunPerFolder" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_06" sourceRef="T5V_RunPerFolder" targetRef="GX5V_Report" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_07" sourceRef="GX5V_Report" targetRef="T5V_PublishCov" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">report_schema_valid</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_08" sourceRef="GX5V_Report" targetRef="T5V_KeepPriorErr" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_09" sourceRef="T5V_PublishCov" targetRef="EE5V_Idle" />
+    <bpmn:sequenceFlow id="SF_PR_T05_VSCode_10" sourceRef="T5V_KeepPriorErr" targetRef="EE5V_Idle" />
+  </bpmn:process>
+  <bpmn:process id="PR_T05_Action" name="GitHub Action" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T05_Action">
+      <bpmn:lane id="L5_Action" name="action.yml Composite">
+        <bpmn:flowNodeRef>SE5A</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5A_DownloadTemp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5A_RunCliTrust</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5A_CrossCheck</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX5A_Coherent</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5A_UploadPR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T5A_ScanError</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE5A_Done</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE5A" name="Workflow Step Trigger">
+      <bpmn:outgoing>SF_PR_T05_Action_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T5A_DownloadTemp" name="Download Binary to RUNNER_TEMP &amp; Verify SHA-256">
+      <bpmn:incoming>SF_PR_T05_Action_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5A_RunCliTrust" name="Run CLI (Default Untrusted; Explicit --trust-target-config Opt-In)">
+      <bpmn:incoming>SF_PR_T05_Action_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_03</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5A_CrossCheck" name="Cross-Check Exit Code, scan-status-v1 &amp; SARIF (+autofixable)">
+      <bpmn:incoming>SF_PR_T05_Action_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_04</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX5A_Coherent" name="Status &amp; SARIF Coherent?" gatewayDirection="Diverging" default="SF_PR_T05_Action_06">
+      <bpmn:incoming>SF_PR_T05_Action_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T05_Action_06</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T5A_UploadPR" name="Upload SARIF + PR Quick Fix Banner + Final Gate">
+      <bpmn:incoming>SF_PR_T05_Action_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_07</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T5A_ScanError" name="Classify scan_error (Fail-Closed)">
+      <bpmn:incoming>SF_PR_T05_Action_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T05_Action_08</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE5A_Done" name="Action Step Outcome">
+      <bpmn:incoming>SF_PR_T05_Action_07</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T05_Action_08</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_01" sourceRef="SE5A" targetRef="T5A_DownloadTemp" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_02" sourceRef="T5A_DownloadTemp" targetRef="T5A_RunCliTrust" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_03" sourceRef="T5A_RunCliTrust" targetRef="T5A_CrossCheck" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_04" sourceRef="T5A_CrossCheck" targetRef="GX5A_Coherent" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_05" sourceRef="GX5A_Coherent" targetRef="T5A_UploadPR" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">status_and_sarif_coherent</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_06" sourceRef="GX5A_Coherent" targetRef="T5A_ScanError" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_07" sourceRef="T5A_UploadPR" targetRef="EE5A_Done" />
+    <bpmn:sequenceFlow id="SF_PR_T05_Action_08" sourceRef="T5A_ScanError" targetRef="EE5A_Done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T05" name="T05 — Multi-Surface Integrations (Rust, Python SDK, VS Code, Action — TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T05" bpmnElement="Collab_T05">
+      <bpmndi:BPMNShape id="Shape_PT_T05_Rust" bpmnElement="PT_T05_Rust" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="1604.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L5_Rust" bpmnElement="L5_Rust" isHorizontal="true">
+        <dc:Bounds x="72.0" y="40.0" width="1572.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE5R" bpmnElement="SE5R">
+        <dc:Bounds x="208.0" y="98.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5R_BuildReq" bpmnElement="T5R_BuildReq">
+        <dc:Bounds x="362.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA5R_Scan" bpmnElement="CA5R_Scan">
+        <dc:Bounds x="586.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE5R_ScanErr" bpmnElement="BE5R_ScanErr">
+        <dc:Bounds x="659.0" y="134.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5R_Out" bpmnElement="EE5R_Out">
+        <dc:Bounds x="880.0" y="98.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5R_Err" bpmnElement="EE5R_Err">
+        <dc:Bounds x="880.0" y="224.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T05_PyScan" bpmnElement="PT_T05_PyScan" isHorizontal="true">
+        <dc:Bounds x="40.0" y="402.0" width="1604.0" height="430.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L5_PyScan" bpmnElement="L5_PyScan" isHorizontal="true">
+        <dc:Bounds x="72.0" y="402.0" width="1572.0" height="430.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE5P" bpmnElement="SE5P">
+        <dc:Bounds x="208.0" y="460.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5P_ResolveBin" bpmnElement="T5P_ResolveBin">
+        <dc:Bounds x="362.0" y="445.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5P_Pin" bpmnElement="GX5P_Pin">
+        <dc:Bounds x="652.0" y="456.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5P_RunCli" bpmnElement="T5P_RunCli">
+        <dc:Bounds x="810.0" y="445.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5P_ValidateSchema" bpmnElement="T5P_ValidateSchema">
+        <dc:Bounds x="1034.0" y="445.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5P_Valid" bpmnElement="GX5P_Valid">
+        <dc:Bounds x="1324.0" y="456.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5P_Report" bpmnElement="EE5P_Report">
+        <dc:Bounds x="1552.0" y="460.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5P_Err" bpmnElement="EE5P_Err">
+        <dc:Bounds x="1552.0" y="586.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR5_PySch" bpmnElement="DSR5_PySch">
+        <dc:Bounds x="146.0" y="750.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T05_PyShield" bpmnElement="PT_T05_PyShield" isHorizontal="true">
+        <dc:Bounds x="40.0" y="868.0" width="1604.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L5_PyShield" bpmnElement="L5_PyShield" isHorizontal="true">
+        <dc:Bounds x="72.0" y="868.0" width="1572.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE5S" bpmnElement="SE5S">
+        <dc:Bounds x="208.0" y="926.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5S_InspectArgs" bpmnElement="T5S_InspectArgs">
+        <dc:Bounds x="362.0" y="911.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5S_Safe" bpmnElement="GX5S_Safe">
+        <dc:Bounds x="652.0" y="922.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5S_InvokeTool" bpmnElement="T5S_InvokeTool">
+        <dc:Bounds x="810.0" y="911.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5S_RedactResExc" bpmnElement="T5S_RedactResExc">
+        <dc:Bounds x="1034.0" y="911.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5S_Ret" bpmnElement="EE5S_Ret">
+        <dc:Bounds x="1328.0" y="926.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5S_Blk" bpmnElement="EE5S_Blk">
+        <dc:Bounds x="880.0" y="1052.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T05_VSCode" bpmnElement="PT_T05_VSCode" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1230.0" width="1604.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L5_VSCode" bpmnElement="L5_VSCode" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1230.0" width="1572.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE5V" bpmnElement="SE5V">
+        <dc:Bounds x="208.0" y="1288.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5V_Active" bpmnElement="GX5V_Active">
+        <dc:Bounds x="428.0" y="1284.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5V_MarkPending" bpmnElement="T5V_MarkPending">
+        <dc:Bounds x="586.0" y="1273.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5V_Queued" bpmnElement="EE5V_Queued">
+        <dc:Bounds x="880.0" y="1288.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5V_ResolveMachineBin" bpmnElement="T5V_ResolveMachineBin">
+        <dc:Bounds x="586.0" y="1399.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5V_RunPerFolder" bpmnElement="T5V_RunPerFolder">
+        <dc:Bounds x="810.0" y="1399.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5V_Report" bpmnElement="GX5V_Report">
+        <dc:Bounds x="1100.0" y="1284.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5V_PublishCov" bpmnElement="T5V_PublishCov">
+        <dc:Bounds x="1258.0" y="1273.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5V_KeepPriorErr" bpmnElement="T5V_KeepPriorErr">
+        <dc:Bounds x="1258.0" y="1399.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5V_Idle" bpmnElement="EE5V_Idle">
+        <dc:Bounds x="1552.0" y="1288.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T05_Action" bpmnElement="PT_T05_Action" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1592.0" width="1604.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L5_Action" bpmnElement="L5_Action" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1592.0" width="1572.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE5A" bpmnElement="SE5A">
+        <dc:Bounds x="208.0" y="1650.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5A_DownloadTemp" bpmnElement="T5A_DownloadTemp">
+        <dc:Bounds x="362.0" y="1635.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5A_RunCliTrust" bpmnElement="T5A_RunCliTrust">
+        <dc:Bounds x="586.0" y="1635.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5A_CrossCheck" bpmnElement="T5A_CrossCheck">
+        <dc:Bounds x="810.0" y="1635.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX5A_Coherent" bpmnElement="GX5A_Coherent">
+        <dc:Bounds x="1100.0" y="1646.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5A_UploadPR" bpmnElement="T5A_UploadPR">
+        <dc:Bounds x="1258.0" y="1635.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5A_ScanError" bpmnElement="T5A_ScanError">
+        <dc:Bounds x="1258.0" y="1761.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE5A_Done" bpmnElement="EE5A_Done">
+        <dc:Bounds x="1552.0" y="1650.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T05_CLI" bpmnElement="PT_T05_CLI" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1954.0" width="1604.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Rust_01" bpmnElement="SF_PR_T05_Rust_01">
+        <di:waypoint x="244.0" y="116.0" />
+        <di:waypoint x="362.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Rust_02" bpmnElement="SF_PR_T05_Rust_02">
+        <di:waypoint x="538.0" y="116.0" />
+        <di:waypoint x="586.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Rust_03" bpmnElement="SF_PR_T05_Rust_03">
+        <di:waypoint x="762.0" y="116.0" />
+        <di:waypoint x="880.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Rust_04" bpmnElement="SF_PR_T05_Rust_04">
+        <di:waypoint x="689.0" y="149.0" />
+        <di:waypoint x="784.5" y="149.0" />
+        <di:waypoint x="784.5" y="242.0" />
+        <di:waypoint x="880.0" y="242.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T05_PyScan_01" bpmnElement="DIA_PR_T05_PyScan_01">
+        <di:waypoint x="200.0" y="773.0" />
+        <di:waypoint x="617.0" y="773.0" />
+        <di:waypoint x="617.0" y="478.0" />
+        <di:waypoint x="1034.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_01" bpmnElement="SF_PR_T05_PyScan_01">
+        <di:waypoint x="244.0" y="478.0" />
+        <di:waypoint x="362.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_02" bpmnElement="SF_PR_T05_PyScan_02">
+        <di:waypoint x="538.0" y="478.0" />
+        <di:waypoint x="652.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_03" bpmnElement="SF_PR_T05_PyScan_03">
+        <di:waypoint x="696.0" y="478.0" />
+        <di:waypoint x="810.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_04" bpmnElement="SF_PR_T05_PyScan_04">
+        <di:waypoint x="696.0" y="478.0" />
+        <di:waypoint x="1124.0" y="478.0" />
+        <di:waypoint x="1124.0" y="604.0" />
+        <di:waypoint x="1552.0" y="604.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_05" bpmnElement="SF_PR_T05_PyScan_05">
+        <di:waypoint x="986.0" y="478.0" />
+        <di:waypoint x="1034.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_06" bpmnElement="SF_PR_T05_PyScan_06">
+        <di:waypoint x="1210.0" y="478.0" />
+        <di:waypoint x="1324.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_07" bpmnElement="SF_PR_T05_PyScan_07">
+        <di:waypoint x="1368.0" y="478.0" />
+        <di:waypoint x="1552.0" y="478.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyScan_08" bpmnElement="SF_PR_T05_PyScan_08">
+        <di:waypoint x="1368.0" y="478.0" />
+        <di:waypoint x="1460.0" y="478.0" />
+        <di:waypoint x="1460.0" y="604.0" />
+        <di:waypoint x="1552.0" y="604.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_01" bpmnElement="SF_PR_T05_PyShield_01">
+        <di:waypoint x="244.0" y="944.0" />
+        <di:waypoint x="362.0" y="944.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_02" bpmnElement="SF_PR_T05_PyShield_02">
+        <di:waypoint x="538.0" y="944.0" />
+        <di:waypoint x="652.0" y="944.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_03" bpmnElement="SF_PR_T05_PyShield_03">
+        <di:waypoint x="696.0" y="944.0" />
+        <di:waypoint x="810.0" y="944.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_04" bpmnElement="SF_PR_T05_PyShield_04">
+        <di:waypoint x="696.0" y="944.0" />
+        <di:waypoint x="788.0" y="944.0" />
+        <di:waypoint x="788.0" y="1070.0" />
+        <di:waypoint x="880.0" y="1070.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_05" bpmnElement="SF_PR_T05_PyShield_05">
+        <di:waypoint x="986.0" y="944.0" />
+        <di:waypoint x="1034.0" y="944.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_PyShield_06" bpmnElement="SF_PR_T05_PyShield_06">
+        <di:waypoint x="1210.0" y="944.0" />
+        <di:waypoint x="1328.0" y="944.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_01" bpmnElement="SF_PR_T05_VSCode_01">
+        <di:waypoint x="244.0" y="1306.0" />
+        <di:waypoint x="428.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_02" bpmnElement="SF_PR_T05_VSCode_02">
+        <di:waypoint x="472.0" y="1306.0" />
+        <di:waypoint x="586.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_03" bpmnElement="SF_PR_T05_VSCode_03">
+        <di:waypoint x="472.0" y="1306.0" />
+        <di:waypoint x="529.0" y="1306.0" />
+        <di:waypoint x="529.0" y="1432.0" />
+        <di:waypoint x="586.0" y="1432.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_04" bpmnElement="SF_PR_T05_VSCode_04">
+        <di:waypoint x="762.0" y="1306.0" />
+        <di:waypoint x="880.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_05" bpmnElement="SF_PR_T05_VSCode_05">
+        <di:waypoint x="762.0" y="1432.0" />
+        <di:waypoint x="810.0" y="1432.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_06" bpmnElement="SF_PR_T05_VSCode_06">
+        <di:waypoint x="986.0" y="1432.0" />
+        <di:waypoint x="1043.0" y="1432.0" />
+        <di:waypoint x="1043.0" y="1306.0" />
+        <di:waypoint x="1100.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_07" bpmnElement="SF_PR_T05_VSCode_07">
+        <di:waypoint x="1144.0" y="1306.0" />
+        <di:waypoint x="1258.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_08" bpmnElement="SF_PR_T05_VSCode_08">
+        <di:waypoint x="1144.0" y="1306.0" />
+        <di:waypoint x="1201.0" y="1306.0" />
+        <di:waypoint x="1201.0" y="1432.0" />
+        <di:waypoint x="1258.0" y="1432.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_09" bpmnElement="SF_PR_T05_VSCode_09">
+        <di:waypoint x="1434.0" y="1306.0" />
+        <di:waypoint x="1552.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_VSCode_10" bpmnElement="SF_PR_T05_VSCode_10">
+        <di:waypoint x="1434.0" y="1432.0" />
+        <di:waypoint x="1493.0" y="1432.0" />
+        <di:waypoint x="1493.0" y="1306.0" />
+        <di:waypoint x="1552.0" y="1306.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_01" bpmnElement="SF_PR_T05_Action_01">
+        <di:waypoint x="244.0" y="1668.0" />
+        <di:waypoint x="362.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_02" bpmnElement="SF_PR_T05_Action_02">
+        <di:waypoint x="538.0" y="1668.0" />
+        <di:waypoint x="586.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_03" bpmnElement="SF_PR_T05_Action_03">
+        <di:waypoint x="762.0" y="1668.0" />
+        <di:waypoint x="810.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_04" bpmnElement="SF_PR_T05_Action_04">
+        <di:waypoint x="986.0" y="1668.0" />
+        <di:waypoint x="1100.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_05" bpmnElement="SF_PR_T05_Action_05">
+        <di:waypoint x="1144.0" y="1668.0" />
+        <di:waypoint x="1258.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_06" bpmnElement="SF_PR_T05_Action_06">
+        <di:waypoint x="1144.0" y="1668.0" />
+        <di:waypoint x="1201.0" y="1668.0" />
+        <di:waypoint x="1201.0" y="1794.0" />
+        <di:waypoint x="1258.0" y="1794.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_07" bpmnElement="SF_PR_T05_Action_07">
+        <di:waypoint x="1434.0" y="1668.0" />
+        <di:waypoint x="1552.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T05_Action_08" bpmnElement="SF_PR_T05_Action_08">
+        <di:waypoint x="1434.0" y="1794.0" />
+        <di:waypoint x="1493.0" y="1794.0" />
+        <di:waypoint x="1493.0" y="1668.0" />
+        <di:waypoint x="1552.0" y="1668.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T05_PyCli" bpmnElement="MF_T05_PyCli">
+        <di:waypoint x="898.0" y="445.0" />
+        <di:waypoint x="898.0" y="425.0" />
+        <di:waypoint x="842.0" y="425.0" />
+        <di:waypoint x="842.0" y="1954.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T05_VsCli" bpmnElement="MF_T05_VsCli">
+        <di:waypoint x="898.0" y="1399.0" />
+        <di:waypoint x="898.0" y="1379.0" />
+        <di:waypoint x="842.0" y="1379.0" />
+        <di:waypoint x="842.0" y="1954.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T05_ActCli" bpmnElement="MF_T05_ActCli">
+        <di:waypoint x="674.0" y="1635.0" />
+        <di:waypoint x="674.0" y="1615.0" />
+        <di:waypoint x="842.0" y="1615.0" />
+        <di:waypoint x="842.0" y="1954.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T05_ActSarif" bpmnElement="MF_T05_ActSarif">
+        <di:waypoint x="1346.0" y="1635.0" />
+        <di:waypoint x="1346.0" y="1615.0" />
+        <di:waypoint x="842.0" y="1615.0" />
+        <di:waypoint x="842.0" y="1954.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

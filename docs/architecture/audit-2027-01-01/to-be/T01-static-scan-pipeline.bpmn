@@ -1,0 +1,567 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T01" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T01" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:error id="ERR_NoAdapter" name="NoAdapterDetected" errorCode="NO_ADAPTER" />
+  <bpmn:error id="ERR_Scan" name="ScanErrorOrIncompleteCoverage" errorCode="SCAN_ERROR" />
+  <bpmn:dataStore id="DS1_Config" name=".agentshield.toml (ResolvedPolicy)" />
+  <bpmn:dataStore id="DS1_Workspace" name="Target Filesystem (CheckedDir 8MiB/d512)" />
+  <bpmn:dataStore id="DS1_Rules" name="Custom YAML Rules" />
+  <bpmn:dataStore id="DS1_Baseline" name="Baseline v2 JSON" />
+  <bpmn:dataStore id="DS1_Artifacts" name="Coverage / JSON / SARIF / HTML Artifacts" />
+  <bpmn:collaboration id="Collab_T01">
+    <bpmn:documentation>Pipeline estático TO-BE (invocado via callActivity com None Start Event): contexto único ScanContext, parse compartilhado pré-enriquecimento, AnalysisIndex imutável construído ANTES de T1_ResolveSanitizers e T1_EnrichTaintSSA, dominância visível/shadowed (identical_ordinal só sobre visible; promoção só se dominante ignorado por regra), fingerprint v2 antes da projeção redigida, GX1_CoverageGate e Baseline v2 ANTES da bifurcação GX1_LibMode (isolando apenas renderização no ramo CLI).</bpmn:documentation>
+    <bpmn:participant id="PT_T01_Engine" name="Static Analysis &amp; Detection Engine (TO-BE — Called by T00 / T02 / T05)" processRef="PR_T01" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T01" name="Unified Static Scan Pipeline" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T01">
+      <bpmn:lane id="L1_Policy" name="Validation, Trust &amp; Policy">
+        <bpmn:flowNodeRef>SE1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ValidateDest</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_OpenCheckedRoot</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ResolvePolicyOnce</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_LoadRules</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L1_Workspace" name="ScanContext, Shared Parse &amp; Adapters">
+        <bpmn:flowNodeRef>T1_BuildScanContext</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_DetectFrameworks</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX1_Detected</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE1_NoAdapter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE1_ScanError</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ParseShared</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ProjectTargets</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L1_Analysis" name="Unified AnalysisIndex (First) &amp; Rules">
+        <bpmn:flowNodeRef>T1_BuildAnalysisIndex</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ResolveSanitizers</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_EnrichTaintSSA</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP1_Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_RunIrRules</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_RunLineSinglePass</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_RunCustomRules</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP1_Join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_MergeVisibleShadowed</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L1_Output" name="Fingerprint v2, Policy, Redaction, Coverage Gate &amp; ReportModel">
+        <bpmn:flowNodeRef>T1_FingerprintV2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_ApplyPolicy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_RedactEvidence</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX1_CoverageGate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_FilterBaselineRisk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX1_LibMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE1_ScanOutcome</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1_RenderWriteAtomic</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE1_Verdict</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE1" name="ScanRequest (None Start)">
+      <bpmn:outgoing>SF_PR_T01_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T1_ValidateDest" name="Validate Options &amp; All Destination Paths (symlink-safe)">
+      <bpmn:incoming>SF_PR_T01_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_OpenCheckedRoot" name="Open CheckedDir Once">
+      <bpmn:incoming>SF_PR_T01_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_03</bpmn:outgoing>
+      <bpmn:property id="Prop_T1_OpenCheckedRoot" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T01_01">
+        <bpmn:sourceRef>DSR1_Ws</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T1_OpenCheckedRoot</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T1_ResolvePolicyOnce" name="Resolve Single ResolvedPolicy + stderr Trust Notice">
+      <bpmn:incoming>SF_PR_T01_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_04</bpmn:outgoing>
+      <bpmn:property id="Prop_T1_ResolvePolicyOnce" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T01_02">
+        <bpmn:sourceRef>DSR1_Cfg</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T1_ResolvePolicyOnce</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T1_LoadRules" name="Load Custom YAML Rules (strict explicit vs implicit)">
+      <bpmn:incoming>SF_PR_T01_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_05</bpmn:outgoing>
+      <bpmn:property id="Prop_T1_LoadRules" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T01_03">
+        <bpmn:sourceRef>DSR1_Rules</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T1_LoadRules</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T1_BuildScanContext" name="Init ScanContext (WorkspaceSnapshot + SyntaxTreeCache + Coverage)">
+      <bpmn:incoming>SF_PR_T01_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_06</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_DetectFrameworks" name="Detect 11 Frameworks (Declarative AdapterSpec + MCP/GPT/OpenClaw)">
+      <bpmn:incoming>SF_PR_T01_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_07</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX1_Detected" name="Adapters Detected?" gatewayDirection="Diverging" default="SF_PR_T01_10">
+      <bpmn:incoming>SF_PR_T01_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_08</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_09</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE1_NoAdapter" name="NoAdapter (0 &amp; no gaps)">
+      <bpmn:incoming>SF_PR_T01_08</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE1_NoAdapter" errorRef="ERR_NoAdapter" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE1_ScanError" name="Scan Error / Incomplete Coverage (Exit 2)">
+      <bpmn:incoming>SF_PR_T01_09</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T01_27</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE1_ScanError" errorRef="ERR_Scan" />
+    </bpmn:endEvent>
+    <bpmn:task id="T1_ParseShared" name="Shared Pre-Enrichment Parse (Python/TS/Shell/Schema + Partial/Failed gaps)">
+      <bpmn:incoming>SF_PR_T01_10</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_11</bpmn:outgoing>
+      <bpmn:property id="Prop_T1_ParseShared" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T01_04">
+        <bpmn:sourceRef>DSR1_Ws</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T1_ParseShared</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T1_ProjectTargets" name="Project ScanTargets (5 Surfaces, OpenClaw 1..N, GPT multi-OpenAPI)">
+      <bpmn:incoming>SF_PR_T01_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_BuildAnalysisIndex" name="Build Immutable AnalysisIndex (Syntax + Comment/String Mask)">
+      <bpmn:incoming>SF_PR_T01_12</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_13</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_ResolveSanitizers" name="Cross-File Tri-State Sanitizer Resolution (Homonymy-Safe, Masked Scope)">
+      <bpmn:incoming>SF_PR_T01_13</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_14</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_EnrichTaintSSA" name="1-Hop Taint + Composite Flow SSA (Function-Scoped Guard) + Interprocedural">
+      <bpmn:incoming>SF_PR_T01_14</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_15</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="GP1_Split" name="Logical Rule Fan-Out" gatewayDirection="Diverging">
+      <bpmn:incoming>SF_PR_T01_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_16</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_17</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_18</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T1_RunIrRules" name="Run IR Detectors (Unified Metadata -&gt; Finding)">
+      <bpmn:incoming>SF_PR_T01_16</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_19</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_RunLineSinglePass" name="Run Text/Window Detectors in Single Shared Pass">
+      <bpmn:incoming>SF_PR_T01_17</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_20</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_RunCustomRules" name="Run Validated Custom YAML Rules">
+      <bpmn:incoming>SF_PR_T01_18</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="GP1_Join" name="Deterministic Rule Merge" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T01_19</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T01_20</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T01_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_22</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T1_MergeVisibleShadowed" name="Classify visible/shadowed (identical_ordinal on visible only)">
+      <bpmn:incoming>SF_PR_T01_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_23</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_FingerprintV2" name="Assign Scheme-v2 SHA-256 Fingerprints (Pre-Redaction, Stable Ordinals)">
+      <bpmn:incoming>SF_PR_T01_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_24</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_ApplyPolicy" name="Apply Policy / Suppressions (Promote Shadowed Only if Dominant Rule-Ignored)">
+      <bpmn:incoming>SF_PR_T01_24</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_25</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T1_RedactEvidence" name="Project Redacted Evidence (All Secrets Masked, Preserving Finding/Fingerprint Pair)">
+      <bpmn:incoming>SF_PR_T01_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_26</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX1_CoverageGate" name="require_complete &amp;&amp; gaps &gt; 0?" gatewayDirection="Diverging" default="SF_PR_T01_28">
+      <bpmn:incoming>SF_PR_T01_26</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_27</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_28</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T1_FilterBaselineRisk" name="Filter Baseline v2 + Optional Experimental Risk">
+      <bpmn:incoming>SF_PR_T01_28</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_29</bpmn:outgoing>
+      <bpmn:property id="Prop_T1_FilterBaselineRisk" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T01_05">
+        <bpmn:sourceRef>DSR1_Base</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T1_FilterBaselineRisk</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX1_LibMode" name="Library Mode?" gatewayDirection="Diverging" default="SF_PR_T01_31">
+      <bpmn:incoming>SF_PR_T01_29</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_30</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T01_31</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE1_ScanOutcome" name="Return ScanOutcome (No CLI Render)">
+      <bpmn:incoming>SF_PR_T01_30</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:task id="T1_RenderWriteAtomic" name="Write --coverage-report &amp; Render ReportModel (JSON/SARIF/HTML/Console) Atomic">
+      <bpmn:incoming>SF_PR_T01_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T01_32</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T01_06">
+        <bpmn:targetRef>DSR1_Art</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE1_Verdict" name="Return Policy Verdict">
+      <bpmn:incoming>SF_PR_T01_32</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR1_Cfg" name="ResolvedPolicy" dataStoreRef="DS1_Config" />
+    <bpmn:dataStoreReference id="DSR1_Ws" name="Target Repo" dataStoreRef="DS1_Workspace" />
+    <bpmn:dataStoreReference id="DSR1_Rules" name="Custom Rules" dataStoreRef="DS1_Rules" />
+    <bpmn:dataStoreReference id="DSR1_Base" name="Baseline v2" dataStoreRef="DS1_Baseline" />
+    <bpmn:dataStoreReference id="DSR1_Art" name="Reports" dataStoreRef="DS1_Artifacts" />
+    <bpmn:sequenceFlow id="SF_PR_T01_01" sourceRef="SE1" targetRef="T1_ValidateDest" />
+    <bpmn:sequenceFlow id="SF_PR_T01_02" sourceRef="T1_ValidateDest" targetRef="T1_OpenCheckedRoot" />
+    <bpmn:sequenceFlow id="SF_PR_T01_03" sourceRef="T1_OpenCheckedRoot" targetRef="T1_ResolvePolicyOnce" />
+    <bpmn:sequenceFlow id="SF_PR_T01_04" sourceRef="T1_ResolvePolicyOnce" targetRef="T1_LoadRules" />
+    <bpmn:sequenceFlow id="SF_PR_T01_05" sourceRef="T1_LoadRules" targetRef="T1_BuildScanContext" />
+    <bpmn:sequenceFlow id="SF_PR_T01_06" sourceRef="T1_BuildScanContext" targetRef="T1_DetectFrameworks" />
+    <bpmn:sequenceFlow id="SF_PR_T01_07" sourceRef="T1_DetectFrameworks" targetRef="GX1_Detected" />
+    <bpmn:sequenceFlow id="SF_PR_T01_08" sourceRef="GX1_Detected" targetRef="EE1_NoAdapter" name="0 &amp; sem lacunas">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">adapters == 0 and gaps == 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T01_09" sourceRef="GX1_Detected" targetRef="EE1_ScanError" name="0 &amp; com lacunas">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">adapters == 0 and gaps &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T01_10" sourceRef="GX1_Detected" targetRef="T1_ParseShared" name="&gt;=1" />
+    <bpmn:sequenceFlow id="SF_PR_T01_11" sourceRef="T1_ParseShared" targetRef="T1_ProjectTargets" />
+    <bpmn:sequenceFlow id="SF_PR_T01_12" sourceRef="T1_ProjectTargets" targetRef="T1_BuildAnalysisIndex" />
+    <bpmn:sequenceFlow id="SF_PR_T01_13" sourceRef="T1_BuildAnalysisIndex" targetRef="T1_ResolveSanitizers" />
+    <bpmn:sequenceFlow id="SF_PR_T01_14" sourceRef="T1_ResolveSanitizers" targetRef="T1_EnrichTaintSSA" />
+    <bpmn:sequenceFlow id="SF_PR_T01_15" sourceRef="T1_EnrichTaintSSA" targetRef="GP1_Split" />
+    <bpmn:sequenceFlow id="SF_PR_T01_16" sourceRef="GP1_Split" targetRef="T1_RunIrRules" />
+    <bpmn:sequenceFlow id="SF_PR_T01_17" sourceRef="GP1_Split" targetRef="T1_RunLineSinglePass" />
+    <bpmn:sequenceFlow id="SF_PR_T01_18" sourceRef="GP1_Split" targetRef="T1_RunCustomRules" />
+    <bpmn:sequenceFlow id="SF_PR_T01_19" sourceRef="T1_RunIrRules" targetRef="GP1_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T01_20" sourceRef="T1_RunLineSinglePass" targetRef="GP1_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T01_21" sourceRef="T1_RunCustomRules" targetRef="GP1_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T01_22" sourceRef="GP1_Join" targetRef="T1_MergeVisibleShadowed" />
+    <bpmn:sequenceFlow id="SF_PR_T01_23" sourceRef="T1_MergeVisibleShadowed" targetRef="T1_FingerprintV2" />
+    <bpmn:sequenceFlow id="SF_PR_T01_24" sourceRef="T1_FingerprintV2" targetRef="T1_ApplyPolicy" />
+    <bpmn:sequenceFlow id="SF_PR_T01_25" sourceRef="T1_ApplyPolicy" targetRef="T1_RedactEvidence" />
+    <bpmn:sequenceFlow id="SF_PR_T01_26" sourceRef="T1_RedactEvidence" targetRef="GX1_CoverageGate" />
+    <bpmn:sequenceFlow id="SF_PR_T01_27" sourceRef="GX1_CoverageGate" targetRef="EE1_ScanError" name="Sim (Fail-Closed)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">require_complete and gaps &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T01_28" sourceRef="GX1_CoverageGate" targetRef="T1_FilterBaselineRisk" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T01_29" sourceRef="T1_FilterBaselineRisk" targetRef="GX1_LibMode" />
+    <bpmn:sequenceFlow id="SF_PR_T01_30" sourceRef="GX1_LibMode" targetRef="EE1_ScanOutcome" name="Sim (Lib)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">caller_mode == 'library'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T01_31" sourceRef="GX1_LibMode" targetRef="T1_RenderWriteAtomic" name="Não (CLI)" />
+    <bpmn:sequenceFlow id="SF_PR_T01_32" sourceRef="T1_RenderWriteAtomic" targetRef="EE1_Verdict" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T01" name="T01 — Unified Static Scan Pipeline (TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T01" bpmnElement="Collab_T01">
+      <bpmndi:BPMNShape id="Shape_PT_T01_Engine" bpmnElement="PT_T01_Engine" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="5636.0" height="1408.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L1_Policy" bpmnElement="L1_Policy" isHorizontal="true">
+        <dc:Bounds x="72.0" y="40.0" width="5604.0" height="200.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L1_Workspace" bpmnElement="L1_Workspace" isHorizontal="true">
+        <dc:Bounds x="72.0" y="240.0" width="5604.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L1_Analysis" bpmnElement="L1_Analysis" isHorizontal="true">
+        <dc:Bounds x="72.0" y="566.0" width="5604.0" height="452.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L1_Output" bpmnElement="L1_Output" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1018.0" width="5604.0" height="430.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE1" bpmnElement="SE1">
+        <dc:Bounds x="208.0" y="98.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ValidateDest" bpmnElement="T1_ValidateDest">
+        <dc:Bounds x="362.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_OpenCheckedRoot" bpmnElement="T1_OpenCheckedRoot">
+        <dc:Bounds x="586.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ResolvePolicyOnce" bpmnElement="T1_ResolvePolicyOnce">
+        <dc:Bounds x="810.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_LoadRules" bpmnElement="T1_LoadRules">
+        <dc:Bounds x="1034.0" y="83.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_BuildScanContext" bpmnElement="T1_BuildScanContext">
+        <dc:Bounds x="1258.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_DetectFrameworks" bpmnElement="T1_DetectFrameworks">
+        <dc:Bounds x="1482.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX1_Detected" bpmnElement="GX1_Detected">
+        <dc:Bounds x="1772.0" y="294.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE1_NoAdapter" bpmnElement="EE1_NoAdapter">
+        <dc:Bounds x="2000.0" y="298.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE1_ScanError" bpmnElement="EE1_ScanError">
+        <dc:Bounds x="4912.0" y="298.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ParseShared" bpmnElement="T1_ParseShared">
+        <dc:Bounds x="1930.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ProjectTargets" bpmnElement="T1_ProjectTargets">
+        <dc:Bounds x="2154.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_BuildAnalysisIndex" bpmnElement="T1_BuildAnalysisIndex">
+        <dc:Bounds x="2378.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ResolveSanitizers" bpmnElement="T1_ResolveSanitizers">
+        <dc:Bounds x="2602.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_EnrichTaintSSA" bpmnElement="T1_EnrichTaintSSA">
+        <dc:Bounds x="2826.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP1_Split" bpmnElement="GP1_Split">
+        <dc:Bounds x="3116.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_RunIrRules" bpmnElement="T1_RunIrRules">
+        <dc:Bounds x="3274.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_RunLineSinglePass" bpmnElement="T1_RunLineSinglePass">
+        <dc:Bounds x="3274.0" y="735.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_RunCustomRules" bpmnElement="T1_RunCustomRules">
+        <dc:Bounds x="3274.0" y="861.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP1_Join" bpmnElement="GP1_Join">
+        <dc:Bounds x="3564.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_MergeVisibleShadowed" bpmnElement="T1_MergeVisibleShadowed">
+        <dc:Bounds x="3722.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_FingerprintV2" bpmnElement="T1_FingerprintV2">
+        <dc:Bounds x="3946.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_ApplyPolicy" bpmnElement="T1_ApplyPolicy">
+        <dc:Bounds x="4170.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_RedactEvidence" bpmnElement="T1_RedactEvidence">
+        <dc:Bounds x="4394.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX1_CoverageGate" bpmnElement="GX1_CoverageGate">
+        <dc:Bounds x="4684.0" y="1072.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_FilterBaselineRisk" bpmnElement="T1_FilterBaselineRisk">
+        <dc:Bounds x="4842.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX1_LibMode" bpmnElement="GX1_LibMode">
+        <dc:Bounds x="5132.0" y="1072.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE1_ScanOutcome" bpmnElement="EE1_ScanOutcome">
+        <dc:Bounds x="5360.0" y="1076.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1_RenderWriteAtomic" bpmnElement="T1_RenderWriteAtomic">
+        <dc:Bounds x="5290.0" y="1187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE1_Verdict" bpmnElement="EE1_Verdict">
+        <dc:Bounds x="5584.0" y="1076.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR1_Cfg" bpmnElement="DSR1_Cfg">
+        <dc:Bounds x="146.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR1_Ws" bpmnElement="DSR1_Ws">
+        <dc:Bounds x="248.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR1_Rules" bpmnElement="DSR1_Rules">
+        <dc:Bounds x="350.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR1_Base" bpmnElement="DSR1_Base">
+        <dc:Bounds x="452.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR1_Art" bpmnElement="DSR1_Art">
+        <dc:Bounds x="554.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T01_01" bpmnElement="DIA_PR_T01_01">
+        <di:waypoint x="302.0" y="1389.0" />
+        <di:waypoint x="444.0" y="1389.0" />
+        <di:waypoint x="444.0" y="116.0" />
+        <di:waypoint x="586.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T01_02" bpmnElement="DIA_PR_T01_02">
+        <di:waypoint x="200.0" y="1389.0" />
+        <di:waypoint x="505.0" y="1389.0" />
+        <di:waypoint x="505.0" y="116.0" />
+        <di:waypoint x="810.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T01_03" bpmnElement="DIA_PR_T01_03">
+        <di:waypoint x="404.0" y="1389.0" />
+        <di:waypoint x="719.0" y="1389.0" />
+        <di:waypoint x="719.0" y="116.0" />
+        <di:waypoint x="1034.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T01_04" bpmnElement="DIA_PR_T01_04">
+        <di:waypoint x="302.0" y="1389.0" />
+        <di:waypoint x="1116.0" y="1389.0" />
+        <di:waypoint x="1116.0" y="442.0" />
+        <di:waypoint x="1930.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T01_05" bpmnElement="DIA_PR_T01_05">
+        <di:waypoint x="506.0" y="1389.0" />
+        <di:waypoint x="2674.0" y="1389.0" />
+        <di:waypoint x="2674.0" y="1094.0" />
+        <di:waypoint x="4842.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T01_06" bpmnElement="DOA_PR_T01_06">
+        <di:waypoint x="5378.0" y="1187.0" />
+        <di:waypoint x="5378.0" y="1167.0" />
+        <di:waypoint x="581.0" y="1167.0" />
+        <di:waypoint x="581.0" y="1366.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_01" bpmnElement="SF_PR_T01_01">
+        <di:waypoint x="244.0" y="116.0" />
+        <di:waypoint x="362.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_02" bpmnElement="SF_PR_T01_02">
+        <di:waypoint x="538.0" y="116.0" />
+        <di:waypoint x="586.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_03" bpmnElement="SF_PR_T01_03">
+        <di:waypoint x="762.0" y="116.0" />
+        <di:waypoint x="810.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_04" bpmnElement="SF_PR_T01_04">
+        <di:waypoint x="986.0" y="116.0" />
+        <di:waypoint x="1034.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_05" bpmnElement="SF_PR_T01_05">
+        <di:waypoint x="1210.0" y="116.0" />
+        <di:waypoint x="1234.0" y="116.0" />
+        <di:waypoint x="1234.0" y="316.0" />
+        <di:waypoint x="1258.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_06" bpmnElement="SF_PR_T01_06">
+        <di:waypoint x="1434.0" y="316.0" />
+        <di:waypoint x="1482.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_07" bpmnElement="SF_PR_T01_07">
+        <di:waypoint x="1658.0" y="316.0" />
+        <di:waypoint x="1772.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_08" bpmnElement="SF_PR_T01_08">
+        <di:waypoint x="1816.0" y="316.0" />
+        <di:waypoint x="2000.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_09" bpmnElement="SF_PR_T01_09">
+        <di:waypoint x="1816.0" y="316.0" />
+        <di:waypoint x="4912.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_10" bpmnElement="SF_PR_T01_10">
+        <di:waypoint x="1816.0" y="316.0" />
+        <di:waypoint x="1873.0" y="316.0" />
+        <di:waypoint x="1873.0" y="442.0" />
+        <di:waypoint x="1930.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_11" bpmnElement="SF_PR_T01_11">
+        <di:waypoint x="2106.0" y="442.0" />
+        <di:waypoint x="2130.0" y="442.0" />
+        <di:waypoint x="2130.0" y="316.0" />
+        <di:waypoint x="2154.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_12" bpmnElement="SF_PR_T01_12">
+        <di:waypoint x="2330.0" y="316.0" />
+        <di:waypoint x="2354.0" y="316.0" />
+        <di:waypoint x="2354.0" y="642.0" />
+        <di:waypoint x="2378.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_13" bpmnElement="SF_PR_T01_13">
+        <di:waypoint x="2554.0" y="642.0" />
+        <di:waypoint x="2602.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_14" bpmnElement="SF_PR_T01_14">
+        <di:waypoint x="2778.0" y="642.0" />
+        <di:waypoint x="2826.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_15" bpmnElement="SF_PR_T01_15">
+        <di:waypoint x="3002.0" y="642.0" />
+        <di:waypoint x="3116.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_16" bpmnElement="SF_PR_T01_16">
+        <di:waypoint x="3160.0" y="642.0" />
+        <di:waypoint x="3274.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_17" bpmnElement="SF_PR_T01_17">
+        <di:waypoint x="3160.0" y="642.0" />
+        <di:waypoint x="3217.0" y="642.0" />
+        <di:waypoint x="3217.0" y="768.0" />
+        <di:waypoint x="3274.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_18" bpmnElement="SF_PR_T01_18">
+        <di:waypoint x="3160.0" y="642.0" />
+        <di:waypoint x="3217.0" y="642.0" />
+        <di:waypoint x="3217.0" y="894.0" />
+        <di:waypoint x="3274.0" y="894.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_19" bpmnElement="SF_PR_T01_19">
+        <di:waypoint x="3450.0" y="642.0" />
+        <di:waypoint x="3564.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_20" bpmnElement="SF_PR_T01_20">
+        <di:waypoint x="3450.0" y="768.0" />
+        <di:waypoint x="3507.0" y="768.0" />
+        <di:waypoint x="3507.0" y="642.0" />
+        <di:waypoint x="3564.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_21" bpmnElement="SF_PR_T01_21">
+        <di:waypoint x="3450.0" y="894.0" />
+        <di:waypoint x="3507.0" y="894.0" />
+        <di:waypoint x="3507.0" y="642.0" />
+        <di:waypoint x="3564.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_22" bpmnElement="SF_PR_T01_22">
+        <di:waypoint x="3608.0" y="642.0" />
+        <di:waypoint x="3722.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_23" bpmnElement="SF_PR_T01_23">
+        <di:waypoint x="3898.0" y="642.0" />
+        <di:waypoint x="3922.0" y="642.0" />
+        <di:waypoint x="3922.0" y="1094.0" />
+        <di:waypoint x="3946.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_24" bpmnElement="SF_PR_T01_24">
+        <di:waypoint x="4122.0" y="1094.0" />
+        <di:waypoint x="4170.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_25" bpmnElement="SF_PR_T01_25">
+        <di:waypoint x="4346.0" y="1094.0" />
+        <di:waypoint x="4394.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_26" bpmnElement="SF_PR_T01_26">
+        <di:waypoint x="4570.0" y="1094.0" />
+        <di:waypoint x="4684.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_27" bpmnElement="SF_PR_T01_27">
+        <di:waypoint x="4728.0" y="1094.0" />
+        <di:waypoint x="4820.0" y="1094.0" />
+        <di:waypoint x="4820.0" y="316.0" />
+        <di:waypoint x="4912.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_28" bpmnElement="SF_PR_T01_28">
+        <di:waypoint x="4728.0" y="1094.0" />
+        <di:waypoint x="4842.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_29" bpmnElement="SF_PR_T01_29">
+        <di:waypoint x="5018.0" y="1094.0" />
+        <di:waypoint x="5132.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_30" bpmnElement="SF_PR_T01_30">
+        <di:waypoint x="5176.0" y="1094.0" />
+        <di:waypoint x="5360.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_31" bpmnElement="SF_PR_T01_31">
+        <di:waypoint x="5176.0" y="1094.0" />
+        <di:waypoint x="5233.0" y="1094.0" />
+        <di:waypoint x="5233.0" y="1220.0" />
+        <di:waypoint x="5290.0" y="1220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T01_32" bpmnElement="SF_PR_T01_32">
+        <di:waypoint x="5466.0" y="1220.0" />
+        <di:waypoint x="5525.0" y="1220.0" />
+        <di:waypoint x="5525.0" y="1094.0" />
+        <di:waypoint x="5584.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

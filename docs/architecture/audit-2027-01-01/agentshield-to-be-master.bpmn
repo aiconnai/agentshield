@@ -1,0 +1,551 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T00" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T00" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:dataStore id="DS_StatusFile" name="scan-status-v1 JSON (noclobber)" />
+  <bpmn:collaboration id="Collab_T00">
+    <bpmn:documentation>Visão mestre TO-BE: todas as superfícies convergem para uma fronteira única de invocação, delegam aos motores T01..T04 via callActivity com boundaryEvent de erro em CA0_Scan e CA0_Project, convergem em um único ExecutionOutcome antes de gravar scan-status-v1 e mapeiam o código de saída com default fail-closed em Exit 2 (EE0_Exit0 requer condição positiva explícita).</bpmn:documentation>
+    <bpmn:participant id="PT_T00_Clients" name="External Surfaces: Operator CLI / Rust Host / Python SDK / VS Code / GitHub Action" />
+    <bpmn:participant id="PT_T00_Platform" name="AgentShield TO-BE Platform (Dispatcher -&gt; Engines -&gt; Single ExecutionOutcome)" processRef="PR_T00" />
+    <bpmn:messageFlow id="MF_T00_In" sourceRef="PT_T00_Clients" targetRef="SE0_Invocation" name="Command / ScanRequest" />
+    <bpmn:messageFlow id="MF_T00_OutLib" sourceRef="EE0_LibraryResult" targetRef="PT_T00_Clients" name="ScanOutcome / ShieldError" />
+    <bpmn:messageFlow id="MF_T00_Out0" sourceRef="EE0_Exit0" targetRef="PT_T00_Clients" name="Exit 0 + Reports" />
+    <bpmn:messageFlow id="MF_T00_Out1" sourceRef="EE0_Exit1" targetRef="PT_T00_Clients" name="Exit 1 (Policy/Verify)" />
+    <bpmn:messageFlow id="MF_T00_Out2" sourceRef="EE0_Exit2" targetRef="PT_T00_Clients" name="Exit 2 (Error/Coverage)" />
+    <bpmn:messageFlow id="MF_T00_Out3" sourceRef="EE0_Exit3" targetRef="PT_T00_Clients" name="Exit 3 (Guard Block)" />
+    <bpmn:messageFlow id="MF_T00_OutChild" sourceRef="EE0_ChildCode" targetRef="PT_T00_Clients" name="Child Exit Code" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T00" name="AgentShield TO-BE Master Dispatcher" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T00">
+      <bpmn:lane id="L0_Entry" name="Entry &amp; Routing">
+        <bpmn:flowNodeRef>SE0_Invocation</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_Surface</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T0_ParseArgs</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_Command</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T0_PrepareQuickstart</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T0_SetupOrConsult</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_ScanM</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L0_Engines" name="Core Engines (callActivity + Error Boundary)">
+        <bpmn:flowNodeRef>CA0_Scan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE0_ScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA0_Project</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE0_ProjErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA0_Guard</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA0_Wrap</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L0_Outcome" name="Single ExecutionOutcome &amp; Fail-Closed Exit Mapper">
+        <bpmn:flowNodeRef>GX0_OutcomeM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T0_BuildOutcome</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_Return</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_LibraryResult</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_StatusReq</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T0_WriteStatus</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_ExitM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX0_Exit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_Exit0</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_Exit1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_Exit2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_Exit3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE0_ChildCode</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE0_Invocation" name="Invocation">
+      <bpmn:outgoing>SF_PR_T00_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_SE0_Invocation" />
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="GX0_Surface" name="In-Process Rust?" gatewayDirection="Diverging" default="SF_PR_T00_03">
+      <bpmn:incoming>SF_PR_T00_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_02</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_03</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T0_ParseArgs" name="Parse CLI Args &amp; Validate Flags">
+      <bpmn:incoming>SF_PR_T00_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_04</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX0_Command" name="Command?" gatewayDirection="Diverging" default="SF_PR_T00_10">
+      <bpmn:incoming>SF_PR_T00_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_06</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_07</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_08</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_09</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T0_PrepareQuickstart" name="Quickstart Safe Template (atomic no-follow)">
+      <bpmn:incoming>SF_PR_T00_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_11</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T0_SetupOrConsult" name="init (--egress, no-follow) / ci install / doctor / list-rules / list-suppressions">
+      <bpmn:incoming>SF_PR_T00_10</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_19</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX0_ScanM" name="Scan Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T00_02</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_05</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_12</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:callActivity id="CA0_Scan" name="T01 Unified Static Scan" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T00_12</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_13</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE0_ScanErr" name="Catch Scan/NoAdapter Error" attachedToRef="CA0_Scan" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T00_14</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE0_ScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:callActivity id="CA0_Project" name="T02 Fix / Suppress / Certify / Verify / Discover" calledElement="PR_T02">
+      <bpmn:incoming>SF_PR_T00_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_15</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE0_ProjErr" name="Catch Project/Verify Error" attachedToRef="CA0_Project" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T00_16</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE0_ProjErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:callActivity id="CA0_Guard" name="T03 Runtime Guard &amp; MCP Proxy" calledElement="PR_T03">
+      <bpmn:incoming>SF_PR_T00_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_17</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:callActivity id="CA0_Wrap" name="T04 Egress Wrap &amp; Forward Proxy" calledElement="PR_T04">
+      <bpmn:incoming>SF_PR_T00_09</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_18</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:exclusiveGateway id="GX0_OutcomeM" name="Outcome Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T00_13</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_14</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_15</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_16</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_17</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_18</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_19</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_20</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T0_BuildOutcome" name="Build Single ExecutionOutcome (incl. Caught Errors)">
+      <bpmn:incoming>SF_PR_T00_20</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX0_Return" name="Rust Library Caller?" gatewayDirection="Diverging" default="SF_PR_T00_23">
+      <bpmn:incoming>SF_PR_T00_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_22</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_23</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE0_LibraryResult" name="Return ScanOutcome / ShieldError">
+      <bpmn:incoming>SF_PR_T00_22</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_LibraryResult" />
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="GX0_StatusReq" name="--status-file requested?" gatewayDirection="Diverging" default="SF_PR_T00_25">
+      <bpmn:incoming>SF_PR_T00_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_24</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_25</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T0_WriteStatus" name="Persist scan-status-v1 (atomic noclobber)">
+      <bpmn:incoming>SF_PR_T00_24</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_26</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T00_01">
+        <bpmn:targetRef>DSR0_Status</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX0_ExitM" name="Exit Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T00_25</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T00_26</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_27</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX0_Exit" name="Map Exit Code (Fail-Closed Default=2)" gatewayDirection="Diverging" default="SF_PR_T00_30">
+      <bpmn:incoming>SF_PR_T00_27</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T00_28</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_29</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_30</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_31</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T00_32</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE0_Exit0" name="Exit 0 (Explicit Pass)">
+      <bpmn:incoming>SF_PR_T00_28</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_Exit0" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE0_Exit1" name="Exit 1 (Policy Fail / Verify Failed)">
+      <bpmn:incoming>SF_PR_T00_29</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_Exit1" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE0_Exit2" name="Exit 2 (Error / Coverage / Unknown)">
+      <bpmn:incoming>SF_PR_T00_30</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_Exit2" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE0_Exit3" name="Exit 3 (Runtime Guard Block)">
+      <bpmn:incoming>SF_PR_T00_31</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_Exit3" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE0_ChildCode" name="Child Exit Code (wrap / stdio)">
+      <bpmn:incoming>SF_PR_T00_32</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE0_ChildCode" />
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR0_Status" name="scan-status-v1" dataStoreRef="DS_StatusFile" />
+    <bpmn:sequenceFlow id="SF_PR_T00_01" sourceRef="SE0_Invocation" targetRef="GX0_Surface" />
+    <bpmn:sequenceFlow id="SF_PR_T00_02" sourceRef="GX0_Surface" targetRef="GX0_ScanM" name="Sim (Rust)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">surface == 'rust_library'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_03" sourceRef="GX0_Surface" targetRef="T0_ParseArgs" name="Não (CLI)" />
+    <bpmn:sequenceFlow id="SF_PR_T00_04" sourceRef="T0_ParseArgs" targetRef="GX0_Command" />
+    <bpmn:sequenceFlow id="SF_PR_T00_05" sourceRef="GX0_Command" targetRef="GX0_ScanM" name="scan">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'scan'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_06" sourceRef="GX0_Command" targetRef="T0_PrepareQuickstart" name="quickstart">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'quickstart'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_07" sourceRef="GX0_Command" targetRef="CA0_Project" name="fix|suppress|certify|verify|discover">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd in ('fix','suppress','certify','verify','discover')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_08" sourceRef="GX0_Command" targetRef="CA0_Guard" name="guard">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'guard'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_09" sourceRef="GX0_Command" targetRef="CA0_Wrap" name="wrap">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'wrap'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_10" sourceRef="GX0_Command" targetRef="T0_SetupOrConsult" name="setup/consult" />
+    <bpmn:sequenceFlow id="SF_PR_T00_11" sourceRef="T0_PrepareQuickstart" targetRef="GX0_ScanM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_12" sourceRef="GX0_ScanM" targetRef="CA0_Scan" />
+    <bpmn:sequenceFlow id="SF_PR_T00_13" sourceRef="CA0_Scan" targetRef="GX0_OutcomeM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_14" sourceRef="BE0_ScanErr" targetRef="GX0_OutcomeM" name="Error Caught" />
+    <bpmn:sequenceFlow id="SF_PR_T00_15" sourceRef="CA0_Project" targetRef="GX0_OutcomeM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_16" sourceRef="BE0_ProjErr" targetRef="GX0_OutcomeM" name="Error Caught" />
+    <bpmn:sequenceFlow id="SF_PR_T00_17" sourceRef="CA0_Guard" targetRef="GX0_OutcomeM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_18" sourceRef="CA0_Wrap" targetRef="GX0_OutcomeM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_19" sourceRef="T0_SetupOrConsult" targetRef="GX0_OutcomeM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_20" sourceRef="GX0_OutcomeM" targetRef="T0_BuildOutcome" />
+    <bpmn:sequenceFlow id="SF_PR_T00_21" sourceRef="T0_BuildOutcome" targetRef="GX0_Return" />
+    <bpmn:sequenceFlow id="SF_PR_T00_22" sourceRef="GX0_Return" targetRef="EE0_LibraryResult" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">surface == 'rust_library'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_23" sourceRef="GX0_Return" targetRef="GX0_StatusReq" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T00_24" sourceRef="GX0_StatusReq" targetRef="T0_WriteStatus" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">status_file_requested</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_25" sourceRef="GX0_StatusReq" targetRef="GX0_ExitM" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T00_26" sourceRef="T0_WriteStatus" targetRef="GX0_ExitM" />
+    <bpmn:sequenceFlow id="SF_PR_T00_27" sourceRef="GX0_ExitM" targetRef="GX0_Exit" />
+    <bpmn:sequenceFlow id="SF_PR_T00_28" sourceRef="GX0_Exit" targetRef="EE0_Exit0" name="0">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">outcome in ('pass','quickstart_no_adapter')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_29" sourceRef="GX0_Exit" targetRef="EE0_Exit1" name="1">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">outcome in ('failed_policy','verify_failed','overwrite_refused')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_30" sourceRef="GX0_Exit" targetRef="EE0_Exit2" name="2 (Default Fail-Closed)" />
+    <bpmn:sequenceFlow id="SF_PR_T00_31" sourceRef="GX0_Exit" targetRef="EE0_Exit3" name="3">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">outcome == 'guard_block'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T00_32" sourceRef="GX0_Exit" targetRef="EE0_ChildCode" name="child">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">outcome == 'child_exit'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T00" name="T00 — AgentShield TO-BE Master Collaboration">
+    <bpmndi:BPMNPlane id="Plane_T00" bpmnElement="Collab_T00">
+      <bpmndi:BPMNShape id="Shape_PT_T00_Clients" bpmnElement="PT_T00_Clients" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="3396.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T00_Platform" bpmnElement="PT_T00_Platform" isHorizontal="true">
+        <dc:Bounds x="40.0" y="144.0" width="3396.0" height="1586.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L0_Entry" bpmnElement="L0_Entry" isHorizontal="true">
+        <dc:Bounds x="72.0" y="144.0" width="3364.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L0_Engines" bpmnElement="L0_Engines" isHorizontal="true">
+        <dc:Bounds x="72.0" y="470.0" width="3364.0" height="452.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L0_Outcome" bpmnElement="L0_Outcome" isHorizontal="true">
+        <dc:Bounds x="72.0" y="922.0" width="3364.0" height="808.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE0_Invocation" bpmnElement="SE0_Invocation">
+        <dc:Bounds x="208.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_Surface" bpmnElement="GX0_Surface">
+        <dc:Bounds x="428.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T0_ParseArgs" bpmnElement="T0_ParseArgs">
+        <dc:Bounds x="586.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_Command" bpmnElement="GX0_Command">
+        <dc:Bounds x="876.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T0_PrepareQuickstart" bpmnElement="T0_PrepareQuickstart">
+        <dc:Bounds x="1034.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T0_SetupOrConsult" bpmnElement="T0_SetupOrConsult">
+        <dc:Bounds x="1034.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_ScanM" bpmnElement="GX0_ScanM">
+        <dc:Bounds x="1324.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA0_Scan" bpmnElement="CA0_Scan">
+        <dc:Bounds x="1482.0" y="513.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE0_ScanErr" bpmnElement="BE0_ScanErr">
+        <dc:Bounds x="1555.0" y="564.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA0_Project" bpmnElement="CA0_Project">
+        <dc:Bounds x="1034.0" y="513.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE0_ProjErr" bpmnElement="BE0_ProjErr">
+        <dc:Bounds x="1107.0" y="564.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA0_Guard" bpmnElement="CA0_Guard">
+        <dc:Bounds x="1034.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA0_Wrap" bpmnElement="CA0_Wrap">
+        <dc:Bounds x="1034.0" y="765.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_OutcomeM" bpmnElement="GX0_OutcomeM">
+        <dc:Bounds x="1772.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T0_BuildOutcome" bpmnElement="T0_BuildOutcome">
+        <dc:Bounds x="1930.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_Return" bpmnElement="GX0_Return">
+        <dc:Bounds x="2220.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_LibraryResult" bpmnElement="EE0_LibraryResult">
+        <dc:Bounds x="2448.0" y="980.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_StatusReq" bpmnElement="GX0_StatusReq">
+        <dc:Bounds x="2444.0" y="1102.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T0_WriteStatus" bpmnElement="T0_WriteStatus">
+        <dc:Bounds x="2602.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_ExitM" bpmnElement="GX0_ExitM">
+        <dc:Bounds x="2892.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX0_Exit" bpmnElement="GX0_Exit">
+        <dc:Bounds x="3116.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_Exit0" bpmnElement="EE0_Exit0">
+        <dc:Bounds x="3344.0" y="980.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_Exit1" bpmnElement="EE0_Exit1">
+        <dc:Bounds x="3344.0" y="1106.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_Exit2" bpmnElement="EE0_Exit2">
+        <dc:Bounds x="3344.0" y="1232.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_Exit3" bpmnElement="EE0_Exit3">
+        <dc:Bounds x="3344.0" y="1358.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE0_ChildCode" bpmnElement="EE0_ChildCode">
+        <dc:Bounds x="3344.0" y="1484.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR0_Status" bpmnElement="DSR0_Status">
+        <dc:Bounds x="146.0" y="1648.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T00_01" bpmnElement="DOA_PR_T00_01">
+        <di:waypoint x="2690.0" y="965.0" />
+        <di:waypoint x="2690.0" y="945.0" />
+        <di:waypoint x="173.0" y="945.0" />
+        <di:waypoint x="173.0" y="1648.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_01" bpmnElement="SF_PR_T00_01">
+        <di:waypoint x="244.0" y="220.0" />
+        <di:waypoint x="428.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_02" bpmnElement="SF_PR_T00_02">
+        <di:waypoint x="472.0" y="220.0" />
+        <di:waypoint x="1324.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_03" bpmnElement="SF_PR_T00_03">
+        <di:waypoint x="472.0" y="220.0" />
+        <di:waypoint x="586.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_04" bpmnElement="SF_PR_T00_04">
+        <di:waypoint x="762.0" y="220.0" />
+        <di:waypoint x="876.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_05" bpmnElement="SF_PR_T00_05">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="1324.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_06" bpmnElement="SF_PR_T00_06">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="1034.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_07" bpmnElement="SF_PR_T00_07">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="977.0" y="220.0" />
+        <di:waypoint x="977.0" y="546.0" />
+        <di:waypoint x="1034.0" y="546.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_08" bpmnElement="SF_PR_T00_08">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="977.0" y="220.0" />
+        <di:waypoint x="977.0" y="672.0" />
+        <di:waypoint x="1034.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_09" bpmnElement="SF_PR_T00_09">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="977.0" y="220.0" />
+        <di:waypoint x="977.0" y="798.0" />
+        <di:waypoint x="1034.0" y="798.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_10" bpmnElement="SF_PR_T00_10">
+        <di:waypoint x="920.0" y="220.0" />
+        <di:waypoint x="977.0" y="220.0" />
+        <di:waypoint x="977.0" y="346.0" />
+        <di:waypoint x="1034.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_11" bpmnElement="SF_PR_T00_11">
+        <di:waypoint x="1210.0" y="220.0" />
+        <di:waypoint x="1324.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_12" bpmnElement="SF_PR_T00_12">
+        <di:waypoint x="1368.0" y="220.0" />
+        <di:waypoint x="1425.0" y="220.0" />
+        <di:waypoint x="1425.0" y="546.0" />
+        <di:waypoint x="1482.0" y="546.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_13" bpmnElement="SF_PR_T00_13">
+        <di:waypoint x="1658.0" y="546.0" />
+        <di:waypoint x="1715.0" y="546.0" />
+        <di:waypoint x="1715.0" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_14" bpmnElement="SF_PR_T00_14">
+        <di:waypoint x="1585.0" y="579.0" />
+        <di:waypoint x="1678.5" y="579.0" />
+        <di:waypoint x="1678.5" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_15" bpmnElement="SF_PR_T00_15">
+        <di:waypoint x="1210.0" y="546.0" />
+        <di:waypoint x="1491.0" y="546.0" />
+        <di:waypoint x="1491.0" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_16" bpmnElement="SF_PR_T00_16">
+        <di:waypoint x="1137.0" y="579.0" />
+        <di:waypoint x="1454.5" y="579.0" />
+        <di:waypoint x="1454.5" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_17" bpmnElement="SF_PR_T00_17">
+        <di:waypoint x="1210.0" y="672.0" />
+        <di:waypoint x="1491.0" y="672.0" />
+        <di:waypoint x="1491.0" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_18" bpmnElement="SF_PR_T00_18">
+        <di:waypoint x="1210.0" y="798.0" />
+        <di:waypoint x="1491.0" y="798.0" />
+        <di:waypoint x="1491.0" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_19" bpmnElement="SF_PR_T00_19">
+        <di:waypoint x="1210.0" y="346.0" />
+        <di:waypoint x="1491.0" y="346.0" />
+        <di:waypoint x="1491.0" y="998.0" />
+        <di:waypoint x="1772.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_20" bpmnElement="SF_PR_T00_20">
+        <di:waypoint x="1816.0" y="998.0" />
+        <di:waypoint x="1930.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_21" bpmnElement="SF_PR_T00_21">
+        <di:waypoint x="2106.0" y="998.0" />
+        <di:waypoint x="2220.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_22" bpmnElement="SF_PR_T00_22">
+        <di:waypoint x="2264.0" y="998.0" />
+        <di:waypoint x="2448.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_23" bpmnElement="SF_PR_T00_23">
+        <di:waypoint x="2264.0" y="998.0" />
+        <di:waypoint x="2354.0" y="998.0" />
+        <di:waypoint x="2354.0" y="1124.0" />
+        <di:waypoint x="2444.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_24" bpmnElement="SF_PR_T00_24">
+        <di:waypoint x="2488.0" y="1124.0" />
+        <di:waypoint x="2545.0" y="1124.0" />
+        <di:waypoint x="2545.0" y="998.0" />
+        <di:waypoint x="2602.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_25" bpmnElement="SF_PR_T00_25">
+        <di:waypoint x="2488.0" y="1124.0" />
+        <di:waypoint x="2690.0" y="1124.0" />
+        <di:waypoint x="2690.0" y="998.0" />
+        <di:waypoint x="2892.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_26" bpmnElement="SF_PR_T00_26">
+        <di:waypoint x="2778.0" y="998.0" />
+        <di:waypoint x="2892.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_27" bpmnElement="SF_PR_T00_27">
+        <di:waypoint x="2936.0" y="998.0" />
+        <di:waypoint x="3116.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_28" bpmnElement="SF_PR_T00_28">
+        <di:waypoint x="3160.0" y="998.0" />
+        <di:waypoint x="3344.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_29" bpmnElement="SF_PR_T00_29">
+        <di:waypoint x="3160.0" y="998.0" />
+        <di:waypoint x="3252.0" y="998.0" />
+        <di:waypoint x="3252.0" y="1124.0" />
+        <di:waypoint x="3344.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_30" bpmnElement="SF_PR_T00_30">
+        <di:waypoint x="3160.0" y="998.0" />
+        <di:waypoint x="3252.0" y="998.0" />
+        <di:waypoint x="3252.0" y="1250.0" />
+        <di:waypoint x="3344.0" y="1250.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_31" bpmnElement="SF_PR_T00_31">
+        <di:waypoint x="3160.0" y="998.0" />
+        <di:waypoint x="3252.0" y="998.0" />
+        <di:waypoint x="3252.0" y="1376.0" />
+        <di:waypoint x="3344.0" y="1376.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T00_32" bpmnElement="SF_PR_T00_32">
+        <di:waypoint x="3160.0" y="998.0" />
+        <di:waypoint x="3252.0" y="998.0" />
+        <di:waypoint x="3252.0" y="1502.0" />
+        <di:waypoint x="3344.0" y="1502.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_In" bpmnElement="MF_T00_In">
+        <di:waypoint x="1738.0" y="40.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="226.0" y="20.0" />
+        <di:waypoint x="226.0" y="202.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_OutLib" bpmnElement="MF_T00_OutLib">
+        <di:waypoint x="2466.0" y="980.0" />
+        <di:waypoint x="2466.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_Out0" bpmnElement="MF_T00_Out0">
+        <di:waypoint x="3362.0" y="980.0" />
+        <di:waypoint x="3362.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_Out1" bpmnElement="MF_T00_Out1">
+        <di:waypoint x="3362.0" y="1106.0" />
+        <di:waypoint x="3362.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_Out2" bpmnElement="MF_T00_Out2">
+        <di:waypoint x="3362.0" y="1232.0" />
+        <di:waypoint x="3362.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_Out3" bpmnElement="MF_T00_Out3">
+        <di:waypoint x="3362.0" y="1358.0" />
+        <di:waypoint x="3362.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T00_OutChild" bpmnElement="MF_T00_OutChild">
+        <di:waypoint x="3362.0" y="1484.0" />
+        <di:waypoint x="3362.0" y="20.0" />
+        <di:waypoint x="1738.0" y="20.0" />
+        <di:waypoint x="1738.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

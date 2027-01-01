@@ -1,0 +1,958 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T03" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T03" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:dataStore id="DS3_Policy" name="Runtime Guard Policy (fail-closed)" />
+  <bpmn:dataStore id="DS3_AuditLog" name="Redacted Audit JSONL (512B / 1024B path)" />
+  <bpmn:collaboration id="Collab_T03">
+    <bpmn:documentation>Runtime Guard &amp; MCP Proxy TO-BE (None Start Event chamado por T00): detecção integral de arguments sobre valores brutos ANTES da redação de evidência (P0-1/P0-2/P0-4), autorização positiva explícita em GX3_Blocked (default fail-closed para rejeição), enqueue não-bloqueante em memória (try_send 256/1 MiB -&gt; envio unidirecional a PR_T03_Audit ou degradação imediata sem esperar disco), ramos auditados para framing inválido (400/408/413/417) e JSON inválido, loop HTTP retornando a GX3_Cap/T3_CheckFraming em cada requisição, T3_DrainAudit em todos os encerramentos e default fail-closed em EE3_Block (Exit 3).</bpmn:documentation>
+    <bpmn:participant id="PT_T03_Client" name="MCP Client / Stdin Caller" />
+    <bpmn:participant id="PT_T03_Guard" name="AgentShield Runtime Guard &amp; MCP Proxy (eval | stdio | http)" processRef="PR_T03" />
+    <bpmn:participant id="PT_T03_Audit" name="Bounded Async Audit Writer (256 entries / 1 MiB cap)" processRef="PR_T03_Audit" />
+    <bpmn:participant id="PT_T03_Server" name="Upstream MCP Server (Child stdio / HTTP+SSE Target)" />
+    <bpmn:messageFlow id="MF_T03_StdinIn" sourceRef="PT_T03_Client" targetRef="T3_ReadStdin" name="Stdin Event" />
+    <bpmn:messageFlow id="MF_T03_StdioIn" sourceRef="PT_T03_Client" targetRef="T3_ReadStdioLine" name="Stdio JSON-RPC" />
+    <bpmn:messageFlow id="MF_T03_HttpIn" sourceRef="PT_T03_Client" targetRef="T3_CheckFraming" name="HTTP/SSE Request" />
+    <bpmn:messageFlow id="MF_T03_AudSend" sourceRef="T3_SendAuditRec" targetRef="SE3A_Rec" name="One-Way Non-Blocking Record" />
+    <bpmn:messageFlow id="MF_T03_AudRej" sourceRef="T3_RejectFraming" targetRef="SE3A_Rec" name="Transport Rejection Audit" />
+    <bpmn:messageFlow id="MF_T03_AudInvalid" sourceRef="T3_AuditInvalidJson" targetRef="SE3A_Rec" name="Invalid JSON Audit" />
+    <bpmn:messageFlow id="MF_T03_FwdStdio" sourceRef="T3_FwdStdioBounded" targetRef="PT_T03_Server" name="Stdio Forward" />
+    <bpmn:messageFlow id="MF_T03_FwdHttp" sourceRef="T3_FwdHttpPinned" targetRef="PT_T03_Server" name="Pinned HTTP/SSE Forward" />
+    <bpmn:messageFlow id="MF_T03_Resp503" sourceRef="T3_Return503" targetRef="PT_T03_Client" name="HTTP 503" />
+    <bpmn:messageFlow id="MF_T03_RespFrame" sourceRef="T3_RejectFraming" targetRef="PT_T03_Client" name="HTTP 400/408/413/417" />
+    <bpmn:messageFlow id="MF_T03_RespBlk" sourceRef="T3_RejectMsg" targetRef="PT_T03_Client" name="Block (-32001 / Redacted)" />
+    <bpmn:messageFlow id="MF_T03_RespOk" sourceRef="T3_EmitAllow" targetRef="PT_T03_Client" name="Redacted Response" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T03" name="Runtime Guard &amp; MCP Proxy" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T03">
+      <bpmn:lane id="L3_Mode" name="Mode Setup, Framing &amp; Per-Request Entry">
+        <bpmn:flowNodeRef>SE3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_ValidateMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_Mode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_ReadStdin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_StartStdio</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_ReadStdioLine</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_BindHttp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_Cap</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_Return503</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_CheckFraming</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_FramingOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_RejectFraming</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_InM</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L3_Decision" name="Strict Parse, Raw Detection, Non-Blocking Audit &amp; Positive Auth">
+        <bpmn:flowNodeRef>T3_ParseStrictDup</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_Valid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_AuditInvalidJson</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_DetectRawFullArgs</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_ConsolidateFailOn</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_RedactEvidence</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_TryEnqueueAudit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_AuditFit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_SendAuditRec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_MarkDegraded</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_AudM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_Blocked</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L3_Delivery" name="Per-Request Delivery, Daemon Loop &amp; Fail-Closed Shutdown">
+        <bpmn:flowNodeRef>T3_RejectMsg</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_RejEval</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_FwdMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_EmitAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_FwdStdioBounded</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_FwdHttpPinned</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_Resp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_RedactSse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_InspectHttp64K</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_PassThrough</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_DaemonLoop</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_LoopTransport</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3_DrainAudit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX3_ExitOutcome</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE3_Allow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE3_Block</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE3" name="guard eval|stdio|http (None Start)">
+      <bpmn:outgoing>SF_PR_T03_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T3_ValidateMode" name="Validate GuardMode &amp; Feature Gate (fail-closed)">
+      <bpmn:incoming>SF_PR_T03_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_02</bpmn:outgoing>
+      <bpmn:property id="Prop_T3_ValidateMode" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T03_01">
+        <bpmn:sourceRef>DSR3_Pol</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T3_ValidateMode</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_Mode" name="Guard Mode?" gatewayDirection="Diverging" default="SF_PR_T03_05">
+      <bpmn:incoming>SF_PR_T03_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_04</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_05</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_ReadStdin" name="Read Stdin (&lt;= 1 MiB, UTF-8, optional --strict-schema)">
+      <bpmn:incoming>SF_PR_T03_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_06</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_StartStdio" name="Spawn Child MCP Server (stdio)">
+      <bpmn:incoming>SF_PR_T03_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_07</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_ReadStdioLine" name="Read Bounded Stdio Line (&lt;= 1 MiB)">
+      <bpmn:incoming>SF_PR_T03_07</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_51</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_08</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_BindHttp" name="Validate Upstream &amp; Bind HTTP/SSE Listener (64 conn pool)">
+      <bpmn:incoming>SF_PR_T03_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_09</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_Cap" name="Connection Slot Free?" gatewayDirection="Mixed" default="SF_PR_T03_11">
+      <bpmn:incoming>SF_PR_T03_09</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_50</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_10</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_11</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_Return503" name="Return Per-Request HTTP 503 Overloaded (Keep Daemon Alive)">
+      <bpmn:incoming>SF_PR_T03_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_CheckFraming" name="Check RFC 9110/9112 Framing, Body Timeout, Origin &amp; Session">
+      <bpmn:incoming>SF_PR_T03_10</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_13</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_FramingOk" name="HTTP Framing &amp; Body Valid?" gatewayDirection="Diverging" default="SF_PR_T03_15">
+      <bpmn:incoming>SF_PR_T03_13</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_14</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_RejectFraming" name="Return 400/408/413/417 &amp; Dispatch Transport Rejection Audit">
+      <bpmn:incoming>SF_PR_T03_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_16</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_InM" name="Request Input Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T03_06</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_08</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_14</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_ParseStrictDup" name="Parse JSON-RPC &amp; Reject Duplicate Keys (routing + arguments)">
+      <bpmn:incoming>SF_PR_T03_17</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_18</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_Valid" name="Valid Payload &amp; No Duplicate Keys?" gatewayDirection="Diverging" default="SF_PR_T03_20">
+      <bpmn:incoming>SF_PR_T03_18</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_19</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_20</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_AuditInvalidJson" name="Dispatch Non-Blocking rejected_invalid_json Audit (HTTP) &amp; Reject">
+      <bpmn:incoming>SF_PR_T03_20</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_DetectRawFullArgs" name="Evaluate ALL Batch Members on RAW Values (Full arguments + CanonicalHost)">
+      <bpmn:incoming>SF_PR_T03_19</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_ConsolidateFailOn" name="Consolidate Atomic Batch Verdict &amp; Per-Tool fail_on">
+      <bpmn:incoming>SF_PR_T03_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_23</bpmn:outgoing>
+      <bpmn:property id="Prop_T3_ConsolidateFailOn" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T03_02">
+        <bpmn:sourceRef>DSR3_Pol</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T3_ConsolidateFailOn</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T3_RedactEvidence" name="Redact Decision Evidence &amp; Audit Fields (RegexSet/Cow, Zero Raw Secret Leak)">
+      <bpmn:incoming>SF_PR_T03_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_24</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_TryEnqueueAudit" name="Non-Blocking In-Memory try_send (256 entries / 1 MiB cap)">
+      <bpmn:incoming>SF_PR_T03_24</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_25</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_AuditFit" name="Queue Capacity Free &amp; Healthy?" gatewayDirection="Diverging" default="SF_PR_T03_27">
+      <bpmn:incoming>SF_PR_T03_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_26</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_27</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_SendAuditRec" name="Dispatch Async Audit Record (Fire-and-Forget to Writer Thread)">
+      <bpmn:incoming>SF_PR_T03_26</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_28</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_MarkDegraded" name="Mark audit_degraded &amp; Dropped Metric (Zero Wait on Disk)">
+      <bpmn:incoming>SF_PR_T03_27</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_29</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_AudM" name="Audit Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T03_28</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_29</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_30</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX3_Blocked" name="Explicitly Permitted? (Default=Reject)" gatewayDirection="Diverging" default="SF_PR_T03_32">
+      <bpmn:incoming>SF_PR_T03_30</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_31</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_32</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_RejectMsg" name="Return JSON-RPC -32001/-32600 or Redacted Eval Block (Never Forward)">
+      <bpmn:incoming>SF_PR_T03_21</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_32</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_33</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_RejEval" name="One-Shot eval Mode?" gatewayDirection="Diverging" default="SF_PR_T03_35">
+      <bpmn:incoming>SF_PR_T03_33</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_34</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_35</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX3_FwdMode" name="Forward Transport?" gatewayDirection="Diverging" default="SF_PR_T03_38">
+      <bpmn:incoming>SF_PR_T03_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_36</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_37</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_38</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_EmitAllow" name="Emit Redacted Allow/Warn JSON (eval)">
+      <bpmn:incoming>SF_PR_T03_36</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_39</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_FwdStdioBounded" name="Forward to Child &amp; Redact Bounded Downstream Line (&lt;= 1 MiB)">
+      <bpmn:incoming>SF_PR_T03_37</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_40</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_FwdHttpPinned" name="Forward HTTP/SSE to Pinned Upstream">
+      <bpmn:incoming>SF_PR_T03_38</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_41</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_Resp" name="HTTP Response Type?" gatewayDirection="Diverging" default="SF_PR_T03_44">
+      <bpmn:incoming>SF_PR_T03_41</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_42</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_43</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_44</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_RedactSse" name="Stream SSE Tunnel &amp; Redact data: Frames (preserve sessionId)">
+      <bpmn:incoming>SF_PR_T03_42</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_45</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_InspectHttp64K" name="Inspect Opt-In Tool JSON (&lt;= 64 KiB) or Withhold -32003">
+      <bpmn:incoming>SF_PR_T03_43</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_46</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T3_PassThrough" name="Pass-Through Unselected HTTP JSON (Byte-Preserving)">
+      <bpmn:incoming>SF_PR_T03_44</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_47</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_DaemonLoop" name="Proxy Running (Next Request vs Shutdown)?" gatewayDirection="Mixed" default="SF_PR_T03_49">
+      <bpmn:incoming>SF_PR_T03_12</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_16</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_35</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_40</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_45</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_46</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_47</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_48</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_49</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX3_LoopTransport" name="Next Request Transport?" gatewayDirection="Diverging" default="SF_PR_T03_51">
+      <bpmn:incoming>SF_PR_T03_48</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_50</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_51</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T3_DrainAudit" name="Bounded Audit Drain on Shutdown (All Modes)">
+      <bpmn:incoming>SF_PR_T03_34</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_39</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T03_49</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_52</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX3_ExitOutcome" name="Explicit Allow/Daemon Exit? (Default=Block Exit 3)" gatewayDirection="Diverging" default="SF_PR_T03_54">
+      <bpmn:incoming>SF_PR_T03_52</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_53</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T03_54</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE3_Allow" name="Allow / Warn / Daemon Shutdown Complete (Exit 0 / Child)">
+      <bpmn:incoming>SF_PR_T03_53</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE3_Block" name="Eval Block / Fail-Closed (Exit 3)">
+      <bpmn:incoming>SF_PR_T03_54</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR3_Pol" name="Guard Policy" dataStoreRef="DS3_Policy" />
+    <bpmn:sequenceFlow id="SF_PR_T03_01" sourceRef="SE3" targetRef="T3_ValidateMode" />
+    <bpmn:sequenceFlow id="SF_PR_T03_02" sourceRef="T3_ValidateMode" targetRef="GX3_Mode" />
+    <bpmn:sequenceFlow id="SF_PR_T03_03" sourceRef="GX3_Mode" targetRef="T3_ReadStdin" name="eval">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'eval'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_04" sourceRef="GX3_Mode" targetRef="T3_StartStdio" name="stdio">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'stdio'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_05" sourceRef="GX3_Mode" targetRef="T3_BindHttp" name="http" />
+    <bpmn:sequenceFlow id="SF_PR_T03_06" sourceRef="T3_ReadStdin" targetRef="GX3_InM" />
+    <bpmn:sequenceFlow id="SF_PR_T03_07" sourceRef="T3_StartStdio" targetRef="T3_ReadStdioLine" />
+    <bpmn:sequenceFlow id="SF_PR_T03_08" sourceRef="T3_ReadStdioLine" targetRef="GX3_InM" />
+    <bpmn:sequenceFlow id="SF_PR_T03_09" sourceRef="T3_BindHttp" targetRef="GX3_Cap" />
+    <bpmn:sequenceFlow id="SF_PR_T03_10" sourceRef="GX3_Cap" targetRef="T3_CheckFraming" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">active_conns &lt; 64</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_11" sourceRef="GX3_Cap" targetRef="T3_Return503" name="Não (503)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_12" sourceRef="T3_Return503" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_13" sourceRef="T3_CheckFraming" targetRef="GX3_FramingOk" />
+    <bpmn:sequenceFlow id="SF_PR_T03_14" sourceRef="GX3_FramingOk" targetRef="GX3_InM" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">http_framing_and_body_valid</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_15" sourceRef="GX3_FramingOk" targetRef="T3_RejectFraming" name="Não (400/408/413/417)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_16" sourceRef="T3_RejectFraming" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_17" sourceRef="GX3_InM" targetRef="T3_ParseStrictDup" />
+    <bpmn:sequenceFlow id="SF_PR_T03_18" sourceRef="T3_ParseStrictDup" targetRef="GX3_Valid" />
+    <bpmn:sequenceFlow id="SF_PR_T03_19" sourceRef="GX3_Valid" targetRef="T3_DetectRawFullArgs" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">json_valid and not has_dup_keys</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_20" sourceRef="GX3_Valid" targetRef="T3_AuditInvalidJson" name="Não (Fail-Closed)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_21" sourceRef="T3_AuditInvalidJson" targetRef="T3_RejectMsg" />
+    <bpmn:sequenceFlow id="SF_PR_T03_22" sourceRef="T3_DetectRawFullArgs" targetRef="T3_ConsolidateFailOn" />
+    <bpmn:sequenceFlow id="SF_PR_T03_23" sourceRef="T3_ConsolidateFailOn" targetRef="T3_RedactEvidence" />
+    <bpmn:sequenceFlow id="SF_PR_T03_24" sourceRef="T3_RedactEvidence" targetRef="T3_TryEnqueueAudit" />
+    <bpmn:sequenceFlow id="SF_PR_T03_25" sourceRef="T3_TryEnqueueAudit" targetRef="GX3_AuditFit" />
+    <bpmn:sequenceFlow id="SF_PR_T03_26" sourceRef="GX3_AuditFit" targetRef="T3_SendAuditRec" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">queue_has_capacity and not writer_stalled</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_27" sourceRef="GX3_AuditFit" targetRef="T3_MarkDegraded" name="Não (Degrade)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_28" sourceRef="T3_SendAuditRec" targetRef="GX3_AudM" />
+    <bpmn:sequenceFlow id="SF_PR_T03_29" sourceRef="T3_MarkDegraded" targetRef="GX3_AudM" />
+    <bpmn:sequenceFlow id="SF_PR_T03_30" sourceRef="GX3_AudM" targetRef="GX3_Blocked" />
+    <bpmn:sequenceFlow id="SF_PR_T03_31" sourceRef="GX3_Blocked" targetRef="GX3_FwdMode" name="Sim (Permitted)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">inspection_complete and effective_verdict != 'block'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_32" sourceRef="GX3_Blocked" targetRef="T3_RejectMsg" name="Não (Block/Default)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_33" sourceRef="T3_RejectMsg" targetRef="GX3_RejEval" />
+    <bpmn:sequenceFlow id="SF_PR_T03_34" sourceRef="GX3_RejEval" targetRef="T3_DrainAudit" name="Sim (eval Exit 3)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'eval'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_35" sourceRef="GX3_RejEval" targetRef="GX3_DaemonLoop" name="Não (proxy loop)" />
+    <bpmn:sequenceFlow id="SF_PR_T03_36" sourceRef="GX3_FwdMode" targetRef="T3_EmitAllow" name="eval">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'eval'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_37" sourceRef="GX3_FwdMode" targetRef="T3_FwdStdioBounded" name="stdio">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'stdio'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_38" sourceRef="GX3_FwdMode" targetRef="T3_FwdHttpPinned" name="http" />
+    <bpmn:sequenceFlow id="SF_PR_T03_39" sourceRef="T3_EmitAllow" targetRef="T3_DrainAudit" />
+    <bpmn:sequenceFlow id="SF_PR_T03_40" sourceRef="T3_FwdStdioBounded" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_41" sourceRef="T3_FwdHttpPinned" targetRef="GX3_Resp" />
+    <bpmn:sequenceFlow id="SF_PR_T03_42" sourceRef="GX3_Resp" targetRef="T3_RedactSse" name="SSE">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">content_type == 'text/event-stream'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_43" sourceRef="GX3_Resp" targetRef="T3_InspectHttp64K" name="Selected Tool">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">tool_in_response_redact_list</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_44" sourceRef="GX3_Resp" targetRef="T3_PassThrough" name="Other" />
+    <bpmn:sequenceFlow id="SF_PR_T03_45" sourceRef="T3_RedactSse" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_46" sourceRef="T3_InspectHttp64K" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_47" sourceRef="T3_PassThrough" targetRef="GX3_DaemonLoop" />
+    <bpmn:sequenceFlow id="SF_PR_T03_48" sourceRef="GX3_DaemonLoop" targetRef="GX3_LoopTransport" name="Next Request">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">daemon_running</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_49" sourceRef="GX3_DaemonLoop" targetRef="T3_DrainAudit" name="Shutdown / EOF" />
+    <bpmn:sequenceFlow id="SF_PR_T03_50" sourceRef="GX3_LoopTransport" targetRef="GX3_Cap" name="http">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode == 'http'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_51" sourceRef="GX3_LoopTransport" targetRef="T3_ReadStdioLine" name="stdio" />
+    <bpmn:sequenceFlow id="SF_PR_T03_52" sourceRef="T3_DrainAudit" targetRef="GX3_ExitOutcome" />
+    <bpmn:sequenceFlow id="SF_PR_T03_53" sourceRef="GX3_ExitOutcome" targetRef="EE3_Allow" name="Sim (Allow / Proxy Shutdown)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">mode != 'eval' or (inspection_complete and effective_verdict != 'block')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T03_54" sourceRef="GX3_ExitOutcome" targetRef="EE3_Block" name="Não (Eval Block / Invalid Default)" />
+    <bpmn:textAnnotation id="ANN_T03_Raw">
+      <bpmn:text>GUARDA P0: Detecção roda sempre sobre valor bruto e percorre todo arguments antes de T3_RedactEvidence.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_T03_01" sourceRef="T3_DetectRawFullArgs" targetRef="ANN_T03_Raw" />
+    <bpmn:textAnnotation id="ANN_T03_Pass">
+      <bpmn:text>Contrato §4: respostas HTTP JSON de ferramentas não selecionadas preservam bytes originais.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_T03_02" sourceRef="T3_PassThrough" targetRef="ANN_T03_Pass" />
+  </bpmn:process>
+  <bpmn:process id="PR_T03_Audit" name="Bounded Async Audit Writer" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T03_Audit">
+      <bpmn:lane id="L3A_Writer" name="Dedicated Writer Thread (No Tokio Dep)">
+        <bpmn:flowNodeRef>SE3A_Rec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T3A_WriteJsonl</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE3A_Done</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE3A_Rec" name="Audit Record Received">
+      <bpmn:outgoing>SF_PR_T03_Audit_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_SE3A_Rec" />
+    </bpmn:startEvent>
+    <bpmn:task id="T3A_WriteJsonl" name="Write Redacted JSONL (Rotation-Safe, Cap 512/1024B)">
+      <bpmn:incoming>SF_PR_T03_Audit_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T03_Audit_02</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T03_Audit_01">
+        <bpmn:targetRef>DSR3A_Log</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE3A_Done" name="Record Flushed / Error Counted">
+      <bpmn:incoming>SF_PR_T03_Audit_02</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR3A_Log" name="Audit JSONL" dataStoreRef="DS3_AuditLog" />
+    <bpmn:sequenceFlow id="SF_PR_T03_Audit_01" sourceRef="SE3A_Rec" targetRef="T3A_WriteJsonl" />
+    <bpmn:sequenceFlow id="SF_PR_T03_Audit_02" sourceRef="T3A_WriteJsonl" targetRef="EE3A_Done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T03" name="T03 — Unified Runtime Guard &amp; MCP Proxy (TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T03" bpmnElement="Collab_T03">
+      <bpmndi:BPMNShape id="Shape_PT_T03_Client" bpmnElement="PT_T03_Client" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="5860.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T03_Guard" bpmnElement="PT_T03_Guard" isHorizontal="true">
+        <dc:Bounds x="40.0" y="144.0" width="5860.0" height="1460.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L3_Mode" bpmnElement="L3_Mode" isHorizontal="true">
+        <dc:Bounds x="72.0" y="144.0" width="5828.0" height="452.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L3_Decision" bpmnElement="L3_Decision" isHorizontal="true">
+        <dc:Bounds x="72.0" y="596.0" width="5828.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L3_Delivery" bpmnElement="L3_Delivery" isHorizontal="true">
+        <dc:Bounds x="72.0" y="922.0" width="5828.0" height="682.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE3" bpmnElement="SE3">
+        <dc:Bounds x="208.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_ValidateMode" bpmnElement="T3_ValidateMode">
+        <dc:Bounds x="362.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_Mode" bpmnElement="GX3_Mode">
+        <dc:Bounds x="652.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_ReadStdin" bpmnElement="T3_ReadStdin">
+        <dc:Bounds x="810.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_StartStdio" bpmnElement="T3_StartStdio">
+        <dc:Bounds x="810.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_ReadStdioLine" bpmnElement="T3_ReadStdioLine">
+        <dc:Bounds x="1034.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_BindHttp" bpmnElement="T3_BindHttp">
+        <dc:Bounds x="810.0" y="439.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_Cap" bpmnElement="GX3_Cap">
+        <dc:Bounds x="1100.0" y="324.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_Return503" bpmnElement="T3_Return503">
+        <dc:Bounds x="1258.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_CheckFraming" bpmnElement="T3_CheckFraming">
+        <dc:Bounds x="1258.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_FramingOk" bpmnElement="GX3_FramingOk">
+        <dc:Bounds x="1548.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_RejectFraming" bpmnElement="T3_RejectFraming">
+        <dc:Bounds x="1706.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_InM" bpmnElement="GX3_InM">
+        <dc:Bounds x="1772.0" y="324.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_ParseStrictDup" bpmnElement="T3_ParseStrictDup">
+        <dc:Bounds x="1930.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_Valid" bpmnElement="GX3_Valid">
+        <dc:Bounds x="2220.0" y="650.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_AuditInvalidJson" bpmnElement="T3_AuditInvalidJson">
+        <dc:Bounds x="2378.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_DetectRawFullArgs" bpmnElement="T3_DetectRawFullArgs">
+        <dc:Bounds x="2378.0" y="765.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_ConsolidateFailOn" bpmnElement="T3_ConsolidateFailOn">
+        <dc:Bounds x="2602.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_RedactEvidence" bpmnElement="T3_RedactEvidence">
+        <dc:Bounds x="2826.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_TryEnqueueAudit" bpmnElement="T3_TryEnqueueAudit">
+        <dc:Bounds x="3050.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_AuditFit" bpmnElement="GX3_AuditFit">
+        <dc:Bounds x="3340.0" y="650.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_SendAuditRec" bpmnElement="T3_SendAuditRec">
+        <dc:Bounds x="3498.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_MarkDegraded" bpmnElement="T3_MarkDegraded">
+        <dc:Bounds x="3498.0" y="765.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_AudM" bpmnElement="GX3_AudM">
+        <dc:Bounds x="3788.0" y="650.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_Blocked" bpmnElement="GX3_Blocked">
+        <dc:Bounds x="4012.0" y="650.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_RejectMsg" bpmnElement="T3_RejectMsg">
+        <dc:Bounds x="4170.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_RejEval" bpmnElement="GX3_RejEval">
+        <dc:Bounds x="4460.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_FwdMode" bpmnElement="GX3_FwdMode">
+        <dc:Bounds x="4236.0" y="1102.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_EmitAllow" bpmnElement="T3_EmitAllow">
+        <dc:Bounds x="4394.0" y="1091.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_FwdStdioBounded" bpmnElement="T3_FwdStdioBounded">
+        <dc:Bounds x="4394.0" y="1217.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_FwdHttpPinned" bpmnElement="T3_FwdHttpPinned">
+        <dc:Bounds x="4394.0" y="1343.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_Resp" bpmnElement="GX3_Resp">
+        <dc:Bounds x="4684.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_RedactSse" bpmnElement="T3_RedactSse">
+        <dc:Bounds x="4842.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_InspectHttp64K" bpmnElement="T3_InspectHttp64K">
+        <dc:Bounds x="4842.0" y="1091.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_PassThrough" bpmnElement="T3_PassThrough">
+        <dc:Bounds x="4842.0" y="1217.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_DaemonLoop" bpmnElement="GX3_DaemonLoop">
+        <dc:Bounds x="5132.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_LoopTransport" bpmnElement="GX3_LoopTransport">
+        <dc:Bounds x="5356.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3_DrainAudit" bpmnElement="T3_DrainAudit">
+        <dc:Bounds x="5290.0" y="1091.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX3_ExitOutcome" bpmnElement="GX3_ExitOutcome">
+        <dc:Bounds x="5580.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE3_Allow" bpmnElement="EE3_Allow">
+        <dc:Bounds x="5808.0" y="980.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE3_Block" bpmnElement="EE3_Block">
+        <dc:Bounds x="5808.0" y="1106.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR3_Pol" bpmnElement="DSR3_Pol">
+        <dc:Bounds x="146.0" y="1522.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_T03_Raw" bpmnElement="ANN_T03_Raw">
+        <dc:Bounds x="248.0" y="1522.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_T03_Pass" bpmnElement="ANN_T03_Pass">
+        <dc:Bounds x="506.0" y="1522.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T03_Audit" bpmnElement="PT_T03_Audit" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1640.0" width="5860.0" height="304.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L3A_Writer" bpmnElement="L3A_Writer" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1640.0" width="5828.0" height="304.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE3A_Rec" bpmnElement="SE3A_Rec">
+        <dc:Bounds x="208.0" y="1698.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3A_WriteJsonl" bpmnElement="T3A_WriteJsonl">
+        <dc:Bounds x="362.0" y="1683.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE3A_Done" bpmnElement="EE3A_Done">
+        <dc:Bounds x="656.0" y="1698.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR3A_Log" bpmnElement="DSR3A_Log">
+        <dc:Bounds x="146.0" y="1862.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T03_Server" bpmnElement="PT_T03_Server" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1980.0" width="5860.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T03_01" bpmnElement="DIA_PR_T03_01">
+        <di:waypoint x="200.0" y="1545.0" />
+        <di:waypoint x="281.0" y="1545.0" />
+        <di:waypoint x="281.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T03_02" bpmnElement="DIA_PR_T03_02">
+        <di:waypoint x="200.0" y="1545.0" />
+        <di:waypoint x="1401.0" y="1545.0" />
+        <di:waypoint x="1401.0" y="672.0" />
+        <di:waypoint x="2602.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_01" bpmnElement="SF_PR_T03_01">
+        <di:waypoint x="244.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_02" bpmnElement="SF_PR_T03_02">
+        <di:waypoint x="538.0" y="220.0" />
+        <di:waypoint x="652.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_03" bpmnElement="SF_PR_T03_03">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="810.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_04" bpmnElement="SF_PR_T03_04">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="346.0" />
+        <di:waypoint x="810.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_05" bpmnElement="SF_PR_T03_05">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="472.0" />
+        <di:waypoint x="810.0" y="472.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_06" bpmnElement="SF_PR_T03_06">
+        <di:waypoint x="986.0" y="220.0" />
+        <di:waypoint x="1379.0" y="220.0" />
+        <di:waypoint x="1379.0" y="346.0" />
+        <di:waypoint x="1772.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_07" bpmnElement="SF_PR_T03_07">
+        <di:waypoint x="986.0" y="346.0" />
+        <di:waypoint x="1010.0" y="346.0" />
+        <di:waypoint x="1010.0" y="220.0" />
+        <di:waypoint x="1034.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_08" bpmnElement="SF_PR_T03_08">
+        <di:waypoint x="1210.0" y="220.0" />
+        <di:waypoint x="1491.0" y="220.0" />
+        <di:waypoint x="1491.0" y="346.0" />
+        <di:waypoint x="1772.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_09" bpmnElement="SF_PR_T03_09">
+        <di:waypoint x="986.0" y="472.0" />
+        <di:waypoint x="1043.0" y="472.0" />
+        <di:waypoint x="1043.0" y="346.0" />
+        <di:waypoint x="1100.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_10" bpmnElement="SF_PR_T03_10">
+        <di:waypoint x="1144.0" y="346.0" />
+        <di:waypoint x="1258.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_11" bpmnElement="SF_PR_T03_11">
+        <di:waypoint x="1144.0" y="346.0" />
+        <di:waypoint x="1201.0" y="346.0" />
+        <di:waypoint x="1201.0" y="220.0" />
+        <di:waypoint x="1258.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_12" bpmnElement="SF_PR_T03_12">
+        <di:waypoint x="1434.0" y="220.0" />
+        <di:waypoint x="3283.0" y="220.0" />
+        <di:waypoint x="3283.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_13" bpmnElement="SF_PR_T03_13">
+        <di:waypoint x="1434.0" y="346.0" />
+        <di:waypoint x="1491.0" y="346.0" />
+        <di:waypoint x="1491.0" y="220.0" />
+        <di:waypoint x="1548.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_14" bpmnElement="SF_PR_T03_14">
+        <di:waypoint x="1592.0" y="220.0" />
+        <di:waypoint x="1682.0" y="220.0" />
+        <di:waypoint x="1682.0" y="346.0" />
+        <di:waypoint x="1772.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_15" bpmnElement="SF_PR_T03_15">
+        <di:waypoint x="1592.0" y="220.0" />
+        <di:waypoint x="1706.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_16" bpmnElement="SF_PR_T03_16">
+        <di:waypoint x="1882.0" y="220.0" />
+        <di:waypoint x="3507.0" y="220.0" />
+        <di:waypoint x="3507.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_17" bpmnElement="SF_PR_T03_17">
+        <di:waypoint x="1816.0" y="346.0" />
+        <di:waypoint x="1873.0" y="346.0" />
+        <di:waypoint x="1873.0" y="672.0" />
+        <di:waypoint x="1930.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_18" bpmnElement="SF_PR_T03_18">
+        <di:waypoint x="2106.0" y="672.0" />
+        <di:waypoint x="2220.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_19" bpmnElement="SF_PR_T03_19">
+        <di:waypoint x="2264.0" y="672.0" />
+        <di:waypoint x="2321.0" y="672.0" />
+        <di:waypoint x="2321.0" y="798.0" />
+        <di:waypoint x="2378.0" y="798.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_20" bpmnElement="SF_PR_T03_20">
+        <di:waypoint x="2264.0" y="672.0" />
+        <di:waypoint x="2378.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_21" bpmnElement="SF_PR_T03_21">
+        <di:waypoint x="2554.0" y="672.0" />
+        <di:waypoint x="3362.0" y="672.0" />
+        <di:waypoint x="3362.0" y="998.0" />
+        <di:waypoint x="4170.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_22" bpmnElement="SF_PR_T03_22">
+        <di:waypoint x="2554.0" y="798.0" />
+        <di:waypoint x="2578.0" y="798.0" />
+        <di:waypoint x="2578.0" y="672.0" />
+        <di:waypoint x="2602.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_23" bpmnElement="SF_PR_T03_23">
+        <di:waypoint x="2778.0" y="672.0" />
+        <di:waypoint x="2826.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_24" bpmnElement="SF_PR_T03_24">
+        <di:waypoint x="3002.0" y="672.0" />
+        <di:waypoint x="3050.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_25" bpmnElement="SF_PR_T03_25">
+        <di:waypoint x="3226.0" y="672.0" />
+        <di:waypoint x="3340.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_26" bpmnElement="SF_PR_T03_26">
+        <di:waypoint x="3384.0" y="672.0" />
+        <di:waypoint x="3498.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_27" bpmnElement="SF_PR_T03_27">
+        <di:waypoint x="3384.0" y="672.0" />
+        <di:waypoint x="3441.0" y="672.0" />
+        <di:waypoint x="3441.0" y="798.0" />
+        <di:waypoint x="3498.0" y="798.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_28" bpmnElement="SF_PR_T03_28">
+        <di:waypoint x="3674.0" y="672.0" />
+        <di:waypoint x="3788.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_29" bpmnElement="SF_PR_T03_29">
+        <di:waypoint x="3674.0" y="798.0" />
+        <di:waypoint x="3731.0" y="798.0" />
+        <di:waypoint x="3731.0" y="672.0" />
+        <di:waypoint x="3788.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_30" bpmnElement="SF_PR_T03_30">
+        <di:waypoint x="3832.0" y="672.0" />
+        <di:waypoint x="4012.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_31" bpmnElement="SF_PR_T03_31">
+        <di:waypoint x="4056.0" y="672.0" />
+        <di:waypoint x="4146.0" y="672.0" />
+        <di:waypoint x="4146.0" y="1124.0" />
+        <di:waypoint x="4236.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_32" bpmnElement="SF_PR_T03_32">
+        <di:waypoint x="4056.0" y="672.0" />
+        <di:waypoint x="4113.0" y="672.0" />
+        <di:waypoint x="4113.0" y="998.0" />
+        <di:waypoint x="4170.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_33" bpmnElement="SF_PR_T03_33">
+        <di:waypoint x="4346.0" y="998.0" />
+        <di:waypoint x="4460.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_34" bpmnElement="SF_PR_T03_34">
+        <di:waypoint x="4504.0" y="998.0" />
+        <di:waypoint x="4897.0" y="998.0" />
+        <di:waypoint x="4897.0" y="1124.0" />
+        <di:waypoint x="5290.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_35" bpmnElement="SF_PR_T03_35">
+        <di:waypoint x="4504.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_36" bpmnElement="SF_PR_T03_36">
+        <di:waypoint x="4280.0" y="1124.0" />
+        <di:waypoint x="4394.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_37" bpmnElement="SF_PR_T03_37">
+        <di:waypoint x="4280.0" y="1124.0" />
+        <di:waypoint x="4337.0" y="1124.0" />
+        <di:waypoint x="4337.0" y="1250.0" />
+        <di:waypoint x="4394.0" y="1250.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_38" bpmnElement="SF_PR_T03_38">
+        <di:waypoint x="4280.0" y="1124.0" />
+        <di:waypoint x="4337.0" y="1124.0" />
+        <di:waypoint x="4337.0" y="1376.0" />
+        <di:waypoint x="4394.0" y="1376.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_39" bpmnElement="SF_PR_T03_39">
+        <di:waypoint x="4570.0" y="1124.0" />
+        <di:waypoint x="5290.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_40" bpmnElement="SF_PR_T03_40">
+        <di:waypoint x="4570.0" y="1250.0" />
+        <di:waypoint x="4851.0" y="1250.0" />
+        <di:waypoint x="4851.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_41" bpmnElement="SF_PR_T03_41">
+        <di:waypoint x="4570.0" y="1376.0" />
+        <di:waypoint x="4627.0" y="1376.0" />
+        <di:waypoint x="4627.0" y="998.0" />
+        <di:waypoint x="4684.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_42" bpmnElement="SF_PR_T03_42">
+        <di:waypoint x="4728.0" y="998.0" />
+        <di:waypoint x="4842.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_43" bpmnElement="SF_PR_T03_43">
+        <di:waypoint x="4728.0" y="998.0" />
+        <di:waypoint x="4785.0" y="998.0" />
+        <di:waypoint x="4785.0" y="1124.0" />
+        <di:waypoint x="4842.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_44" bpmnElement="SF_PR_T03_44">
+        <di:waypoint x="4728.0" y="998.0" />
+        <di:waypoint x="4785.0" y="998.0" />
+        <di:waypoint x="4785.0" y="1250.0" />
+        <di:waypoint x="4842.0" y="1250.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_45" bpmnElement="SF_PR_T03_45">
+        <di:waypoint x="5018.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_46" bpmnElement="SF_PR_T03_46">
+        <di:waypoint x="5018.0" y="1124.0" />
+        <di:waypoint x="5075.0" y="1124.0" />
+        <di:waypoint x="5075.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_47" bpmnElement="SF_PR_T03_47">
+        <di:waypoint x="5018.0" y="1250.0" />
+        <di:waypoint x="5075.0" y="1250.0" />
+        <di:waypoint x="5075.0" y="998.0" />
+        <di:waypoint x="5132.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_48" bpmnElement="SF_PR_T03_48">
+        <di:waypoint x="5176.0" y="998.0" />
+        <di:waypoint x="5356.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_49" bpmnElement="SF_PR_T03_49">
+        <di:waypoint x="5176.0" y="998.0" />
+        <di:waypoint x="5233.0" y="998.0" />
+        <di:waypoint x="5233.0" y="1124.0" />
+        <di:waypoint x="5290.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_50" bpmnElement="SF_PR_T03_50">
+        <di:waypoint x="5378.0" y="976.0" />
+        <di:waypoint x="5378.0" y="304.0" />
+        <di:waypoint x="1122.0" y="304.0" />
+        <di:waypoint x="1122.0" y="324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_51" bpmnElement="SF_PR_T03_51">
+        <di:waypoint x="5378.0" y="976.0" />
+        <di:waypoint x="5378.0" y="167.0" />
+        <di:waypoint x="1122.0" y="167.0" />
+        <di:waypoint x="1122.0" y="187.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_52" bpmnElement="SF_PR_T03_52">
+        <di:waypoint x="5466.0" y="1124.0" />
+        <di:waypoint x="5523.0" y="1124.0" />
+        <di:waypoint x="5523.0" y="998.0" />
+        <di:waypoint x="5580.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_53" bpmnElement="SF_PR_T03_53">
+        <di:waypoint x="5624.0" y="998.0" />
+        <di:waypoint x="5808.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_54" bpmnElement="SF_PR_T03_54">
+        <di:waypoint x="5624.0" y="998.0" />
+        <di:waypoint x="5716.0" y="998.0" />
+        <di:waypoint x="5716.0" y="1124.0" />
+        <di:waypoint x="5808.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_T03_01" bpmnElement="Assoc_PR_T03_01">
+        <di:waypoint x="2466.0" y="765.0" />
+        <di:waypoint x="2466.0" y="745.0" />
+        <di:waypoint x="353.0" y="745.0" />
+        <di:waypoint x="353.0" y="1522.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_T03_02" bpmnElement="Assoc_PR_T03_02">
+        <di:waypoint x="4930.0" y="1217.0" />
+        <di:waypoint x="4930.0" y="1197.0" />
+        <di:waypoint x="611.0" y="1197.0" />
+        <di:waypoint x="611.0" y="1522.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T03_Audit_01" bpmnElement="DOA_PR_T03_Audit_01">
+        <di:waypoint x="450.0" y="1683.0" />
+        <di:waypoint x="450.0" y="1663.0" />
+        <di:waypoint x="173.0" y="1663.0" />
+        <di:waypoint x="173.0" y="1862.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_Audit_01" bpmnElement="SF_PR_T03_Audit_01">
+        <di:waypoint x="244.0" y="1716.0" />
+        <di:waypoint x="362.0" y="1716.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T03_Audit_02" bpmnElement="SF_PR_T03_Audit_02">
+        <di:waypoint x="538.0" y="1716.0" />
+        <di:waypoint x="656.0" y="1716.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_StdinIn" bpmnElement="MF_T03_StdinIn">
+        <di:waypoint x="2970.0" y="40.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="898.0" y="20.0" />
+        <di:waypoint x="898.0" y="187.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_StdioIn" bpmnElement="MF_T03_StdioIn">
+        <di:waypoint x="2970.0" y="40.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="1122.0" y="20.0" />
+        <di:waypoint x="1122.0" y="187.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_HttpIn" bpmnElement="MF_T03_HttpIn">
+        <di:waypoint x="2970.0" y="40.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="1346.0" y="20.0" />
+        <di:waypoint x="1346.0" y="313.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_AudSend" bpmnElement="MF_T03_AudSend">
+        <di:waypoint x="3586.0" y="639.0" />
+        <di:waypoint x="3586.0" y="619.0" />
+        <di:waypoint x="226.0" y="619.0" />
+        <di:waypoint x="226.0" y="1698.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_AudRej" bpmnElement="MF_T03_AudRej">
+        <di:waypoint x="1794.0" y="187.0" />
+        <di:waypoint x="1794.0" y="167.0" />
+        <di:waypoint x="226.0" y="167.0" />
+        <di:waypoint x="226.0" y="1698.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_AudInvalid" bpmnElement="MF_T03_AudInvalid">
+        <di:waypoint x="2466.0" y="639.0" />
+        <di:waypoint x="2466.0" y="619.0" />
+        <di:waypoint x="226.0" y="619.0" />
+        <di:waypoint x="226.0" y="1698.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_FwdStdio" bpmnElement="MF_T03_FwdStdio">
+        <di:waypoint x="4482.0" y="1217.0" />
+        <di:waypoint x="4482.0" y="1197.0" />
+        <di:waypoint x="2970.0" y="1197.0" />
+        <di:waypoint x="2970.0" y="1980.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_FwdHttp" bpmnElement="MF_T03_FwdHttp">
+        <di:waypoint x="4482.0" y="1343.0" />
+        <di:waypoint x="4482.0" y="1323.0" />
+        <di:waypoint x="2970.0" y="1323.0" />
+        <di:waypoint x="2970.0" y="1980.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_Resp503" bpmnElement="MF_T03_Resp503">
+        <di:waypoint x="1346.0" y="187.0" />
+        <di:waypoint x="1346.0" y="20.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="2970.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_RespFrame" bpmnElement="MF_T03_RespFrame">
+        <di:waypoint x="1794.0" y="187.0" />
+        <di:waypoint x="1794.0" y="20.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="2970.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_RespBlk" bpmnElement="MF_T03_RespBlk">
+        <di:waypoint x="4258.0" y="965.0" />
+        <di:waypoint x="4258.0" y="20.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="2970.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T03_RespOk" bpmnElement="MF_T03_RespOk">
+        <di:waypoint x="4482.0" y="1091.0" />
+        <di:waypoint x="4482.0" y="20.0" />
+        <di:waypoint x="2970.0" y="20.0" />
+        <di:waypoint x="2970.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

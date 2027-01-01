@@ -1,0 +1,803 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T02" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T02" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:error id="ERR_Input" name="InvalidInputOrIOError" errorCode="INPUT_ERROR" />
+  <bpmn:error id="ERR_VerifyFailed" name="AttestationVerificationFailed" errorCode="VERIFY_FAILED" />
+  <bpmn:dataStore id="DS2_Project" name="Project Files (write_if_unchanged)" />
+  <bpmn:dataStore id="DS2_Config" name=".agentshield.toml (locked atomic replace)" />
+  <bpmn:dataStore id="DS2_Envelope" name="DSSE v1.0 / AgentShield v2 Envelope" />
+  <bpmn:dataStore id="DS2_Clients" name="Local Client Profiles (openat NOFOLLOW, RO)" />
+  <bpmn:collaboration id="Collab_T02">
+    <bpmn:documentation>Operações de projeto TO-BE (None Start Event chamado por T00): gateways Exit 2 em T2_SupValidate e T2_OpenAllRoots, boundaryEvents de erro em todas as 4 callActivity para PR_T01, Option&lt;PolicyBinding&gt; (#serde(default), SemVer-compatível) verificado em verify --source, e precedência estrita 64-hex inline.</bpmn:documentation>
+    <bpmn:participant id="PT_T02_Engine" name="Project Operations Engine (Fix, Suppress, Certify, Verify, Discover — Called by T00)" processRef="PR_T02" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T02" name="Remediation, Attestation &amp; Discovery" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T02">
+      <bpmn:lane id="L2_Entry" name="Operation Dispatch">
+        <bpmn:flowNodeRef>SE2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_Op</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L2_Rem" name="Fix &amp; Suppress">
+        <bpmn:flowNodeRef>T2_FixValidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_FixScope</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA2_ScanFix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE2_FixScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_PlanContainPatch</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_DryRun</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_EmitDiff</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_WriteIfUnchanged</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_SupValidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_SupValid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA2_ScanSup</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE2_SupScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_SupLockMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_SupWriteAtomic</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L2_Attest" name="Certify &amp; Verify (DSSE v2 + Option&lt;PolicyBinding&gt;)">
+        <bpmn:flowNodeRef>CA2_ScanCert</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE2_CertScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_Complete</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_BuildManifest</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_Collision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_BindPolicySign</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_WriteEnv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_ReadEnv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_KeyForm</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_InlineKey</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_FileKey</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_KeyM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_VerifyStrict</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_SigOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_Source</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA2_ScanVer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE2_VerScanErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_Match</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L2_Disc" name="Safe Discovery &amp; Outcomes">
+        <bpmn:flowNodeRef>T2_OpenAllRoots</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX2_RootsOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_InspectOpenat</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2_CapUserFirst</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE2_Done</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE2_InputErr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE2_VerifyFail</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE2" name="Project Command (None Start)">
+      <bpmn:outgoing>SF_PR_T02_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="GX2_Op" name="Operation?" gatewayDirection="Diverging" default="SF_PR_T02_06">
+      <bpmn:incoming>SF_PR_T02_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_02</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_04</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_06</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_FixValidate" name="Validate Fix Scope &amp; Root Containment">
+      <bpmn:incoming>SF_PR_T02_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_07</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_FixScope" name="Invalid --scan-root Dir?" gatewayDirection="Diverging" default="SF_PR_T02_09">
+      <bpmn:incoming>SF_PR_T02_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_08</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_09</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:callActivity id="CA2_ScanFix" name="Live Re-Scan (T01)" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T02_09</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_11</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE2_FixScanErr" name="Scan Err" attachedToRef="CA2_ScanFix" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T02_10</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE2_FixScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:task id="T2_PlanContainPatch" name="Plan Prefix/Suffix Diff &amp; Exact Pin Eligibility">
+      <bpmn:incoming>SF_PR_T02_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_DryRun" name="--dry-run?" gatewayDirection="Diverging" default="SF_PR_T02_14">
+      <bpmn:incoming>SF_PR_T02_12</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_13</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_14</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_EmitDiff" name="Emit Preview Diff / JSON">
+      <bpmn:incoming>SF_PR_T02_13</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_15</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T2_WriteIfUnchanged" name="Apply Patches Atomically (write_if_unchanged)">
+      <bpmn:incoming>SF_PR_T02_14</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_16</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T02_01">
+        <bpmn:targetRef>DSR2_Proj</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T2_SupValidate" name="Validate Reason &amp; YYYY-MM-DD Date">
+      <bpmn:incoming>SF_PR_T02_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_17</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_SupValid" name="Suppression Inputs Valid?" gatewayDirection="Diverging" default="SF_PR_T02_19">
+      <bpmn:incoming>SF_PR_T02_17</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_18</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_19</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:callActivity id="CA2_ScanSup" name="Confirm Fingerprint via T01" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T02_18</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_21</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE2_SupScanErr" name="Scan Err" attachedToRef="CA2_ScanSup" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T02_20</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE2_SupScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:task id="T2_SupLockMerge" name="Lock &amp; Dedup Against Destination TOML">
+      <bpmn:incoming>SF_PR_T02_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T2_SupWriteAtomic" name="Validate TOML &amp; Atomic Replace">
+      <bpmn:incoming>SF_PR_T02_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_23</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T02_02">
+        <bpmn:targetRef>DSR2_Cfg</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:callActivity id="CA2_ScanCert" name="Full Scan via T01" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T02_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_25</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE2_CertScanErr" name="Scan Err" attachedToRef="CA2_ScanCert" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T02_24</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE2_CertScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="GX2_Complete" name="Coverage Complete (gaps==0)?" gatewayDirection="Diverging" default="SF_PR_T02_27">
+      <bpmn:incoming>SF_PR_T02_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_26</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_27</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_BuildManifest" name="Build Content-Bound Source Manifest v2">
+      <bpmn:incoming>SF_PR_T02_26</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_28</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_Collision" name="Path Collision Detected?" gatewayDirection="Diverging" default="SF_PR_T02_30">
+      <bpmn:incoming>SF_PR_T02_28</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_29</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_30</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_BindPolicySign" name="Bind Option&lt;PolicyBinding&gt; + Redacted Predicate + Optional Ed25519 PAE">
+      <bpmn:incoming>SF_PR_T02_30</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_31</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T2_WriteEnv" name="Write DSSE Envelope Atomically">
+      <bpmn:incoming>SF_PR_T02_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_32</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T02_03">
+        <bpmn:targetRef>DSR2_Env</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T2_ReadEnv" name="Read &amp; Parse DSSE Envelope">
+      <bpmn:incoming>SF_PR_T02_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_33</bpmn:outgoing>
+      <bpmn:property id="Prop_T2_ReadEnv" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T02_04">
+        <bpmn:sourceRef>DSR2_Env</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T2_ReadEnv</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_KeyForm" name="Exact 64 ASCII Hex?" gatewayDirection="Diverging" default="SF_PR_T02_35">
+      <bpmn:incoming>SF_PR_T02_33</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_34</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_35</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_InlineKey" name="Decode Inline Ed25519 Key (Never Fallback to FS)">
+      <bpmn:incoming>SF_PR_T02_34</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_36</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T2_FileKey" name="Load Trusted Key File">
+      <bpmn:incoming>SF_PR_T02_35</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_37</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_KeyM" name="Key Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T02_36</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_37</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_38</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_VerifyStrict" name="Reject Weak Key + verify_strict PAE + Statement v1">
+      <bpmn:incoming>SF_PR_T02_38</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_39</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_SigOk" name="Signature &amp; Predicate Valid?" gatewayDirection="Diverging" default="SF_PR_T02_41">
+      <bpmn:incoming>SF_PR_T02_39</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_40</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_41</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX2_Source" name="--source Provided?" gatewayDirection="Diverging" default="SF_PR_T02_43">
+      <bpmn:incoming>SF_PR_T02_40</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_42</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_43</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:callActivity id="CA2_ScanVer" name="Re-Scan Source via T01 (Reject v1 Legacy)" calledElement="PR_T01">
+      <bpmn:incoming>SF_PR_T02_42</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_45</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE2_VerScanErr" name="Scan Err" attachedToRef="CA2_ScanVer" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T02_44</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE2_VerScanErr" />
+    </bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="GX2_Match" name="Complete, Digest &amp; PolicyBinding Match?" gatewayDirection="Diverging" default="SF_PR_T02_47">
+      <bpmn:incoming>SF_PR_T02_45</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_46</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_47</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_OpenAllRoots" name="Open All Explicit Roots First (Before Global Cap)">
+      <bpmn:incoming>SF_PR_T02_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_48</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX2_RootsOk" name="All Explicit Roots Readable?" gatewayDirection="Diverging" default="SF_PR_T02_50">
+      <bpmn:incoming>SF_PR_T02_48</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_49</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T02_50</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T2_InspectOpenat" name="Inspect 4 Descriptors (openat NOFOLLOW + 7-field fstat + inode dedup)">
+      <bpmn:incoming>SF_PR_T02_49</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_51</bpmn:outgoing>
+      <bpmn:property id="Prop_T2_InspectOpenat" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T02_05">
+        <bpmn:sourceRef>DSR2_Cli</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T2_InspectOpenat</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T2_CapUserFirst" name="Apply Global Budget (User Priority) &amp; Emit discovery/v1">
+      <bpmn:incoming>SF_PR_T02_51</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T02_52</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE2_Done" name="Operation Succeeded (Exit 0)">
+      <bpmn:incoming>SF_PR_T02_15</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_16</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_23</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_32</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_43</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_46</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_52</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE2_InputErr" name="Input / IO / Coverage Error (Exit 2)">
+      <bpmn:incoming>SF_PR_T02_08</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_10</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_19</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_20</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_24</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_27</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_29</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_44</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_50</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE2_InputErr" errorRef="ERR_Input" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE2_VerifyFail" name="Verification Failed (Exit 1)">
+      <bpmn:incoming>SF_PR_T02_41</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T02_47</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE2_VerifyFail" errorRef="ERR_VerifyFailed" />
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR2_Proj" name="Project Source" dataStoreRef="DS2_Project" />
+    <bpmn:dataStoreReference id="DSR2_Cfg" name=".agentshield.toml" dataStoreRef="DS2_Config" />
+    <bpmn:dataStoreReference id="DSR2_Env" name="DSSE Envelope" dataStoreRef="DS2_Envelope" />
+    <bpmn:dataStoreReference id="DSR2_Cli" name="Client Configs (RO)" dataStoreRef="DS2_Clients" />
+    <bpmn:sequenceFlow id="SF_PR_T02_01" sourceRef="SE2" targetRef="GX2_Op" />
+    <bpmn:sequenceFlow id="SF_PR_T02_02" sourceRef="GX2_Op" targetRef="T2_FixValidate" name="fix">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">op == 'fix'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_03" sourceRef="GX2_Op" targetRef="T2_SupValidate" name="suppress">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">op == 'suppress'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_04" sourceRef="GX2_Op" targetRef="CA2_ScanCert" name="certify">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">op == 'certify'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_05" sourceRef="GX2_Op" targetRef="T2_ReadEnv" name="verify">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">op == 'verify'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_06" sourceRef="GX2_Op" targetRef="T2_OpenAllRoots" name="discover" />
+    <bpmn:sequenceFlow id="SF_PR_T02_07" sourceRef="T2_FixValidate" targetRef="GX2_FixScope" />
+    <bpmn:sequenceFlow id="SF_PR_T02_08" sourceRef="GX2_FixScope" targetRef="EE2_InputErr" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">scan_root_without_fp_and_dir</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_09" sourceRef="GX2_FixScope" targetRef="CA2_ScanFix" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_10" sourceRef="BE2_FixScanErr" targetRef="EE2_InputErr" />
+    <bpmn:sequenceFlow id="SF_PR_T02_11" sourceRef="CA2_ScanFix" targetRef="T2_PlanContainPatch" />
+    <bpmn:sequenceFlow id="SF_PR_T02_12" sourceRef="T2_PlanContainPatch" targetRef="GX2_DryRun" />
+    <bpmn:sequenceFlow id="SF_PR_T02_13" sourceRef="GX2_DryRun" targetRef="T2_EmitDiff" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">dry_run</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_14" sourceRef="GX2_DryRun" targetRef="T2_WriteIfUnchanged" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_15" sourceRef="T2_EmitDiff" targetRef="EE2_Done" />
+    <bpmn:sequenceFlow id="SF_PR_T02_16" sourceRef="T2_WriteIfUnchanged" targetRef="EE2_Done" />
+    <bpmn:sequenceFlow id="SF_PR_T02_17" sourceRef="T2_SupValidate" targetRef="GX2_SupValid" />
+    <bpmn:sequenceFlow id="SF_PR_T02_18" sourceRef="GX2_SupValid" targetRef="CA2_ScanSup" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">reason_and_date_valid</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_19" sourceRef="GX2_SupValid" targetRef="EE2_InputErr" name="Não (Exit 2)" />
+    <bpmn:sequenceFlow id="SF_PR_T02_20" sourceRef="BE2_SupScanErr" targetRef="EE2_InputErr" />
+    <bpmn:sequenceFlow id="SF_PR_T02_21" sourceRef="CA2_ScanSup" targetRef="T2_SupLockMerge" />
+    <bpmn:sequenceFlow id="SF_PR_T02_22" sourceRef="T2_SupLockMerge" targetRef="T2_SupWriteAtomic" />
+    <bpmn:sequenceFlow id="SF_PR_T02_23" sourceRef="T2_SupWriteAtomic" targetRef="EE2_Done" />
+    <bpmn:sequenceFlow id="SF_PR_T02_24" sourceRef="BE2_CertScanErr" targetRef="EE2_InputErr" />
+    <bpmn:sequenceFlow id="SF_PR_T02_25" sourceRef="CA2_ScanCert" targetRef="GX2_Complete" />
+    <bpmn:sequenceFlow id="SF_PR_T02_26" sourceRef="GX2_Complete" targetRef="T2_BuildManifest" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">coverage_gaps == 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_27" sourceRef="GX2_Complete" targetRef="EE2_InputErr" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_28" sourceRef="T2_BuildManifest" targetRef="GX2_Collision" />
+    <bpmn:sequenceFlow id="SF_PR_T02_29" sourceRef="GX2_Collision" targetRef="EE2_InputErr" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">path_collision</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_30" sourceRef="GX2_Collision" targetRef="T2_BindPolicySign" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_31" sourceRef="T2_BindPolicySign" targetRef="T2_WriteEnv" />
+    <bpmn:sequenceFlow id="SF_PR_T02_32" sourceRef="T2_WriteEnv" targetRef="EE2_Done" />
+    <bpmn:sequenceFlow id="SF_PR_T02_33" sourceRef="T2_ReadEnv" targetRef="GX2_KeyForm" />
+    <bpmn:sequenceFlow id="SF_PR_T02_34" sourceRef="GX2_KeyForm" targetRef="T2_InlineKey" name="Sim (64 hex)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">is_exact_64_ascii_hex</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_35" sourceRef="GX2_KeyForm" targetRef="T2_FileKey" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_36" sourceRef="T2_InlineKey" targetRef="GX2_KeyM" />
+    <bpmn:sequenceFlow id="SF_PR_T02_37" sourceRef="T2_FileKey" targetRef="GX2_KeyM" />
+    <bpmn:sequenceFlow id="SF_PR_T02_38" sourceRef="GX2_KeyM" targetRef="T2_VerifyStrict" />
+    <bpmn:sequenceFlow id="SF_PR_T02_39" sourceRef="T2_VerifyStrict" targetRef="GX2_SigOk" />
+    <bpmn:sequenceFlow id="SF_PR_T02_40" sourceRef="GX2_SigOk" targetRef="GX2_Source" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">signature_and_predicate_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_41" sourceRef="GX2_SigOk" targetRef="EE2_VerifyFail" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_42" sourceRef="GX2_Source" targetRef="CA2_ScanVer" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">source_flag_present</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_43" sourceRef="GX2_Source" targetRef="EE2_Done" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_44" sourceRef="BE2_VerScanErr" targetRef="EE2_InputErr" />
+    <bpmn:sequenceFlow id="SF_PR_T02_45" sourceRef="CA2_ScanVer" targetRef="GX2_Match" />
+    <bpmn:sequenceFlow id="SF_PR_T02_46" sourceRef="GX2_Match" targetRef="EE2_Done" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">gaps == 0 and digest_matches and policy_binding_compatible</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_47" sourceRef="GX2_Match" targetRef="EE2_VerifyFail" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T02_48" sourceRef="T2_OpenAllRoots" targetRef="GX2_RootsOk" />
+    <bpmn:sequenceFlow id="SF_PR_T02_49" sourceRef="GX2_RootsOk" targetRef="T2_InspectOpenat" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">all_explicit_roots_opened</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T02_50" sourceRef="GX2_RootsOk" targetRef="EE2_InputErr" name="Não (Exit 2)" />
+    <bpmn:sequenceFlow id="SF_PR_T02_51" sourceRef="T2_InspectOpenat" targetRef="T2_CapUserFirst" />
+    <bpmn:sequenceFlow id="SF_PR_T02_52" sourceRef="T2_CapUserFirst" targetRef="EE2_Done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T02" name="T02 — Remediation, Attestation &amp; Discovery (TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T02" bpmnElement="Collab_T02">
+      <bpmndi:BPMNShape id="Shape_PT_T02_Engine" bpmnElement="PT_T02_Engine" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="2724.0" height="1408.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L2_Entry" bpmnElement="L2_Entry" isHorizontal="true">
+        <dc:Bounds x="72.0" y="40.0" width="2692.0" height="200.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L2_Rem" bpmnElement="L2_Rem" isHorizontal="true">
+        <dc:Bounds x="72.0" y="240.0" width="2692.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L2_Attest" bpmnElement="L2_Attest" isHorizontal="true">
+        <dc:Bounds x="72.0" y="566.0" width="2692.0" height="452.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L2_Disc" bpmnElement="L2_Disc" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1018.0" width="2692.0" height="430.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE2" bpmnElement="SE2">
+        <dc:Bounds x="208.0" y="98.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_Op" bpmnElement="GX2_Op">
+        <dc:Bounds x="428.0" y="94.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_FixValidate" bpmnElement="T2_FixValidate">
+        <dc:Bounds x="586.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_FixScope" bpmnElement="GX2_FixScope">
+        <dc:Bounds x="876.0" y="294.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA2_ScanFix" bpmnElement="CA2_ScanFix">
+        <dc:Bounds x="1034.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE2_FixScanErr" bpmnElement="BE2_FixScanErr">
+        <dc:Bounds x="1107.0" y="334.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_PlanContainPatch" bpmnElement="T2_PlanContainPatch">
+        <dc:Bounds x="1258.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_DryRun" bpmnElement="GX2_DryRun">
+        <dc:Bounds x="1548.0" y="294.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_EmitDiff" bpmnElement="T2_EmitDiff">
+        <dc:Bounds x="1706.0" y="283.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_WriteIfUnchanged" bpmnElement="T2_WriteIfUnchanged">
+        <dc:Bounds x="1706.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_SupValidate" bpmnElement="T2_SupValidate">
+        <dc:Bounds x="586.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_SupValid" bpmnElement="GX2_SupValid">
+        <dc:Bounds x="876.0" y="420.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA2_ScanSup" bpmnElement="CA2_ScanSup">
+        <dc:Bounds x="1034.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE2_SupScanErr" bpmnElement="BE2_SupScanErr">
+        <dc:Bounds x="1107.0" y="460.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_SupLockMerge" bpmnElement="T2_SupLockMerge">
+        <dc:Bounds x="1258.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_SupWriteAtomic" bpmnElement="T2_SupWriteAtomic">
+        <dc:Bounds x="1482.0" y="409.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA2_ScanCert" bpmnElement="CA2_ScanCert">
+        <dc:Bounds x="586.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE2_CertScanErr" bpmnElement="BE2_CertScanErr">
+        <dc:Bounds x="659.0" y="660.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_Complete" bpmnElement="GX2_Complete">
+        <dc:Bounds x="876.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_BuildManifest" bpmnElement="T2_BuildManifest">
+        <dc:Bounds x="1034.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_Collision" bpmnElement="GX2_Collision">
+        <dc:Bounds x="1324.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_BindPolicySign" bpmnElement="T2_BindPolicySign">
+        <dc:Bounds x="1482.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_WriteEnv" bpmnElement="T2_WriteEnv">
+        <dc:Bounds x="1706.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_ReadEnv" bpmnElement="T2_ReadEnv">
+        <dc:Bounds x="586.0" y="735.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_KeyForm" bpmnElement="GX2_KeyForm">
+        <dc:Bounds x="876.0" y="746.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_InlineKey" bpmnElement="T2_InlineKey">
+        <dc:Bounds x="1034.0" y="735.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_FileKey" bpmnElement="T2_FileKey">
+        <dc:Bounds x="1034.0" y="861.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_KeyM" bpmnElement="GX2_KeyM">
+        <dc:Bounds x="1324.0" y="746.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_VerifyStrict" bpmnElement="T2_VerifyStrict">
+        <dc:Bounds x="1482.0" y="735.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_SigOk" bpmnElement="GX2_SigOk">
+        <dc:Bounds x="1772.0" y="746.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_Source" bpmnElement="GX2_Source">
+        <dc:Bounds x="1996.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA2_ScanVer" bpmnElement="CA2_ScanVer">
+        <dc:Bounds x="2154.0" y="609.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE2_VerScanErr" bpmnElement="BE2_VerScanErr">
+        <dc:Bounds x="2227.0" y="660.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_Match" bpmnElement="GX2_Match">
+        <dc:Bounds x="2444.0" y="620.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_OpenAllRoots" bpmnElement="T2_OpenAllRoots">
+        <dc:Bounds x="586.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX2_RootsOk" bpmnElement="GX2_RootsOk">
+        <dc:Bounds x="876.0" y="1072.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_InspectOpenat" bpmnElement="T2_InspectOpenat">
+        <dc:Bounds x="1034.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2_CapUserFirst" bpmnElement="T2_CapUserFirst">
+        <dc:Bounds x="1258.0" y="1061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE2_Done" bpmnElement="EE2_Done">
+        <dc:Bounds x="2672.0" y="1076.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE2_InputErr" bpmnElement="EE2_InputErr">
+        <dc:Bounds x="2448.0" y="1076.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE2_VerifyFail" bpmnElement="EE2_VerifyFail">
+        <dc:Bounds x="2672.0" y="1202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR2_Proj" bpmnElement="DSR2_Proj">
+        <dc:Bounds x="146.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR2_Cfg" bpmnElement="DSR2_Cfg">
+        <dc:Bounds x="248.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR2_Env" bpmnElement="DSR2_Env">
+        <dc:Bounds x="350.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR2_Cli" bpmnElement="DSR2_Cli">
+        <dc:Bounds x="452.0" y="1366.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T02_01" bpmnElement="DOA_PR_T02_01">
+        <di:waypoint x="1794.0" y="409.0" />
+        <di:waypoint x="1794.0" y="389.0" />
+        <di:waypoint x="173.0" y="389.0" />
+        <di:waypoint x="173.0" y="1366.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T02_02" bpmnElement="DOA_PR_T02_02">
+        <di:waypoint x="1570.0" y="409.0" />
+        <di:waypoint x="1570.0" y="389.0" />
+        <di:waypoint x="275.0" y="389.0" />
+        <di:waypoint x="275.0" y="1366.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T02_03" bpmnElement="DOA_PR_T02_03">
+        <di:waypoint x="1794.0" y="609.0" />
+        <di:waypoint x="1794.0" y="589.0" />
+        <di:waypoint x="377.0" y="589.0" />
+        <di:waypoint x="377.0" y="1366.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T02_04" bpmnElement="DIA_PR_T02_04">
+        <di:waypoint x="404.0" y="1389.0" />
+        <di:waypoint x="495.0" y="1389.0" />
+        <di:waypoint x="495.0" y="768.0" />
+        <di:waypoint x="586.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T02_05" bpmnElement="DIA_PR_T02_05">
+        <di:waypoint x="506.0" y="1389.0" />
+        <di:waypoint x="770.0" y="1389.0" />
+        <di:waypoint x="770.0" y="1094.0" />
+        <di:waypoint x="1034.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_01" bpmnElement="SF_PR_T02_01">
+        <di:waypoint x="244.0" y="116.0" />
+        <di:waypoint x="428.0" y="116.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_02" bpmnElement="SF_PR_T02_02">
+        <di:waypoint x="472.0" y="116.0" />
+        <di:waypoint x="529.0" y="116.0" />
+        <di:waypoint x="529.0" y="316.0" />
+        <di:waypoint x="586.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_03" bpmnElement="SF_PR_T02_03">
+        <di:waypoint x="472.0" y="116.0" />
+        <di:waypoint x="529.0" y="116.0" />
+        <di:waypoint x="529.0" y="442.0" />
+        <di:waypoint x="586.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_04" bpmnElement="SF_PR_T02_04">
+        <di:waypoint x="472.0" y="116.0" />
+        <di:waypoint x="529.0" y="116.0" />
+        <di:waypoint x="529.0" y="642.0" />
+        <di:waypoint x="586.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_05" bpmnElement="SF_PR_T02_05">
+        <di:waypoint x="472.0" y="116.0" />
+        <di:waypoint x="529.0" y="116.0" />
+        <di:waypoint x="529.0" y="768.0" />
+        <di:waypoint x="586.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_06" bpmnElement="SF_PR_T02_06">
+        <di:waypoint x="472.0" y="116.0" />
+        <di:waypoint x="529.0" y="116.0" />
+        <di:waypoint x="529.0" y="1094.0" />
+        <di:waypoint x="586.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_07" bpmnElement="SF_PR_T02_07">
+        <di:waypoint x="762.0" y="316.0" />
+        <di:waypoint x="876.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_08" bpmnElement="SF_PR_T02_08">
+        <di:waypoint x="920.0" y="316.0" />
+        <di:waypoint x="1684.0" y="316.0" />
+        <di:waypoint x="1684.0" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_09" bpmnElement="SF_PR_T02_09">
+        <di:waypoint x="920.0" y="316.0" />
+        <di:waypoint x="1034.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_10" bpmnElement="SF_PR_T02_10">
+        <di:waypoint x="1137.0" y="349.0" />
+        <di:waypoint x="1792.5" y="349.0" />
+        <di:waypoint x="1792.5" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_11" bpmnElement="SF_PR_T02_11">
+        <di:waypoint x="1210.0" y="316.0" />
+        <di:waypoint x="1258.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_12" bpmnElement="SF_PR_T02_12">
+        <di:waypoint x="1434.0" y="316.0" />
+        <di:waypoint x="1548.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_13" bpmnElement="SF_PR_T02_13">
+        <di:waypoint x="1592.0" y="316.0" />
+        <di:waypoint x="1706.0" y="316.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_14" bpmnElement="SF_PR_T02_14">
+        <di:waypoint x="1592.0" y="316.0" />
+        <di:waypoint x="1649.0" y="316.0" />
+        <di:waypoint x="1649.0" y="442.0" />
+        <di:waypoint x="1706.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_15" bpmnElement="SF_PR_T02_15">
+        <di:waypoint x="1882.0" y="316.0" />
+        <di:waypoint x="2277.0" y="316.0" />
+        <di:waypoint x="2277.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_16" bpmnElement="SF_PR_T02_16">
+        <di:waypoint x="1882.0" y="442.0" />
+        <di:waypoint x="2277.0" y="442.0" />
+        <di:waypoint x="2277.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_17" bpmnElement="SF_PR_T02_17">
+        <di:waypoint x="762.0" y="442.0" />
+        <di:waypoint x="876.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_18" bpmnElement="SF_PR_T02_18">
+        <di:waypoint x="920.0" y="442.0" />
+        <di:waypoint x="1034.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_19" bpmnElement="SF_PR_T02_19">
+        <di:waypoint x="920.0" y="442.0" />
+        <di:waypoint x="1684.0" y="442.0" />
+        <di:waypoint x="1684.0" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_20" bpmnElement="SF_PR_T02_20">
+        <di:waypoint x="1137.0" y="475.0" />
+        <di:waypoint x="1792.5" y="475.0" />
+        <di:waypoint x="1792.5" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_21" bpmnElement="SF_PR_T02_21">
+        <di:waypoint x="1210.0" y="442.0" />
+        <di:waypoint x="1258.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_22" bpmnElement="SF_PR_T02_22">
+        <di:waypoint x="1434.0" y="442.0" />
+        <di:waypoint x="1482.0" y="442.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_23" bpmnElement="SF_PR_T02_23">
+        <di:waypoint x="1658.0" y="442.0" />
+        <di:waypoint x="2165.0" y="442.0" />
+        <di:waypoint x="2165.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_24" bpmnElement="SF_PR_T02_24">
+        <di:waypoint x="689.0" y="675.0" />
+        <di:waypoint x="1568.5" y="675.0" />
+        <di:waypoint x="1568.5" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_25" bpmnElement="SF_PR_T02_25">
+        <di:waypoint x="762.0" y="642.0" />
+        <di:waypoint x="876.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_26" bpmnElement="SF_PR_T02_26">
+        <di:waypoint x="920.0" y="642.0" />
+        <di:waypoint x="1034.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_27" bpmnElement="SF_PR_T02_27">
+        <di:waypoint x="920.0" y="642.0" />
+        <di:waypoint x="1684.0" y="642.0" />
+        <di:waypoint x="1684.0" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_28" bpmnElement="SF_PR_T02_28">
+        <di:waypoint x="1210.0" y="642.0" />
+        <di:waypoint x="1324.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_29" bpmnElement="SF_PR_T02_29">
+        <di:waypoint x="1368.0" y="642.0" />
+        <di:waypoint x="1908.0" y="642.0" />
+        <di:waypoint x="1908.0" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_30" bpmnElement="SF_PR_T02_30">
+        <di:waypoint x="1368.0" y="642.0" />
+        <di:waypoint x="1482.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_31" bpmnElement="SF_PR_T02_31">
+        <di:waypoint x="1658.0" y="642.0" />
+        <di:waypoint x="1706.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_32" bpmnElement="SF_PR_T02_32">
+        <di:waypoint x="1882.0" y="642.0" />
+        <di:waypoint x="2277.0" y="642.0" />
+        <di:waypoint x="2277.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_33" bpmnElement="SF_PR_T02_33">
+        <di:waypoint x="762.0" y="768.0" />
+        <di:waypoint x="876.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_34" bpmnElement="SF_PR_T02_34">
+        <di:waypoint x="920.0" y="768.0" />
+        <di:waypoint x="1034.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_35" bpmnElement="SF_PR_T02_35">
+        <di:waypoint x="920.0" y="768.0" />
+        <di:waypoint x="977.0" y="768.0" />
+        <di:waypoint x="977.0" y="894.0" />
+        <di:waypoint x="1034.0" y="894.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_36" bpmnElement="SF_PR_T02_36">
+        <di:waypoint x="1210.0" y="768.0" />
+        <di:waypoint x="1324.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_37" bpmnElement="SF_PR_T02_37">
+        <di:waypoint x="1210.0" y="894.0" />
+        <di:waypoint x="1267.0" y="894.0" />
+        <di:waypoint x="1267.0" y="768.0" />
+        <di:waypoint x="1324.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_38" bpmnElement="SF_PR_T02_38">
+        <di:waypoint x="1368.0" y="768.0" />
+        <di:waypoint x="1482.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_39" bpmnElement="SF_PR_T02_39">
+        <di:waypoint x="1658.0" y="768.0" />
+        <di:waypoint x="1772.0" y="768.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_40" bpmnElement="SF_PR_T02_40">
+        <di:waypoint x="1816.0" y="768.0" />
+        <di:waypoint x="1906.0" y="768.0" />
+        <di:waypoint x="1906.0" y="642.0" />
+        <di:waypoint x="1996.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_41" bpmnElement="SF_PR_T02_41">
+        <di:waypoint x="1816.0" y="768.0" />
+        <di:waypoint x="2244.0" y="768.0" />
+        <di:waypoint x="2244.0" y="1220.0" />
+        <di:waypoint x="2672.0" y="1220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_42" bpmnElement="SF_PR_T02_42">
+        <di:waypoint x="2040.0" y="642.0" />
+        <di:waypoint x="2154.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_43" bpmnElement="SF_PR_T02_43">
+        <di:waypoint x="2040.0" y="642.0" />
+        <di:waypoint x="2356.0" y="642.0" />
+        <di:waypoint x="2356.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_44" bpmnElement="SF_PR_T02_44">
+        <di:waypoint x="2257.0" y="675.0" />
+        <di:waypoint x="2352.5" y="675.0" />
+        <di:waypoint x="2352.5" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_45" bpmnElement="SF_PR_T02_45">
+        <di:waypoint x="2330.0" y="642.0" />
+        <di:waypoint x="2444.0" y="642.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_46" bpmnElement="SF_PR_T02_46">
+        <di:waypoint x="2488.0" y="642.0" />
+        <di:waypoint x="2580.0" y="642.0" />
+        <di:waypoint x="2580.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_47" bpmnElement="SF_PR_T02_47">
+        <di:waypoint x="2488.0" y="642.0" />
+        <di:waypoint x="2580.0" y="642.0" />
+        <di:waypoint x="2580.0" y="1220.0" />
+        <di:waypoint x="2672.0" y="1220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_48" bpmnElement="SF_PR_T02_48">
+        <di:waypoint x="762.0" y="1094.0" />
+        <di:waypoint x="876.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_49" bpmnElement="SF_PR_T02_49">
+        <di:waypoint x="920.0" y="1094.0" />
+        <di:waypoint x="1034.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_50" bpmnElement="SF_PR_T02_50">
+        <di:waypoint x="920.0" y="1094.0" />
+        <di:waypoint x="2448.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_51" bpmnElement="SF_PR_T02_51">
+        <di:waypoint x="1210.0" y="1094.0" />
+        <di:waypoint x="1258.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T02_52" bpmnElement="SF_PR_T02_52">
+        <di:waypoint x="1434.0" y="1094.0" />
+        <di:waypoint x="2672.0" y="1094.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

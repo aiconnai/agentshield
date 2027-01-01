@@ -1,0 +1,855 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_ASIS_v131" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/as-is/1.3.1" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:error id="ERR_Scan" name="ScanErrorOrIncompleteCoverage" errorCode="SCAN_ERROR" />
+  <bpmn:dataStore id="DS_ASIS_Config" name=".agentshield.toml / Trust Boundary" />
+  <bpmn:dataStore id="DS_ASIS_Workspace" name="Target Repo + WorkspaceSnapshot (4MiB/1024)" />
+  <bpmn:dataStore id="DS_ASIS_Audit" name="Audit JSONL (HTTP 256/1MiB | stdio/egress sync)" />
+  <bpmn:dataStore id="DS_ASIS_Reports" name="Scan Reports (JSON / SARIF / HTML)" />
+  <bpmn:dataStore id="DS_ASIS_Attest" name="DSSE v2 Attestation / Baseline v2" />
+  <bpmn:collaboration id="Collab_ASIS_v131">
+    <bpmn:documentation>Snapshot AS-IS auditado do AgentShield v1.3.1 pré-Onda A (baseline 6840cce, ANTES das correções aplicadas na Onda A no working tree atual). Documenta os 19 deltas de v1.3.0/v1.3.1 e os defeitos históricos P0-1, P0-2, P0-3 e P1-Init que motivaram as correções da Onda A e o desenho TO-BE.</bpmn:documentation>
+    <bpmn:participant id="PT_ASIS_Surfaces" name="Surfaces: CLI / Rust API / Python SDK / VS Code / GitHub Action" />
+    <bpmn:participant id="PT_ASIS_Core" name="AgentShield v1.3.1 AS-IS — Static Scan, Project Commands, Runtime Guard &amp; Egress" processRef="PR_ASIS_Core" />
+    <bpmn:participant id="PT_ASIS_External" name="External Targets: MCP Server / Upstream Host / DNS / Registries" />
+    <bpmn:messageFlow id="MF_ASIS_Req" sourceRef="PT_ASIS_Surfaces" targetRef="SE_ASIS" name="CLI / SDK / IDE / Action Call" />
+    <bpmn:messageFlow id="MF_ASIS_Mcp" sourceRef="T_ASIS_ForwardMcp" targetRef="PT_ASIS_External" name="JSON-RPC Forward / SSE" />
+    <bpmn:messageFlow id="MF_ASIS_Pin" sourceRef="T_ASIS_PinDial" targetRef="PT_ASIS_External" name="Pinned SocketAddr / DNS" />
+    <bpmn:messageFlow id="MF_ASIS_Resp" sourceRef="EE_ASIS_ScanOk" targetRef="PT_ASIS_Surfaces" name="Exit Code / JSON / SARIF" />
+    <bpmn:messageFlow id="MF_ASIS_ProjResp" sourceRef="EE_ASIS_Project" targetRef="PT_ASIS_Surfaces" name="Project Outcome" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_ASIS_Core" name="AgentShield v1.3.1 AS-IS Audited Process" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_ASIS_Core">
+      <bpmn:lane id="L_ASIS_Dispatch" name="CLI &amp; Surfaces Entry">
+        <bpmn:flowNodeRef>SE_ASIS</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Parse</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_Cmd</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_InitEgress</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_VerifyKey</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_Key64</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_InlineKey</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_FileKey</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_KeyM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_VerifyExec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_FixScope</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_Project</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_ASIS_Static" name="Static Scan (11 Adapters, 4 Parsers, 37 Rules)">
+        <bpmn:flowNodeRef>T_ASIS_CheckDest</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_ResolvePol</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_WalkAdapters</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_GptMulti</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Static3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Dominance</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Fingerprint</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Policy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_Cov</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_EmitOut</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_ScanOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_ScanErr</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_ASIS_Runtime" name="Runtime Guard &amp; MCP Proxy (eval / stdio / HTTP+SSE)">
+        <bpmn:flowNodeRef>GX_ASIS_GuardMode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_ToolToEvent</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_RedactFirst</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_DetectAfterRedact</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_HttpAuditQ</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_GuardBlock</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_EvalOut</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_ForwardMcp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_GuardAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_GuardBlock</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_ASIS_Egress" name="Egress Wrap &amp; net_policy Proxy">
+        <bpmn:flowNodeRef>T_ASIS_LoadEgress</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_Framing</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_NetPolicy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX_ASIS_EgressAllow</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_PinDial</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ASIS_EgressAudit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE_ASIS_EgressDone</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE_ASIS" name="Invocation (CLI/SDK/IDE/Action)">
+      <bpmn:outgoing>SF_PR_ASIS_Core_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_SE_ASIS" />
+    </bpmn:startEvent>
+    <bpmn:task id="T_ASIS_Parse" name="Parse clap args / ScanRequest">
+      <bpmn:incoming>SF_PR_ASIS_Core_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_Cmd" name="Command Family?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_03">
+      <bpmn:incoming>SF_PR_ASIS_Core_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_04</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_06</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_07</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_08</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_InitEgress" name="init (--egress) / quickstart (exists() + fs::write)">
+      <bpmn:incoming>SF_PR_ASIS_Core_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_09</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_VerifyKey" name="verify: parse --trusted-key">
+      <bpmn:incoming>SF_PR_ASIS_Core_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_10</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_Key64" name="Exact 64 ASCII hex?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_12">
+      <bpmn:incoming>SF_PR_ASIS_Core_10</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_11</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_12</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_InlineKey" name="Decode Inline Ed25519 Key (no FS lookup)">
+      <bpmn:incoming>SF_PR_ASIS_Core_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_13</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_FileKey" name="Load Public Key File (./64hex forces file)">
+      <bpmn:incoming>SF_PR_ASIS_Core_12</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_14</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_KeyM" name="Key Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_ASIS_Core_13</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_14</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_VerifyExec" name="verify DSSE Envelope (Read-Only + Optional --source)">
+      <bpmn:incoming>SF_PR_ASIS_Core_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_16</bpmn:outgoing>
+      <bpmn:property id="Prop_T_ASIS_VerifyExec" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_ASIS_Core_01">
+        <bpmn:sourceRef>DSR_ASIS_Att</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T_ASIS_VerifyExec</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_FixScope" name="fix (--baseline --scan-root) / suppress / certify / discover">
+      <bpmn:incoming>SF_PR_ASIS_Core_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_17</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_ASIS_Core_02">
+        <bpmn:targetRef>DSR_ASIS_Att</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE_ASIS_Project" name="Project Outcome (0/1/2)">
+      <bpmn:incoming>SF_PR_ASIS_Core_09</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_16</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_17</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE_ASIS_Project" />
+    </bpmn:endEvent>
+    <bpmn:task id="T_ASIS_CheckDest" name="Check --coverage-report / --status-file symlink collision">
+      <bpmn:incoming>SF_PR_ASIS_Core_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_18</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_ResolvePol" name="Resolve .agentshield.toml (--trust-target-config)">
+      <bpmn:incoming>SF_PR_ASIS_Core_18</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_19</bpmn:outgoing>
+      <bpmn:property id="Prop_T_ASIS_ResolvePol" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_ASIS_Core_03">
+        <bpmn:sourceRef>DSR_ASIS_Cfg</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T_ASIS_ResolvePol</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_WalkAdapters" name="Walk 8MiB/d512 + WorkspaceSnapshot (4MiB/1024) + SyntaxTreeCache (4MiB/256)">
+      <bpmn:incoming>SF_PR_ASIS_Core_19</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_20</bpmn:outgoing>
+      <bpmn:property id="Prop_T_ASIS_WalkAdapters" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_ASIS_Core_04">
+        <bpmn:sourceRef>DSR_ASIS_Ws</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T_ASIS_WalkAdapters</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_GptMulti" name="11 Adapters incl. GPT Actions multi-OpenAPI structural check">
+      <bpmn:incoming>SF_PR_ASIS_Core_20</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_21</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_Static3" name="cross_file + interprocedural (Python re-parse) + composite_flow">
+      <bpmn:incoming>SF_PR_ASIS_Core_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_Dominance" name="37 Rules (SHIELD-033 1st-match only) + 5-pair Destructive Dominance">
+      <bpmn:incoming>SF_PR_ASIS_Core_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_23</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_Fingerprint" name="Scheme-v2 SHA-256 Fingerprints">
+      <bpmn:incoming>SF_PR_ASIS_Core_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_24</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_Policy" name="Apply Policy / Suppressions / Baseline v2">
+      <bpmn:incoming>SF_PR_ASIS_Core_24</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_25</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_Cov" name="require_complete &amp; gaps&gt;0?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_27">
+      <bpmn:incoming>SF_PR_ASIS_Core_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_26</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_27</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_EmitOut" name="Render JSON (+owasp_mcp) / SARIF (+autofixable) / Risk / HTML">
+      <bpmn:incoming>SF_PR_ASIS_Core_27</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_28</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_ASIS_Core_05">
+        <bpmn:targetRef>DSR_ASIS_Rep</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE_ASIS_ScanOk" name="Scan Exit 0 / 1">
+      <bpmn:incoming>SF_PR_ASIS_Core_28</bpmn:incoming>
+      <bpmn:messageEventDefinition id="MED_EE_ASIS_ScanOk" />
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE_ASIS_ScanErr" name="Scan Error Exit 2">
+      <bpmn:incoming>SF_PR_ASIS_Core_26</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE_ASIS_ScanErr" errorRef="ERR_Scan" />
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="GX_ASIS_GuardMode" name="guard eval|stdio|http" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_30">
+      <bpmn:incoming>SF_PR_ASIS_Core_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_29</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_30</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_ToolToEvent" name="tool_call_to_event: url.or_else(first_metadata_string)">
+      <bpmn:incoming>SF_PR_ASIS_Core_30</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_31</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_RedactFirst" name="redact_runtime_event (RegexSet/Cow) BEFORE SSRF check">
+      <bpmn:incoming>SF_PR_ASIS_Core_29</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_32</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_DetectAfterRedact" name="Inspect redacted_event.url/command via net_policy">
+      <bpmn:incoming>SF_PR_ASIS_Core_32</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_33</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_HttpAuditQ" name="Audit (Allow &amp; Block): redact (512/1024B) -&gt; HTTP 256/1MiB queue | stdio sync">
+      <bpmn:incoming>SF_PR_ASIS_Core_33</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_34</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_ASIS_Core_06">
+        <bpmn:targetRef>DSR_ASIS_Aud</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_GuardBlock" name="Block Verdict?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_36">
+      <bpmn:incoming>SF_PR_ASIS_Core_34</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_35</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_36</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:exclusiveGateway id="GX_ASIS_EvalOut" name="eval mode (no forward)?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_38">
+      <bpmn:incoming>SF_PR_ASIS_Core_36</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_37</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_38</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_ForwardMcp" name="Forward stdio/HTTP + SSE data: redaction">
+      <bpmn:incoming>SF_PR_ASIS_Core_38</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_39</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="EE_ASIS_GuardAllow" name="Allow / Warn (Exit 0)">
+      <bpmn:incoming>SF_PR_ASIS_Core_37</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_39</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE_ASIS_GuardBlock" name="Block (Exit 3 / JSON-RPC -32001)">
+      <bpmn:incoming>SF_PR_ASIS_Core_35</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:task id="T_ASIS_LoadEgress" name="Load &amp; Merge agentshield.egress.toml + override">
+      <bpmn:incoming>SF_PR_ASIS_Core_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_40</bpmn:outgoing>
+      <bpmn:property id="Prop_T_ASIS_LoadEgress" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_ASIS_Core_07">
+        <bpmn:sourceRef>DSR_ASIS_Cfg</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T_ASIS_LoadEgress</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_Framing" name="RFC 9110/9112 Head Framing (8KiB/10s, 64 conns)">
+      <bpmn:incoming>SF_PR_ASIS_Core_40</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_41</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_NetPolicy" name="IDNA UTS #46 + DNS (16) + net_policy IP Check">
+      <bpmn:incoming>SF_PR_ASIS_Core_41</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_42</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX_ASIS_EgressAllow" name="Allowed Domain &amp; Safe IPs?" gatewayDirection="Diverging" default="SF_PR_ASIS_Core_44">
+      <bpmn:incoming>SF_PR_ASIS_Core_42</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_43</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_ASIS_Core_44</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T_ASIS_PinDial" name="Dial Pinned SocketAddr (CONNECT / HTTP Forward)">
+      <bpmn:incoming>SF_PR_ASIS_Core_43</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_45</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T_ASIS_EgressAudit" name="Sync Mutex&lt;File&gt; AuditEntry (403/502/504/200)">
+      <bpmn:incoming>SF_PR_ASIS_Core_44</bpmn:incoming>
+      <bpmn:incoming>SF_PR_ASIS_Core_45</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_ASIS_Core_46</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_ASIS_Core_08">
+        <bpmn:targetRef>DSR_ASIS_Aud</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE_ASIS_EgressDone" name="Child Exit Propagated">
+      <bpmn:incoming>SF_PR_ASIS_Core_46</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR_ASIS_Cfg" name="Policy TOML" dataStoreRef="DS_ASIS_Config" />
+    <bpmn:dataStoreReference id="DSR_ASIS_Ws" name="Workspace Snapshot" dataStoreRef="DS_ASIS_Workspace" />
+    <bpmn:dataStoreReference id="DSR_ASIS_Aud" name="Audit JSONL" dataStoreRef="DS_ASIS_Audit" />
+    <bpmn:dataStoreReference id="DSR_ASIS_Rep" name="Scan Reports" dataStoreRef="DS_ASIS_Reports" />
+    <bpmn:dataStoreReference id="DSR_ASIS_Att" name="DSSE / Baseline" dataStoreRef="DS_ASIS_Attest" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_01" sourceRef="SE_ASIS" targetRef="T_ASIS_Parse" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_02" sourceRef="T_ASIS_Parse" targetRef="GX_ASIS_Cmd" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_03" sourceRef="GX_ASIS_Cmd" targetRef="T_ASIS_CheckDest" name="scan" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_04" sourceRef="GX_ASIS_Cmd" targetRef="T_ASIS_InitEgress" name="init / quickstart">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd in ('init','quickstart')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_05" sourceRef="GX_ASIS_Cmd" targetRef="T_ASIS_VerifyKey" name="verify">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'verify'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_06" sourceRef="GX_ASIS_Cmd" targetRef="T_ASIS_FixScope" name="fix / suppress / certify / discover">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd in ('fix','suppress','certify','discover')</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_07" sourceRef="GX_ASIS_Cmd" targetRef="GX_ASIS_GuardMode" name="guard">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'guard'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_08" sourceRef="GX_ASIS_Cmd" targetRef="T_ASIS_LoadEgress" name="wrap">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">cmd == 'wrap'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_09" sourceRef="T_ASIS_InitEgress" targetRef="EE_ASIS_Project" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_10" sourceRef="T_ASIS_VerifyKey" targetRef="GX_ASIS_Key64" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_11" sourceRef="GX_ASIS_Key64" targetRef="T_ASIS_InlineKey" name="Sim (64 hex)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">is_exact_64_ascii_hex</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_12" sourceRef="GX_ASIS_Key64" targetRef="T_ASIS_FileKey" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_13" sourceRef="T_ASIS_InlineKey" targetRef="GX_ASIS_KeyM" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_14" sourceRef="T_ASIS_FileKey" targetRef="GX_ASIS_KeyM" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_15" sourceRef="GX_ASIS_KeyM" targetRef="T_ASIS_VerifyExec" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_16" sourceRef="T_ASIS_VerifyExec" targetRef="EE_ASIS_Project" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_17" sourceRef="T_ASIS_FixScope" targetRef="EE_ASIS_Project" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_18" sourceRef="T_ASIS_CheckDest" targetRef="T_ASIS_ResolvePol" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_19" sourceRef="T_ASIS_ResolvePol" targetRef="T_ASIS_WalkAdapters" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_20" sourceRef="T_ASIS_WalkAdapters" targetRef="T_ASIS_GptMulti" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_21" sourceRef="T_ASIS_GptMulti" targetRef="T_ASIS_Static3" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_22" sourceRef="T_ASIS_Static3" targetRef="T_ASIS_Dominance" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_23" sourceRef="T_ASIS_Dominance" targetRef="T_ASIS_Fingerprint" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_24" sourceRef="T_ASIS_Fingerprint" targetRef="T_ASIS_Policy" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_25" sourceRef="T_ASIS_Policy" targetRef="GX_ASIS_Cov" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_26" sourceRef="GX_ASIS_Cov" targetRef="EE_ASIS_ScanErr" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">require_complete and gaps &gt; 0</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_27" sourceRef="GX_ASIS_Cov" targetRef="T_ASIS_EmitOut" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_28" sourceRef="T_ASIS_EmitOut" targetRef="EE_ASIS_ScanOk" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_29" sourceRef="GX_ASIS_GuardMode" targetRef="T_ASIS_RedactFirst" name="eval (--stdin)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">guard_mode == 'eval'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_30" sourceRef="GX_ASIS_GuardMode" targetRef="T_ASIS_ToolToEvent" name="stdio / http" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_31" sourceRef="T_ASIS_ToolToEvent" targetRef="T_ASIS_RedactFirst" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_32" sourceRef="T_ASIS_RedactFirst" targetRef="T_ASIS_DetectAfterRedact" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_33" sourceRef="T_ASIS_DetectAfterRedact" targetRef="T_ASIS_HttpAuditQ" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_34" sourceRef="T_ASIS_HttpAuditQ" targetRef="GX_ASIS_GuardBlock" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_35" sourceRef="GX_ASIS_GuardBlock" targetRef="EE_ASIS_GuardBlock" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">verdict == 'block'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_36" sourceRef="GX_ASIS_GuardBlock" targetRef="GX_ASIS_EvalOut" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_37" sourceRef="GX_ASIS_EvalOut" targetRef="EE_ASIS_GuardAllow" name="Sim (eval)">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">guard_mode == 'eval'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_38" sourceRef="GX_ASIS_EvalOut" targetRef="T_ASIS_ForwardMcp" name="Não (proxy)" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_39" sourceRef="T_ASIS_ForwardMcp" targetRef="EE_ASIS_GuardAllow" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_40" sourceRef="T_ASIS_LoadEgress" targetRef="T_ASIS_Framing" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_41" sourceRef="T_ASIS_Framing" targetRef="T_ASIS_NetPolicy" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_42" sourceRef="T_ASIS_NetPolicy" targetRef="GX_ASIS_EgressAllow" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_43" sourceRef="GX_ASIS_EgressAllow" targetRef="T_ASIS_PinDial" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">domain_allowed and all_ips_safe</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_44" sourceRef="GX_ASIS_EgressAllow" targetRef="T_ASIS_EgressAudit" name="Não (403/502)" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_45" sourceRef="T_ASIS_PinDial" targetRef="T_ASIS_EgressAudit" />
+    <bpmn:sequenceFlow id="SF_PR_ASIS_Core_46" sourceRef="T_ASIS_EgressAudit" targetRef="EE_ASIS_EgressDone" />
+    <bpmn:textAnnotation id="ANN_P0_B">
+      <bpmn:text>DEFEITO CONHECIDO (P0-1): url benigno no topo impedia first_metadata_string(&amp;arguments) (mcp_proxy.rs:365).</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_ASIS_Core_01" sourceRef="T_ASIS_ToolToEvent" targetRef="ANN_P0_B" />
+    <bpmn:textAnnotation id="ANN_P0_C">
+      <bpmn:text>DEFEITO CONHECIDO (P0-2): redact_runtime_event rodava antes da checagem SSRF em guard.rs:12 (rebaixava Block-&gt;Warn).</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_ASIS_Core_02" sourceRef="T_ASIS_RedactFirst" targetRef="ANN_P0_C" />
+    <bpmn:textAnnotation id="ANN_P0_S33">
+      <bpmn:text>DEFEITO CONHECIDO (P0-3): SHIELD-033 mascarava apenas o 1o segredo (sensitive_schema_reflection.rs:61); P1: dominancia destrutiva pre-policy.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_ASIS_Core_03" sourceRef="T_ASIS_Dominance" targetRef="ANN_P0_S33" />
+    <bpmn:textAnnotation id="ANN_P1_INIT">
+      <bpmn:text>DEFEITO CONHECIDO (P1-Init): cmd_init usava path.exists() + fs::write, seguindo symlinks pendentes (setup.rs:173).</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_PR_ASIS_Core_04" sourceRef="T_ASIS_InitEgress" targetRef="ANN_P1_INIT" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_ASIS_v131" name="AgentShield v1.3.1 — AS-IS Pré-Onda A (baseline 6840cce)">
+    <bpmndi:BPMNPlane id="Plane_ASIS_v131" bpmnElement="Collab_ASIS_v131">
+      <bpmndi:BPMNShape id="Shape_PT_ASIS_Surfaces" bpmnElement="PT_ASIS_Surfaces" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="3172.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_ASIS_Core" bpmnElement="PT_ASIS_Core" isHorizontal="true">
+        <dc:Bounds x="40.0" y="144.0" width="3172.0" height="1408.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L_ASIS_Dispatch" bpmnElement="L_ASIS_Dispatch" isHorizontal="true">
+        <dc:Bounds x="72.0" y="144.0" width="3140.0" height="452.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L_ASIS_Static" bpmnElement="L_ASIS_Static" isHorizontal="true">
+        <dc:Bounds x="72.0" y="596.0" width="3140.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L_ASIS_Runtime" bpmnElement="L_ASIS_Runtime" isHorizontal="true">
+        <dc:Bounds x="72.0" y="922.0" width="3140.0" height="326.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L_ASIS_Egress" bpmnElement="L_ASIS_Egress" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1248.0" width="3140.0" height="304.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE_ASIS" bpmnElement="SE_ASIS">
+        <dc:Bounds x="208.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Parse" bpmnElement="T_ASIS_Parse">
+        <dc:Bounds x="362.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_Cmd" bpmnElement="GX_ASIS_Cmd">
+        <dc:Bounds x="652.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_InitEgress" bpmnElement="T_ASIS_InitEgress">
+        <dc:Bounds x="810.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_VerifyKey" bpmnElement="T_ASIS_VerifyKey">
+        <dc:Bounds x="810.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_Key64" bpmnElement="GX_ASIS_Key64">
+        <dc:Bounds x="1100.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_InlineKey" bpmnElement="T_ASIS_InlineKey">
+        <dc:Bounds x="1258.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_FileKey" bpmnElement="T_ASIS_FileKey">
+        <dc:Bounds x="1258.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_KeyM" bpmnElement="GX_ASIS_KeyM">
+        <dc:Bounds x="1548.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_VerifyExec" bpmnElement="T_ASIS_VerifyExec">
+        <dc:Bounds x="1706.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_FixScope" bpmnElement="T_ASIS_FixScope">
+        <dc:Bounds x="810.0" y="439.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_Project" bpmnElement="EE_ASIS_Project">
+        <dc:Bounds x="2000.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_CheckDest" bpmnElement="T_ASIS_CheckDest">
+        <dc:Bounds x="810.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_ResolvePol" bpmnElement="T_ASIS_ResolvePol">
+        <dc:Bounds x="1034.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_WalkAdapters" bpmnElement="T_ASIS_WalkAdapters">
+        <dc:Bounds x="1258.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_GptMulti" bpmnElement="T_ASIS_GptMulti">
+        <dc:Bounds x="1482.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Static3" bpmnElement="T_ASIS_Static3">
+        <dc:Bounds x="1706.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Dominance" bpmnElement="T_ASIS_Dominance">
+        <dc:Bounds x="1930.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Fingerprint" bpmnElement="T_ASIS_Fingerprint">
+        <dc:Bounds x="2154.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Policy" bpmnElement="T_ASIS_Policy">
+        <dc:Bounds x="2378.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_Cov" bpmnElement="GX_ASIS_Cov">
+        <dc:Bounds x="2668.0" y="650.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_EmitOut" bpmnElement="T_ASIS_EmitOut">
+        <dc:Bounds x="2826.0" y="639.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_ScanOk" bpmnElement="EE_ASIS_ScanOk">
+        <dc:Bounds x="3120.0" y="654.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_ScanErr" bpmnElement="EE_ASIS_ScanErr">
+        <dc:Bounds x="2896.0" y="780.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_GuardMode" bpmnElement="GX_ASIS_GuardMode">
+        <dc:Bounds x="876.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_ToolToEvent" bpmnElement="T_ASIS_ToolToEvent">
+        <dc:Bounds x="1034.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_RedactFirst" bpmnElement="T_ASIS_RedactFirst">
+        <dc:Bounds x="1258.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_DetectAfterRedact" bpmnElement="T_ASIS_DetectAfterRedact">
+        <dc:Bounds x="1482.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_HttpAuditQ" bpmnElement="T_ASIS_HttpAuditQ">
+        <dc:Bounds x="1706.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_GuardBlock" bpmnElement="GX_ASIS_GuardBlock">
+        <dc:Bounds x="1996.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_EvalOut" bpmnElement="GX_ASIS_EvalOut">
+        <dc:Bounds x="2220.0" y="976.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_ForwardMcp" bpmnElement="T_ASIS_ForwardMcp">
+        <dc:Bounds x="2378.0" y="965.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_GuardAllow" bpmnElement="EE_ASIS_GuardAllow">
+        <dc:Bounds x="2672.0" y="980.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_GuardBlock" bpmnElement="EE_ASIS_GuardBlock">
+        <dc:Bounds x="2224.0" y="1106.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_LoadEgress" bpmnElement="T_ASIS_LoadEgress">
+        <dc:Bounds x="810.0" y="1291.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_Framing" bpmnElement="T_ASIS_Framing">
+        <dc:Bounds x="1034.0" y="1291.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_NetPolicy" bpmnElement="T_ASIS_NetPolicy">
+        <dc:Bounds x="1258.0" y="1291.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX_ASIS_EgressAllow" bpmnElement="GX_ASIS_EgressAllow">
+        <dc:Bounds x="1548.0" y="1302.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_PinDial" bpmnElement="T_ASIS_PinDial">
+        <dc:Bounds x="1706.0" y="1291.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T_ASIS_EgressAudit" bpmnElement="T_ASIS_EgressAudit">
+        <dc:Bounds x="1930.0" y="1291.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE_ASIS_EgressDone" bpmnElement="EE_ASIS_EgressDone">
+        <dc:Bounds x="2224.0" y="1306.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR_ASIS_Cfg" bpmnElement="DSR_ASIS_Cfg">
+        <dc:Bounds x="146.0" y="1470.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR_ASIS_Ws" bpmnElement="DSR_ASIS_Ws">
+        <dc:Bounds x="248.0" y="1470.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR_ASIS_Aud" bpmnElement="DSR_ASIS_Aud">
+        <dc:Bounds x="350.0" y="1470.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR_ASIS_Rep" bpmnElement="DSR_ASIS_Rep">
+        <dc:Bounds x="452.0" y="1470.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR_ASIS_Att" bpmnElement="DSR_ASIS_Att">
+        <dc:Bounds x="554.0" y="1470.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_P0_B" bpmnElement="ANN_P0_B">
+        <dc:Bounds x="656.0" y="1470.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_P0_C" bpmnElement="ANN_P0_C">
+        <dc:Bounds x="914.0" y="1470.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_P0_S33" bpmnElement="ANN_P0_S33">
+        <dc:Bounds x="1172.0" y="1470.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_ANN_P1_INIT" bpmnElement="ANN_P1_INIT">
+        <dc:Bounds x="1430.0" y="1470.0" width="210.0" height="54.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_ASIS_External" bpmnElement="PT_ASIS_External" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1588.0" width="3172.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_ASIS_Core_01" bpmnElement="DIA_PR_ASIS_Core_01">
+        <di:waypoint x="608.0" y="1493.0" />
+        <di:waypoint x="1157.0" y="1493.0" />
+        <di:waypoint x="1157.0" y="220.0" />
+        <di:waypoint x="1706.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_ASIS_Core_02" bpmnElement="DOA_PR_ASIS_Core_02">
+        <di:waypoint x="898.0" y="439.0" />
+        <di:waypoint x="898.0" y="419.0" />
+        <di:waypoint x="581.0" y="419.0" />
+        <di:waypoint x="581.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_ASIS_Core_03" bpmnElement="DIA_PR_ASIS_Core_03">
+        <di:waypoint x="200.0" y="1493.0" />
+        <di:waypoint x="617.0" y="1493.0" />
+        <di:waypoint x="617.0" y="672.0" />
+        <di:waypoint x="1034.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_ASIS_Core_04" bpmnElement="DIA_PR_ASIS_Core_04">
+        <di:waypoint x="302.0" y="1493.0" />
+        <di:waypoint x="780.0" y="1493.0" />
+        <di:waypoint x="780.0" y="672.0" />
+        <di:waypoint x="1258.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_ASIS_Core_05" bpmnElement="DOA_PR_ASIS_Core_05">
+        <di:waypoint x="2914.0" y="639.0" />
+        <di:waypoint x="2914.0" y="619.0" />
+        <di:waypoint x="479.0" y="619.0" />
+        <di:waypoint x="479.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_ASIS_Core_06" bpmnElement="DOA_PR_ASIS_Core_06">
+        <di:waypoint x="1794.0" y="965.0" />
+        <di:waypoint x="1794.0" y="945.0" />
+        <di:waypoint x="377.0" y="945.0" />
+        <di:waypoint x="377.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_ASIS_Core_07" bpmnElement="DIA_PR_ASIS_Core_07">
+        <di:waypoint x="200.0" y="1493.0" />
+        <di:waypoint x="505.0" y="1493.0" />
+        <di:waypoint x="505.0" y="1324.0" />
+        <di:waypoint x="810.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_ASIS_Core_08" bpmnElement="DOA_PR_ASIS_Core_08">
+        <di:waypoint x="2018.0" y="1291.0" />
+        <di:waypoint x="2018.0" y="1271.0" />
+        <di:waypoint x="377.0" y="1271.0" />
+        <di:waypoint x="377.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_01" bpmnElement="SF_PR_ASIS_Core_01">
+        <di:waypoint x="244.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_02" bpmnElement="SF_PR_ASIS_Core_02">
+        <di:waypoint x="538.0" y="220.0" />
+        <di:waypoint x="652.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_03" bpmnElement="SF_PR_ASIS_Core_03">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="672.0" />
+        <di:waypoint x="810.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_04" bpmnElement="SF_PR_ASIS_Core_04">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="810.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_05" bpmnElement="SF_PR_ASIS_Core_05">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="346.0" />
+        <di:waypoint x="810.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_06" bpmnElement="SF_PR_ASIS_Core_06">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="472.0" />
+        <di:waypoint x="810.0" y="472.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_07" bpmnElement="SF_PR_ASIS_Core_07">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="786.0" y="220.0" />
+        <di:waypoint x="786.0" y="998.0" />
+        <di:waypoint x="876.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_08" bpmnElement="SF_PR_ASIS_Core_08">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="1324.0" />
+        <di:waypoint x="810.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_09" bpmnElement="SF_PR_ASIS_Core_09">
+        <di:waypoint x="986.0" y="220.0" />
+        <di:waypoint x="2000.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_10" bpmnElement="SF_PR_ASIS_Core_10">
+        <di:waypoint x="986.0" y="346.0" />
+        <di:waypoint x="1043.0" y="346.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_11" bpmnElement="SF_PR_ASIS_Core_11">
+        <di:waypoint x="1144.0" y="220.0" />
+        <di:waypoint x="1258.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_12" bpmnElement="SF_PR_ASIS_Core_12">
+        <di:waypoint x="1144.0" y="220.0" />
+        <di:waypoint x="1201.0" y="220.0" />
+        <di:waypoint x="1201.0" y="346.0" />
+        <di:waypoint x="1258.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_13" bpmnElement="SF_PR_ASIS_Core_13">
+        <di:waypoint x="1434.0" y="220.0" />
+        <di:waypoint x="1548.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_14" bpmnElement="SF_PR_ASIS_Core_14">
+        <di:waypoint x="1434.0" y="346.0" />
+        <di:waypoint x="1491.0" y="346.0" />
+        <di:waypoint x="1491.0" y="220.0" />
+        <di:waypoint x="1548.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_15" bpmnElement="SF_PR_ASIS_Core_15">
+        <di:waypoint x="1592.0" y="220.0" />
+        <di:waypoint x="1706.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_16" bpmnElement="SF_PR_ASIS_Core_16">
+        <di:waypoint x="1882.0" y="220.0" />
+        <di:waypoint x="2000.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_17" bpmnElement="SF_PR_ASIS_Core_17">
+        <di:waypoint x="986.0" y="472.0" />
+        <di:waypoint x="1493.0" y="472.0" />
+        <di:waypoint x="1493.0" y="220.0" />
+        <di:waypoint x="2000.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_18" bpmnElement="SF_PR_ASIS_Core_18">
+        <di:waypoint x="986.0" y="672.0" />
+        <di:waypoint x="1034.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_19" bpmnElement="SF_PR_ASIS_Core_19">
+        <di:waypoint x="1210.0" y="672.0" />
+        <di:waypoint x="1258.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_20" bpmnElement="SF_PR_ASIS_Core_20">
+        <di:waypoint x="1434.0" y="672.0" />
+        <di:waypoint x="1482.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_21" bpmnElement="SF_PR_ASIS_Core_21">
+        <di:waypoint x="1658.0" y="672.0" />
+        <di:waypoint x="1706.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_22" bpmnElement="SF_PR_ASIS_Core_22">
+        <di:waypoint x="1882.0" y="672.0" />
+        <di:waypoint x="1930.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_23" bpmnElement="SF_PR_ASIS_Core_23">
+        <di:waypoint x="2106.0" y="672.0" />
+        <di:waypoint x="2154.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_24" bpmnElement="SF_PR_ASIS_Core_24">
+        <di:waypoint x="2330.0" y="672.0" />
+        <di:waypoint x="2378.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_25" bpmnElement="SF_PR_ASIS_Core_25">
+        <di:waypoint x="2554.0" y="672.0" />
+        <di:waypoint x="2668.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_26" bpmnElement="SF_PR_ASIS_Core_26">
+        <di:waypoint x="2712.0" y="672.0" />
+        <di:waypoint x="2804.0" y="672.0" />
+        <di:waypoint x="2804.0" y="798.0" />
+        <di:waypoint x="2896.0" y="798.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_27" bpmnElement="SF_PR_ASIS_Core_27">
+        <di:waypoint x="2712.0" y="672.0" />
+        <di:waypoint x="2826.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_28" bpmnElement="SF_PR_ASIS_Core_28">
+        <di:waypoint x="3002.0" y="672.0" />
+        <di:waypoint x="3120.0" y="672.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_29" bpmnElement="SF_PR_ASIS_Core_29">
+        <di:waypoint x="920.0" y="998.0" />
+        <di:waypoint x="1258.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_30" bpmnElement="SF_PR_ASIS_Core_30">
+        <di:waypoint x="920.0" y="998.0" />
+        <di:waypoint x="1034.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_31" bpmnElement="SF_PR_ASIS_Core_31">
+        <di:waypoint x="1210.0" y="998.0" />
+        <di:waypoint x="1258.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_32" bpmnElement="SF_PR_ASIS_Core_32">
+        <di:waypoint x="1434.0" y="998.0" />
+        <di:waypoint x="1482.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_33" bpmnElement="SF_PR_ASIS_Core_33">
+        <di:waypoint x="1658.0" y="998.0" />
+        <di:waypoint x="1706.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_34" bpmnElement="SF_PR_ASIS_Core_34">
+        <di:waypoint x="1882.0" y="998.0" />
+        <di:waypoint x="1996.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_35" bpmnElement="SF_PR_ASIS_Core_35">
+        <di:waypoint x="2040.0" y="998.0" />
+        <di:waypoint x="2132.0" y="998.0" />
+        <di:waypoint x="2132.0" y="1124.0" />
+        <di:waypoint x="2224.0" y="1124.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_36" bpmnElement="SF_PR_ASIS_Core_36">
+        <di:waypoint x="2040.0" y="998.0" />
+        <di:waypoint x="2220.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_37" bpmnElement="SF_PR_ASIS_Core_37">
+        <di:waypoint x="2264.0" y="998.0" />
+        <di:waypoint x="2672.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_38" bpmnElement="SF_PR_ASIS_Core_38">
+        <di:waypoint x="2264.0" y="998.0" />
+        <di:waypoint x="2378.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_39" bpmnElement="SF_PR_ASIS_Core_39">
+        <di:waypoint x="2554.0" y="998.0" />
+        <di:waypoint x="2672.0" y="998.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_40" bpmnElement="SF_PR_ASIS_Core_40">
+        <di:waypoint x="986.0" y="1324.0" />
+        <di:waypoint x="1034.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_41" bpmnElement="SF_PR_ASIS_Core_41">
+        <di:waypoint x="1210.0" y="1324.0" />
+        <di:waypoint x="1258.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_42" bpmnElement="SF_PR_ASIS_Core_42">
+        <di:waypoint x="1434.0" y="1324.0" />
+        <di:waypoint x="1548.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_43" bpmnElement="SF_PR_ASIS_Core_43">
+        <di:waypoint x="1592.0" y="1324.0" />
+        <di:waypoint x="1706.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_44" bpmnElement="SF_PR_ASIS_Core_44">
+        <di:waypoint x="1592.0" y="1324.0" />
+        <di:waypoint x="1930.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_45" bpmnElement="SF_PR_ASIS_Core_45">
+        <di:waypoint x="1882.0" y="1324.0" />
+        <di:waypoint x="1930.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_ASIS_Core_46" bpmnElement="SF_PR_ASIS_Core_46">
+        <di:waypoint x="2106.0" y="1324.0" />
+        <di:waypoint x="2224.0" y="1324.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_ASIS_Core_01" bpmnElement="Assoc_PR_ASIS_Core_01">
+        <di:waypoint x="1122.0" y="965.0" />
+        <di:waypoint x="1122.0" y="945.0" />
+        <di:waypoint x="761.0" y="945.0" />
+        <di:waypoint x="761.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_ASIS_Core_02" bpmnElement="Assoc_PR_ASIS_Core_02">
+        <di:waypoint x="1346.0" y="965.0" />
+        <di:waypoint x="1346.0" y="945.0" />
+        <di:waypoint x="1019.0" y="945.0" />
+        <di:waypoint x="1019.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_ASIS_Core_03" bpmnElement="Assoc_PR_ASIS_Core_03">
+        <di:waypoint x="2018.0" y="639.0" />
+        <di:waypoint x="2018.0" y="619.0" />
+        <di:waypoint x="1277.0" y="619.0" />
+        <di:waypoint x="1277.0" y="1470.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_Assoc_PR_ASIS_Core_04" bpmnElement="Assoc_PR_ASIS_Core_04">
+        <di:waypoint x="986.0" y="220.0" />
+        <di:waypoint x="1208.0" y="220.0" />
+        <di:waypoint x="1208.0" y="1497.0" />
+        <di:waypoint x="1430.0" y="1497.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_ASIS_Req" bpmnElement="MF_ASIS_Req">
+        <di:waypoint x="1626.0" y="40.0" />
+        <di:waypoint x="1626.0" y="20.0" />
+        <di:waypoint x="226.0" y="20.0" />
+        <di:waypoint x="226.0" y="202.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_ASIS_Mcp" bpmnElement="MF_ASIS_Mcp">
+        <di:waypoint x="2466.0" y="965.0" />
+        <di:waypoint x="2466.0" y="945.0" />
+        <di:waypoint x="1626.0" y="945.0" />
+        <di:waypoint x="1626.0" y="1588.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_ASIS_Pin" bpmnElement="MF_ASIS_Pin">
+        <di:waypoint x="1794.0" y="1291.0" />
+        <di:waypoint x="1794.0" y="1271.0" />
+        <di:waypoint x="1626.0" y="1271.0" />
+        <di:waypoint x="1626.0" y="1588.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_ASIS_Resp" bpmnElement="MF_ASIS_Resp">
+        <di:waypoint x="3138.0" y="654.0" />
+        <di:waypoint x="3138.0" y="20.0" />
+        <di:waypoint x="1626.0" y="20.0" />
+        <di:waypoint x="1626.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_ASIS_ProjResp" bpmnElement="MF_ASIS_ProjResp">
+        <di:waypoint x="2018.0" y="202.0" />
+        <di:waypoint x="2018.0" y="20.0" />
+        <di:waypoint x="1626.0" y="20.0" />
+        <di:waypoint x="1626.0" y="40.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

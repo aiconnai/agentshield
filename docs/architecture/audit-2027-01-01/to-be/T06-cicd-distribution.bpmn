@@ -1,0 +1,826 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_T06" targetNamespace="https://aiconnai.github.io/agentshield/bpmn/to-be/T06" exporter="AgentShield-Arch-Audit-2027-01-01" exporterVersion="2.0.2">
+  <bpmn:error id="ERR_CiFailed" name="CiQualityGateFailed" errorCode="CI_FAILED" />
+  <bpmn:dataStore id="DS6_SourceMap" name="BPMN Source Map &amp; Traceability Matrix" />
+  <bpmn:dataStore id="DS6_Pins" name="Installer / Action / Homebrew Pins" />
+  <bpmn:collaboration id="Collab_T06">
+    <bpmn:documentation>CI/CD &amp; Distribuição TO-BE: CA6_QualityGate como callActivity invocando PR_T06_CI (com boundaryEvent de erro para EE6_NoPub), separação entre os 5 canais automatizados de CI (GitHub, GHCR, PyPI, VSM, OVSX -&gt; verificação automática) e os 2 canais manuais (Homebrew, crates.io -&gt; verificação final sem deadlock no join automatizado), com 7 messageFlows explícitos para todos os registros.</bpmn:documentation>
+    <bpmn:participant id="PT_T06_Dev" name="Contributor / Maintainer (PR &amp; Signed Tag v*)" />
+    <bpmn:participant id="PT_T06_CI" name="Continuous Integration &amp; Reusable Quality Gate" processRef="PR_T06_CI" />
+    <bpmn:participant id="PT_T06_Release" name="Tag-Gated 7-Channel Release Pipeline (5 Auto + 2 Manual)" processRef="PR_T06_Release" />
+    <bpmn:participant id="PT_T06_Reg" name="Registries: GitHub Releases / GHCR / PyPI / crates.io / Homebrew / Marketplace / Open VSX" />
+    <bpmn:messageFlow id="MF_T06_PR" sourceRef="PT_T06_Dev" targetRef="T6_CiTrigger" name="Open PR / Push" />
+    <bpmn:messageFlow id="MF_T06_Tag" sourceRef="PT_T06_Dev" targetRef="SE6_Tag" name="Push Release Tag v*" />
+    <bpmn:messageFlow id="MF_T06_GH" sourceRef="T6_PubGH" targetRef="PT_T06_Reg" name="Publish Binaries + SHA256" />
+    <bpmn:messageFlow id="MF_T06_GHCR" sourceRef="T6_PubGHCR" targetRef="PT_T06_Reg" name="Multi-Arch Container" />
+    <bpmn:messageFlow id="MF_T06_PyPI" sourceRef="T6_PubPyPI" targetRef="PT_T06_Reg" name="OIDC Wheels + sdist" />
+    <bpmn:messageFlow id="MF_T06_VSM" sourceRef="T6_PubVSM" targetRef="PT_T06_Reg" name="OIDC VSIX (Marketplace)" />
+    <bpmn:messageFlow id="MF_T06_OVSX" sourceRef="T6_PubOVSX" targetRef="PT_T06_Reg" name="Pinned ovsx VSIX" />
+    <bpmn:messageFlow id="MF_T06_Brew" sourceRef="T6_PubBrew" targetRef="PT_T06_Reg" name="Homebrew Tap Formula PR" />
+    <bpmn:messageFlow id="MF_T06_Crates" sourceRef="T6_PubCrates" targetRef="PT_T06_Reg" name="cargo publish agent-shield" />
+    <bpmn:messageFlow id="MF_T06_VerAuto" sourceRef="PT_T06_Reg" targetRef="T6_VerifyAuto5" name="Verify 5 Auto Channels" />
+    <bpmn:messageFlow id="MF_T06_Ver7" sourceRef="PT_T06_Reg" targetRef="T6_Verify7" name="Verify All 7 Channels" />
+  </bpmn:collaboration>
+  <bpmn:process id="PR_T06_CI" name="Continuous Integration &amp; Reusable Quality Gate" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T06_CI">
+      <bpmn:lane id="L6_CI" name="PR, Main &amp; Tag Reusable Verification">
+        <bpmn:flowNodeRef>SE6_PR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_CiTrigger</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP6_Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_RustFmtClippy</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_FeatureMatrix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_SemverDual</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_ParityCorpus</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_BpmnTrace</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_SecScans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP6_Join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX6_CI</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE6_Mergeable</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE6_Rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE6_PR" name="CI / Reusable Gate Start (None Start)">
+      <bpmn:outgoing>SF_PR_T06_CI_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:task id="T6_CiTrigger" name="Checkout &amp; Pin Toolchain (PR / main / Tag Call)">
+      <bpmn:incoming>SF_PR_T06_CI_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="GP6_Split" name="CI Fan-Out" gatewayDirection="Diverging">
+      <bpmn:incoming>SF_PR_T06_CI_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_03</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_04</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_06</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_07</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_08</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T6_RustFmtClippy" name="fmt + clippy -D warnings + cargo test (default &amp; --all-features)">
+      <bpmn:incoming>SF_PR_T06_CI_03</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_09</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_FeatureMatrix" name="6-Config Cargo Feature Matrix (incl. isolated runtime-guard)">
+      <bpmn:incoming>SF_PR_T06_CI_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_10</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_SemverDual" name="SemVer Check Against v1.2.4 AND v1.3.0">
+      <bpmn:incoming>SF_PR_T06_CI_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_11</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_ParityCorpus" name="Cross-Surface Parity Corpus (Cargo + pytest + Node)">
+      <bpmn:incoming>SF_PR_T06_CI_06</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_BpmnTrace" name="Bidirectional Code &lt;-&gt; BPMN 2.0.2 XSD &amp; Control Traceability">
+      <bpmn:incoming>SF_PR_T06_CI_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_13</bpmn:outgoing>
+      <bpmn:property id="Prop_T6_BpmnTrace" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DIA_PR_T06_CI_01">
+        <bpmn:sourceRef>DSR6_Map</bpmn:sourceRef>
+        <bpmn:targetRef>Prop_T6_BpmnTrace</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:task>
+    <bpmn:task id="T6_SecScans" name="Self-Scan Coverage + Action E2E + CodeQL/Gitleaks/Semgrep">
+      <bpmn:incoming>SF_PR_T06_CI_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_14</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="GP6_Join" name="CI Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T06_CI_09</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_CI_10</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_CI_11</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_CI_12</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_CI_13</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_CI_14</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_15</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:exclusiveGateway id="GX6_CI" name="All Required Checks Passed?" gatewayDirection="Diverging" default="SF_PR_T06_CI_17">
+      <bpmn:incoming>SF_PR_T06_CI_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_CI_16</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_CI_17</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE6_Mergeable" name="Quality Gate Passed">
+      <bpmn:incoming>SF_PR_T06_CI_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE6_Rejected" name="Quality Gate Failed">
+      <bpmn:incoming>SF_PR_T06_CI_17</bpmn:incoming>
+      <bpmn:errorEventDefinition id="EED_EE6_Rejected" errorRef="ERR_CiFailed" />
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR6_Map" name="BPMN Source Map" dataStoreRef="DS6_SourceMap" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_01" sourceRef="SE6_PR" targetRef="T6_CiTrigger" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_02" sourceRef="T6_CiTrigger" targetRef="GP6_Split" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_03" sourceRef="GP6_Split" targetRef="T6_RustFmtClippy" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_04" sourceRef="GP6_Split" targetRef="T6_FeatureMatrix" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_05" sourceRef="GP6_Split" targetRef="T6_SemverDual" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_06" sourceRef="GP6_Split" targetRef="T6_ParityCorpus" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_07" sourceRef="GP6_Split" targetRef="T6_BpmnTrace" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_08" sourceRef="GP6_Split" targetRef="T6_SecScans" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_09" sourceRef="T6_RustFmtClippy" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_10" sourceRef="T6_FeatureMatrix" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_11" sourceRef="T6_SemverDual" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_12" sourceRef="T6_ParityCorpus" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_13" sourceRef="T6_BpmnTrace" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_14" sourceRef="T6_SecScans" targetRef="GP6_Join" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_15" sourceRef="GP6_Join" targetRef="GX6_CI" />
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_16" sourceRef="GX6_CI" targetRef="EE6_Mergeable" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">all_required_green</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T06_CI_17" sourceRef="GX6_CI" targetRef="EE6_Rejected" name="Não" />
+  </bpmn:process>
+  <bpmn:process id="PR_T06_Release" name="Tag-Gated 7-Channel Release" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PR_T06_Release">
+      <bpmn:lane id="L6_Gate" name="Tag Invariants &amp; Reusable Quality Gate">
+        <bpmn:flowNodeRef>SE6_Tag</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_CheckInv</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>CA6_QualityGate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE6_CiFail</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX6_Gate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE6_NoPub</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L6_Build" name="Least-Privilege Build &amp; Smoke">
+        <bpmn:flowNodeRef>T6_BuildArt</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_SmokeAttest</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX6_ArtOk</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L6_PubAuto" name="5 Automated CI Publish Channels &amp; Live Check">
+        <bpmn:flowNodeRef>GP6_PubSplit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubGH</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubGHCR</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubPyPI</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubVSM</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubOVSX</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP6_AutoJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_VerifyAuto5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX6_VerAuto</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L6_PubManual" name="2 Manual Maintainer Channels &amp; Pin Update">
+        <bpmn:flowNodeRef>GP6_ManSplit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubBrew</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_PubCrates</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GP6_ManJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_Verify7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>GX6_Ver7</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6_UpdatePins</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE6_Released</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EE6_Incident</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="SE6_Tag" name="Push Tag v* (Strict SemVer)">
+      <bpmn:outgoing>SF_PR_T06_Release_01</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_SE6_Tag" />
+    </bpmn:startEvent>
+    <bpmn:task id="T6_CheckInv" name="check-release-invariants.sh (Version Parity + Main Ancestry)">
+      <bpmn:incoming>SF_PR_T06_Release_01</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_02</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:callActivity id="CA6_QualityGate" name="Reusable quality-gate.yml (PR_T06_CI)" calledElement="PR_T06_CI">
+      <bpmn:incoming>SF_PR_T06_Release_02</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_04</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:boundaryEvent id="BE6_CiFail" name="Gate Failed" attachedToRef="CA6_QualityGate" cancelActivity="true">
+      <bpmn:outgoing>SF_PR_T06_Release_03</bpmn:outgoing>
+      <bpmn:errorEventDefinition id="EED_BE6_CiFail" />
+    </bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="GX6_Gate" name="Gate Passed &amp;&amp; !cancelled()?" gatewayDirection="Diverging" default="SF_PR_T06_Release_06">
+      <bpmn:incoming>SF_PR_T06_Release_04</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_05</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_06</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EE6_NoPub" name="Publication Blocked">
+      <bpmn:incoming>SF_PR_T06_Release_03</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_06</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_10</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:task id="T6_BuildArt" name="Build 5 Binaries, 5 Wheels (+universal2 opt-in), Multi-Arch Docker, VSIX (permissions: read)">
+      <bpmn:incoming>SF_PR_T06_Release_05</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_07</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_SmokeAttest" name="Isolated Smoke Tests + SHA-256 Checksums + Attestation">
+      <bpmn:incoming>SF_PR_T06_Release_07</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_08</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX6_ArtOk" name="All Artifacts Verified?" gatewayDirection="Diverging" default="SF_PR_T06_Release_10">
+      <bpmn:incoming>SF_PR_T06_Release_08</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_09</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_10</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:parallelGateway id="GP6_PubSplit" name="Auto Publish Fan-Out (5)" gatewayDirection="Diverging">
+      <bpmn:incoming>SF_PR_T06_Release_09</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_11</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_13</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_15</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_17</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_19</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T6_PubGH" name="GitHub Releases (contents:write scoped here only)">
+      <bpmn:incoming>SF_PR_T06_Release_11</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_12</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_PubGHCR" name="GHCR Multi-Arch (Monotonic major.minor &amp; latest Guard)">
+      <bpmn:incoming>SF_PR_T06_Release_13</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_14</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_PubPyPI" name="PyPI OIDC Trusted Publishing (in python.yml, !cancelled())">
+      <bpmn:incoming>SF_PR_T06_Release_15</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_16</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_PubVSM" name="VS Code Marketplace (OIDC, Reuses Tested VSIX)">
+      <bpmn:incoming>SF_PR_T06_Release_17</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_18</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="T6_PubOVSX" name="Open VSX (Pinned ovsx Version, Tag-Only)">
+      <bpmn:incoming>SF_PR_T06_Release_19</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_20</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:parallelGateway id="GP6_AutoJoin" name="Auto Publish Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T06_Release_12</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_14</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_16</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_18</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_20</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_21</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T6_VerifyAuto5" name="Verify Live Checksums Across 5 Automated Channels">
+      <bpmn:incoming>SF_PR_T06_Release_21</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_22</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX6_VerAuto" name="All 5 Automated Channels Healthy?" gatewayDirection="Diverging" default="SF_PR_T06_Release_24">
+      <bpmn:incoming>SF_PR_T06_Release_22</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_23</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_24</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:parallelGateway id="GP6_ManSplit" name="Manual Channels Fan-Out (2)" gatewayDirection="Diverging">
+      <bpmn:incoming>SF_PR_T06_Release_23</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_25</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_27</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:manualTask id="T6_PubBrew" name="Update Homebrew Formula (Consumes Verified Release SHA-256)">
+      <bpmn:incoming>SF_PR_T06_Release_25</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_26</bpmn:outgoing>
+    </bpmn:manualTask>
+    <bpmn:manualTask id="T6_PubCrates" name="Publish agent-shield to crates.io">
+      <bpmn:incoming>SF_PR_T06_Release_27</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_28</bpmn:outgoing>
+    </bpmn:manualTask>
+    <bpmn:parallelGateway id="GP6_ManJoin" name="Manual Channels Join" gatewayDirection="Converging">
+      <bpmn:incoming>SF_PR_T06_Release_26</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_28</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_29</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:task id="T6_Verify7" name="Verify Final Parity Across All 7 Channels">
+      <bpmn:incoming>SF_PR_T06_Release_29</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_30</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="GX6_Ver7" name="All 7 Channels Healthy?" gatewayDirection="Diverging" default="SF_PR_T06_Release_32">
+      <bpmn:incoming>SF_PR_T06_Release_30</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_31</bpmn:outgoing>
+      <bpmn:outgoing>SF_PR_T06_Release_32</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="T6_UpdatePins" name="Update install.sh / Action / Docs Pins">
+      <bpmn:incoming>SF_PR_T06_Release_31</bpmn:incoming>
+      <bpmn:outgoing>SF_PR_T06_Release_33</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DOA_PR_T06_Release_01">
+        <bpmn:targetRef>DSR6_Pins</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:endEvent id="EE6_Released" name="Release Published">
+      <bpmn:incoming>SF_PR_T06_Release_33</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EE6_Incident" name="Release Incident / Rollback">
+      <bpmn:incoming>SF_PR_T06_Release_24</bpmn:incoming>
+      <bpmn:incoming>SF_PR_T06_Release_32</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DSR6_Pins" name="Release Pins" dataStoreRef="DS6_Pins" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_01" sourceRef="SE6_Tag" targetRef="T6_CheckInv" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_02" sourceRef="T6_CheckInv" targetRef="CA6_QualityGate" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_03" sourceRef="BE6_CiFail" targetRef="EE6_NoPub" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_04" sourceRef="CA6_QualityGate" targetRef="GX6_Gate" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_05" sourceRef="GX6_Gate" targetRef="T6_BuildArt" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">gate_ok and not cancelled</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_06" sourceRef="GX6_Gate" targetRef="EE6_NoPub" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_07" sourceRef="T6_BuildArt" targetRef="T6_SmokeAttest" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_08" sourceRef="T6_SmokeAttest" targetRef="GX6_ArtOk" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_09" sourceRef="GX6_ArtOk" targetRef="GP6_PubSplit" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">artifacts_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_10" sourceRef="GX6_ArtOk" targetRef="EE6_NoPub" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_11" sourceRef="GP6_PubSplit" targetRef="T6_PubGH" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_12" sourceRef="T6_PubGH" targetRef="GP6_AutoJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_13" sourceRef="GP6_PubSplit" targetRef="T6_PubGHCR" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_14" sourceRef="T6_PubGHCR" targetRef="GP6_AutoJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_15" sourceRef="GP6_PubSplit" targetRef="T6_PubPyPI" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_16" sourceRef="T6_PubPyPI" targetRef="GP6_AutoJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_17" sourceRef="GP6_PubSplit" targetRef="T6_PubVSM" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_18" sourceRef="T6_PubVSM" targetRef="GP6_AutoJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_19" sourceRef="GP6_PubSplit" targetRef="T6_PubOVSX" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_20" sourceRef="T6_PubOVSX" targetRef="GP6_AutoJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_21" sourceRef="GP6_AutoJoin" targetRef="T6_VerifyAuto5" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_22" sourceRef="T6_VerifyAuto5" targetRef="GX6_VerAuto" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_23" sourceRef="GX6_VerAuto" targetRef="GP6_ManSplit" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">auto_5_channels_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_24" sourceRef="GX6_VerAuto" targetRef="EE6_Incident" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_25" sourceRef="GP6_ManSplit" targetRef="T6_PubBrew" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_26" sourceRef="T6_PubBrew" targetRef="GP6_ManJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_27" sourceRef="GP6_ManSplit" targetRef="T6_PubCrates" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_28" sourceRef="T6_PubCrates" targetRef="GP6_ManJoin" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_29" sourceRef="GP6_ManJoin" targetRef="T6_Verify7" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_30" sourceRef="T6_Verify7" targetRef="GX6_Ver7" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_31" sourceRef="GX6_Ver7" targetRef="T6_UpdatePins" name="Sim">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">all_7_channels_ok</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_32" sourceRef="GX6_Ver7" targetRef="EE6_Incident" name="Não" />
+    <bpmn:sequenceFlow id="SF_PR_T06_Release_33" sourceRef="T6_UpdatePins" targetRef="EE6_Released" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_T06" name="T06 — Streamlined CI/CD, Quality Gates &amp; 7-Channel Distribution (TO-BE)">
+    <bpmndi:BPMNPlane id="Plane_T06" bpmnElement="Collab_T06">
+      <bpmndi:BPMNShape id="Shape_PT_T06_Dev" bpmnElement="PT_T06_Dev" isHorizontal="true">
+        <dc:Bounds x="40.0" y="40.0" width="4292.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T06_CI" bpmnElement="PT_T06_CI" isHorizontal="true">
+        <dc:Bounds x="40.0" y="144.0" width="4292.0" height="934.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L6_CI" bpmnElement="L6_CI" isHorizontal="true">
+        <dc:Bounds x="72.0" y="144.0" width="4260.0" height="934.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE6_PR" bpmnElement="SE6_PR">
+        <dc:Bounds x="208.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_CiTrigger" bpmnElement="T6_CiTrigger">
+        <dc:Bounds x="362.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_Split" bpmnElement="GP6_Split">
+        <dc:Bounds x="652.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_RustFmtClippy" bpmnElement="T6_RustFmtClippy">
+        <dc:Bounds x="810.0" y="187.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_FeatureMatrix" bpmnElement="T6_FeatureMatrix">
+        <dc:Bounds x="810.0" y="313.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_SemverDual" bpmnElement="T6_SemverDual">
+        <dc:Bounds x="810.0" y="439.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_ParityCorpus" bpmnElement="T6_ParityCorpus">
+        <dc:Bounds x="810.0" y="565.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_BpmnTrace" bpmnElement="T6_BpmnTrace">
+        <dc:Bounds x="810.0" y="691.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_SecScans" bpmnElement="T6_SecScans">
+        <dc:Bounds x="810.0" y="817.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_Join" bpmnElement="GP6_Join">
+        <dc:Bounds x="1100.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX6_CI" bpmnElement="GX6_CI">
+        <dc:Bounds x="1324.0" y="198.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE6_Mergeable" bpmnElement="EE6_Mergeable">
+        <dc:Bounds x="1552.0" y="202.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE6_Rejected" bpmnElement="EE6_Rejected">
+        <dc:Bounds x="1552.0" y="328.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR6_Map" bpmnElement="DSR6_Map">
+        <dc:Bounds x="146.0" y="996.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T06_Release" bpmnElement="PT_T06_Release" isHorizontal="true">
+        <dc:Bounds x="40.0" y="1114.0" width="4292.0" height="1534.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L6_Gate" bpmnElement="L6_Gate" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1114.0" width="4260.0" height="200.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L6_Build" bpmnElement="L6_Build" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1314.0" width="4260.0" height="200.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L6_PubAuto" bpmnElement="L6_PubAuto" isHorizontal="true">
+        <dc:Bounds x="72.0" y="1514.0" width="4260.0" height="704.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L6_PubManual" bpmnElement="L6_PubManual" isHorizontal="true">
+        <dc:Bounds x="72.0" y="2218.0" width="4260.0" height="430.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_SE6_Tag" bpmnElement="SE6_Tag">
+        <dc:Bounds x="208.0" y="1172.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_CheckInv" bpmnElement="T6_CheckInv">
+        <dc:Bounds x="362.0" y="1157.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_CA6_QualityGate" bpmnElement="CA6_QualityGate">
+        <dc:Bounds x="586.0" y="1157.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_BE6_CiFail" bpmnElement="BE6_CiFail">
+        <dc:Bounds x="659.0" y="1208.0" width="30.0" height="30.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX6_Gate" bpmnElement="GX6_Gate">
+        <dc:Bounds x="876.0" y="1168.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE6_NoPub" bpmnElement="EE6_NoPub">
+        <dc:Bounds x="1776.0" y="1172.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_BuildArt" bpmnElement="T6_BuildArt">
+        <dc:Bounds x="1034.0" y="1357.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_SmokeAttest" bpmnElement="T6_SmokeAttest">
+        <dc:Bounds x="1258.0" y="1357.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX6_ArtOk" bpmnElement="GX6_ArtOk">
+        <dc:Bounds x="1548.0" y="1368.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_PubSplit" bpmnElement="GP6_PubSplit">
+        <dc:Bounds x="1772.0" y="1568.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubGH" bpmnElement="T6_PubGH">
+        <dc:Bounds x="1930.0" y="1557.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubGHCR" bpmnElement="T6_PubGHCR">
+        <dc:Bounds x="1930.0" y="1683.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubPyPI" bpmnElement="T6_PubPyPI">
+        <dc:Bounds x="1930.0" y="1809.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubVSM" bpmnElement="T6_PubVSM">
+        <dc:Bounds x="1930.0" y="1935.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubOVSX" bpmnElement="T6_PubOVSX">
+        <dc:Bounds x="1930.0" y="2061.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_AutoJoin" bpmnElement="GP6_AutoJoin">
+        <dc:Bounds x="2220.0" y="1568.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_VerifyAuto5" bpmnElement="T6_VerifyAuto5">
+        <dc:Bounds x="2378.0" y="1557.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX6_VerAuto" bpmnElement="GX6_VerAuto">
+        <dc:Bounds x="2668.0" y="1568.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_ManSplit" bpmnElement="GP6_ManSplit">
+        <dc:Bounds x="2892.0" y="2272.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubBrew" bpmnElement="T6_PubBrew">
+        <dc:Bounds x="3050.0" y="2261.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_PubCrates" bpmnElement="T6_PubCrates">
+        <dc:Bounds x="3050.0" y="2387.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GP6_ManJoin" bpmnElement="GP6_ManJoin">
+        <dc:Bounds x="3340.0" y="2272.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_Verify7" bpmnElement="T6_Verify7">
+        <dc:Bounds x="3498.0" y="2261.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_GX6_Ver7" bpmnElement="GX6_Ver7">
+        <dc:Bounds x="3788.0" y="2272.0" width="44.0" height="44.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6_UpdatePins" bpmnElement="T6_UpdatePins">
+        <dc:Bounds x="3946.0" y="2261.0" width="176.0" height="66.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE6_Released" bpmnElement="EE6_Released">
+        <dc:Bounds x="4240.0" y="2276.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_EE6_Incident" bpmnElement="EE6_Incident">
+        <dc:Bounds x="4016.0" y="2402.0" width="36.0" height="36.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_DSR6_Pins" bpmnElement="DSR6_Pins">
+        <dc:Bounds x="146.0" y="2566.0" width="54.0" height="46.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_PT_T06_Reg" bpmnElement="PT_T06_Reg" isHorizontal="true">
+        <dc:Bounds x="40.0" y="2684.0" width="4292.0" height="68.0" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_DIA_PR_T06_CI_01" bpmnElement="DIA_PR_T06_CI_01">
+        <di:waypoint x="200.0" y="1019.0" />
+        <di:waypoint x="505.0" y="1019.0" />
+        <di:waypoint x="505.0" y="724.0" />
+        <di:waypoint x="810.0" y="724.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_01" bpmnElement="SF_PR_T06_CI_01">
+        <di:waypoint x="244.0" y="220.0" />
+        <di:waypoint x="362.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_02" bpmnElement="SF_PR_T06_CI_02">
+        <di:waypoint x="538.0" y="220.0" />
+        <di:waypoint x="652.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_03" bpmnElement="SF_PR_T06_CI_03">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="810.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_04" bpmnElement="SF_PR_T06_CI_04">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="346.0" />
+        <di:waypoint x="810.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_05" bpmnElement="SF_PR_T06_CI_05">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="472.0" />
+        <di:waypoint x="810.0" y="472.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_06" bpmnElement="SF_PR_T06_CI_06">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="598.0" />
+        <di:waypoint x="810.0" y="598.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_07" bpmnElement="SF_PR_T06_CI_07">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="724.0" />
+        <di:waypoint x="810.0" y="724.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_08" bpmnElement="SF_PR_T06_CI_08">
+        <di:waypoint x="696.0" y="220.0" />
+        <di:waypoint x="753.0" y="220.0" />
+        <di:waypoint x="753.0" y="850.0" />
+        <di:waypoint x="810.0" y="850.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_09" bpmnElement="SF_PR_T06_CI_09">
+        <di:waypoint x="986.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_10" bpmnElement="SF_PR_T06_CI_10">
+        <di:waypoint x="986.0" y="346.0" />
+        <di:waypoint x="1043.0" y="346.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_11" bpmnElement="SF_PR_T06_CI_11">
+        <di:waypoint x="986.0" y="472.0" />
+        <di:waypoint x="1043.0" y="472.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_12" bpmnElement="SF_PR_T06_CI_12">
+        <di:waypoint x="986.0" y="598.0" />
+        <di:waypoint x="1043.0" y="598.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_13" bpmnElement="SF_PR_T06_CI_13">
+        <di:waypoint x="986.0" y="724.0" />
+        <di:waypoint x="1043.0" y="724.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_14" bpmnElement="SF_PR_T06_CI_14">
+        <di:waypoint x="986.0" y="850.0" />
+        <di:waypoint x="1043.0" y="850.0" />
+        <di:waypoint x="1043.0" y="220.0" />
+        <di:waypoint x="1100.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_15" bpmnElement="SF_PR_T06_CI_15">
+        <di:waypoint x="1144.0" y="220.0" />
+        <di:waypoint x="1324.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_16" bpmnElement="SF_PR_T06_CI_16">
+        <di:waypoint x="1368.0" y="220.0" />
+        <di:waypoint x="1552.0" y="220.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_CI_17" bpmnElement="SF_PR_T06_CI_17">
+        <di:waypoint x="1368.0" y="220.0" />
+        <di:waypoint x="1460.0" y="220.0" />
+        <di:waypoint x="1460.0" y="346.0" />
+        <di:waypoint x="1552.0" y="346.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_DOA_PR_T06_Release_01" bpmnElement="DOA_PR_T06_Release_01">
+        <di:waypoint x="4034.0" y="2261.0" />
+        <di:waypoint x="4034.0" y="2241.0" />
+        <di:waypoint x="173.0" y="2241.0" />
+        <di:waypoint x="173.0" y="2566.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_01" bpmnElement="SF_PR_T06_Release_01">
+        <di:waypoint x="244.0" y="1190.0" />
+        <di:waypoint x="362.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_02" bpmnElement="SF_PR_T06_Release_02">
+        <di:waypoint x="538.0" y="1190.0" />
+        <di:waypoint x="586.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_03" bpmnElement="SF_PR_T06_Release_03">
+        <di:waypoint x="689.0" y="1223.0" />
+        <di:waypoint x="1232.5" y="1223.0" />
+        <di:waypoint x="1232.5" y="1190.0" />
+        <di:waypoint x="1776.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_04" bpmnElement="SF_PR_T06_Release_04">
+        <di:waypoint x="762.0" y="1190.0" />
+        <di:waypoint x="876.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_05" bpmnElement="SF_PR_T06_Release_05">
+        <di:waypoint x="920.0" y="1190.0" />
+        <di:waypoint x="977.0" y="1190.0" />
+        <di:waypoint x="977.0" y="1390.0" />
+        <di:waypoint x="1034.0" y="1390.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_06" bpmnElement="SF_PR_T06_Release_06">
+        <di:waypoint x="920.0" y="1190.0" />
+        <di:waypoint x="1776.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_07" bpmnElement="SF_PR_T06_Release_07">
+        <di:waypoint x="1210.0" y="1390.0" />
+        <di:waypoint x="1258.0" y="1390.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_08" bpmnElement="SF_PR_T06_Release_08">
+        <di:waypoint x="1434.0" y="1390.0" />
+        <di:waypoint x="1548.0" y="1390.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_09" bpmnElement="SF_PR_T06_Release_09">
+        <di:waypoint x="1592.0" y="1390.0" />
+        <di:waypoint x="1682.0" y="1390.0" />
+        <di:waypoint x="1682.0" y="1590.0" />
+        <di:waypoint x="1772.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_10" bpmnElement="SF_PR_T06_Release_10">
+        <di:waypoint x="1592.0" y="1390.0" />
+        <di:waypoint x="1684.0" y="1390.0" />
+        <di:waypoint x="1684.0" y="1190.0" />
+        <di:waypoint x="1776.0" y="1190.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_11" bpmnElement="SF_PR_T06_Release_11">
+        <di:waypoint x="1816.0" y="1590.0" />
+        <di:waypoint x="1930.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_12" bpmnElement="SF_PR_T06_Release_12">
+        <di:waypoint x="2106.0" y="1590.0" />
+        <di:waypoint x="2220.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_13" bpmnElement="SF_PR_T06_Release_13">
+        <di:waypoint x="1816.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1716.0" />
+        <di:waypoint x="1930.0" y="1716.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_14" bpmnElement="SF_PR_T06_Release_14">
+        <di:waypoint x="2106.0" y="1716.0" />
+        <di:waypoint x="2163.0" y="1716.0" />
+        <di:waypoint x="2163.0" y="1590.0" />
+        <di:waypoint x="2220.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_15" bpmnElement="SF_PR_T06_Release_15">
+        <di:waypoint x="1816.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1842.0" />
+        <di:waypoint x="1930.0" y="1842.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_16" bpmnElement="SF_PR_T06_Release_16">
+        <di:waypoint x="2106.0" y="1842.0" />
+        <di:waypoint x="2163.0" y="1842.0" />
+        <di:waypoint x="2163.0" y="1590.0" />
+        <di:waypoint x="2220.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_17" bpmnElement="SF_PR_T06_Release_17">
+        <di:waypoint x="1816.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1968.0" />
+        <di:waypoint x="1930.0" y="1968.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_18" bpmnElement="SF_PR_T06_Release_18">
+        <di:waypoint x="2106.0" y="1968.0" />
+        <di:waypoint x="2163.0" y="1968.0" />
+        <di:waypoint x="2163.0" y="1590.0" />
+        <di:waypoint x="2220.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_19" bpmnElement="SF_PR_T06_Release_19">
+        <di:waypoint x="1816.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="1590.0" />
+        <di:waypoint x="1873.0" y="2094.0" />
+        <di:waypoint x="1930.0" y="2094.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_20" bpmnElement="SF_PR_T06_Release_20">
+        <di:waypoint x="2106.0" y="2094.0" />
+        <di:waypoint x="2163.0" y="2094.0" />
+        <di:waypoint x="2163.0" y="1590.0" />
+        <di:waypoint x="2220.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_21" bpmnElement="SF_PR_T06_Release_21">
+        <di:waypoint x="2264.0" y="1590.0" />
+        <di:waypoint x="2378.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_22" bpmnElement="SF_PR_T06_Release_22">
+        <di:waypoint x="2554.0" y="1590.0" />
+        <di:waypoint x="2668.0" y="1590.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_23" bpmnElement="SF_PR_T06_Release_23">
+        <di:waypoint x="2712.0" y="1590.0" />
+        <di:waypoint x="2802.0" y="1590.0" />
+        <di:waypoint x="2802.0" y="2294.0" />
+        <di:waypoint x="2892.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_24" bpmnElement="SF_PR_T06_Release_24">
+        <di:waypoint x="2712.0" y="1590.0" />
+        <di:waypoint x="3364.0" y="1590.0" />
+        <di:waypoint x="3364.0" y="2420.0" />
+        <di:waypoint x="4016.0" y="2420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_25" bpmnElement="SF_PR_T06_Release_25">
+        <di:waypoint x="2936.0" y="2294.0" />
+        <di:waypoint x="3050.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_26" bpmnElement="SF_PR_T06_Release_26">
+        <di:waypoint x="3226.0" y="2294.0" />
+        <di:waypoint x="3340.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_27" bpmnElement="SF_PR_T06_Release_27">
+        <di:waypoint x="2936.0" y="2294.0" />
+        <di:waypoint x="2993.0" y="2294.0" />
+        <di:waypoint x="2993.0" y="2420.0" />
+        <di:waypoint x="3050.0" y="2420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_28" bpmnElement="SF_PR_T06_Release_28">
+        <di:waypoint x="3226.0" y="2420.0" />
+        <di:waypoint x="3283.0" y="2420.0" />
+        <di:waypoint x="3283.0" y="2294.0" />
+        <di:waypoint x="3340.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_29" bpmnElement="SF_PR_T06_Release_29">
+        <di:waypoint x="3384.0" y="2294.0" />
+        <di:waypoint x="3498.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_30" bpmnElement="SF_PR_T06_Release_30">
+        <di:waypoint x="3674.0" y="2294.0" />
+        <di:waypoint x="3788.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_31" bpmnElement="SF_PR_T06_Release_31">
+        <di:waypoint x="3832.0" y="2294.0" />
+        <di:waypoint x="3946.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_32" bpmnElement="SF_PR_T06_Release_32">
+        <di:waypoint x="3832.0" y="2294.0" />
+        <di:waypoint x="3924.0" y="2294.0" />
+        <di:waypoint x="3924.0" y="2420.0" />
+        <di:waypoint x="4016.0" y="2420.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_SF_PR_T06_Release_33" bpmnElement="SF_PR_T06_Release_33">
+        <di:waypoint x="4122.0" y="2294.0" />
+        <di:waypoint x="4240.0" y="2294.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_PR" bpmnElement="MF_T06_PR">
+        <di:waypoint x="2186.0" y="40.0" />
+        <di:waypoint x="2186.0" y="20.0" />
+        <di:waypoint x="450.0" y="20.0" />
+        <di:waypoint x="450.0" y="187.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_Tag" bpmnElement="MF_T06_Tag">
+        <di:waypoint x="2186.0" y="40.0" />
+        <di:waypoint x="2186.0" y="20.0" />
+        <di:waypoint x="226.0" y="20.0" />
+        <di:waypoint x="226.0" y="1172.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_GH" bpmnElement="MF_T06_GH">
+        <di:waypoint x="2018.0" y="1557.0" />
+        <di:waypoint x="2018.0" y="1537.0" />
+        <di:waypoint x="2186.0" y="1537.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_GHCR" bpmnElement="MF_T06_GHCR">
+        <di:waypoint x="2018.0" y="1683.0" />
+        <di:waypoint x="2018.0" y="1663.0" />
+        <di:waypoint x="2186.0" y="1663.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_PyPI" bpmnElement="MF_T06_PyPI">
+        <di:waypoint x="2018.0" y="1809.0" />
+        <di:waypoint x="2018.0" y="1789.0" />
+        <di:waypoint x="2186.0" y="1789.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_VSM" bpmnElement="MF_T06_VSM">
+        <di:waypoint x="2018.0" y="1935.0" />
+        <di:waypoint x="2018.0" y="1915.0" />
+        <di:waypoint x="2186.0" y="1915.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_OVSX" bpmnElement="MF_T06_OVSX">
+        <di:waypoint x="2018.0" y="2061.0" />
+        <di:waypoint x="2018.0" y="2041.0" />
+        <di:waypoint x="2186.0" y="2041.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_Brew" bpmnElement="MF_T06_Brew">
+        <di:waypoint x="3138.0" y="2261.0" />
+        <di:waypoint x="3138.0" y="2241.0" />
+        <di:waypoint x="2186.0" y="2241.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_Crates" bpmnElement="MF_T06_Crates">
+        <di:waypoint x="3138.0" y="2387.0" />
+        <di:waypoint x="3138.0" y="2367.0" />
+        <di:waypoint x="2186.0" y="2367.0" />
+        <di:waypoint x="2186.0" y="2684.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_VerAuto" bpmnElement="MF_T06_VerAuto">
+        <di:waypoint x="2186.0" y="2684.0" />
+        <di:waypoint x="2186.0" y="1537.0" />
+        <di:waypoint x="2466.0" y="1537.0" />
+        <di:waypoint x="2466.0" y="1557.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_MF_T06_Ver7" bpmnElement="MF_T06_Ver7">
+        <di:waypoint x="2186.0" y="2684.0" />
+        <di:waypoint x="2186.0" y="2241.0" />
+        <di:waypoint x="3586.0" y="2241.0" />
+        <di:waypoint x="3586.0" y="2261.0" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
