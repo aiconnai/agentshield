@@ -4,3 +4,4 @@ tests/runtime_redaction.rs
 tests/runtime_guard.rs
 docs/site.js
 tests/fixtures/
+e4b7011d9443c234f91d6238a9f522e9b7ca204a:docs/architecture/audit-2027-01-01/visualizador-bpmn.html:generic-api-key:64

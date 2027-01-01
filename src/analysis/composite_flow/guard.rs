@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use tree_sitter::Node;
-#[cfg(test)]
+#[cfg(all(test, feature = "typescript"))]
 use tree_sitter::Parser;
 
 use super::ast::{
@@ -122,7 +122,7 @@ fn branch_terminates_without_nested_fn(node: Node<'_>) -> bool {
         .any(branch_terminates_without_nested_fn)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "typescript"))]
 pub(crate) fn has_containment_guard(source: &str, before: usize, path_expression: &str) -> bool {
     let mut parser = Parser::new();
     if parser
