@@ -7,7 +7,7 @@ const AWS_ACCESS_KEY_ID_PAT: &str = r"AKIA[0-9A-Z]{16}";
 
 const AWS_KEYS: &str = "aws_secret_access_key|secret_access_key";
 const GENERIC_KEYS: &str =
-    "api_key|apikey|token|secret|password|passwd|pwd|access_key|private_key|credential|auth";
+    "api_key|apikey|token|secret|password|passwd|pwd|access_key|private_key|credentials?|auth";
 
 const AWS_SECRET_ACCESS_KEY_VALUE_PAT: &str = r"[A-Za-z0-9/+=]{40}";
 const BEARER_TOKEN_PAT: &str = r"Bearer [A-Za-z0-9._~+/=-]{20,}";
@@ -23,7 +23,9 @@ const GOOGLE_API_KEY_PAT: &str = r"AIza[A-Za-z0-9_-]{20,}";
 const STRIPE_SECRET_KEY_PAT: &str = r"sk_(?:live|test)_[A-Za-z0-9]{16,}";
 
 fn key_value_pattern_str(keys: &str) -> String {
-    format!(r#"(?i)(["']?\b(?:{keys})\b["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s"',}}\];]+))"#,)
+    format!(
+        r#"(?i)(["']?(?:\b[A-Za-z0-9_]*_|\b)(?:{keys})\b["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|([^\s"',}}\];]+))"#,
+    )
 }
 
 fn key_value_pattern(keys: &str) -> Regex {
@@ -65,11 +67,18 @@ pub(crate) static AWS_ACCESS_KEY_ID_RE: Lazy<Regex> =
 pub(crate) static AWS_SECRET_ACCESS_KEY_RE: Lazy<Regex> = Lazy::new(|| key_value_pattern(AWS_KEYS));
 pub(crate) static GENERIC_SECRET_RE: Lazy<Regex> = Lazy::new(|| key_value_pattern(GENERIC_KEYS));
 
-// The wire policy matches the same field names as text assignments. The broader
-// runtime event policy also masks session identifiers, which clients need.
-pub(crate) static TRANSPORT_SECRET_KEY: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(&format!(r"(?i)\b(?:(?<aws>{AWS_KEYS})|{GENERIC_KEYS})$"))
-        .expect("valid transport secret key regex")
+// The wire policy matches the same field names as text assignments, including
+// snake_case prefixes such as `DB_PASSWORD` or `_PASSWORD`. Check AWS keys
+// separately before generic keys so `aws_secret_access_key` always maps to
+// `RedactionKind::AwsSecretAccessKey`.
+pub(crate) static TRANSPORT_AWS_SECRET_KEY: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(&format!(r"(?i)(?:\b[A-Za-z0-9_]*_|\b)(?:{AWS_KEYS})$"))
+        .expect("valid transport AWS secret key regex")
+});
+
+pub(crate) static TRANSPORT_GENERIC_SECRET_KEY: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(&format!(r"(?i)(?:\b[A-Za-z0-9_]*_|\b)(?:{GENERIC_KEYS})$"))
+        .expect("valid transport generic secret key regex")
 });
 
 pub(crate) static AWS_SECRET_ACCESS_KEY_VALUE_RE: Lazy<Regex> = Lazy::new(|| {

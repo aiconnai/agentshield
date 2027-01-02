@@ -33,6 +33,8 @@ pub(super) struct EndpointMetrics {
     http_results_unchanged: u64,
     http_results_masked: u64,
     http_results_withheld: u64,
+    audit_write_failures: u64,
+    audit_degraded: bool,
 }
 
 pub(crate) struct AtomicMetrics {
@@ -78,6 +80,8 @@ impl AtomicMetrics {
             http_results_unchanged: self.http_results_unchanged.load(Ordering::Relaxed),
             http_results_masked: self.http_results_masked.load(Ordering::Relaxed),
             http_results_withheld: self.http_results_withheld.load(Ordering::Relaxed),
+            audit_write_failures: self.audit_write_failures.load(Ordering::Relaxed),
+            audit_degraded: self.audit_degraded.load(Ordering::Relaxed),
         }
     }
 

@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "description": "Shared golden scheme-v2 fingerprint and ScanReport contract vectors enforced across Rust, Python SDK, and VS Code tests.",
+  "scan_root": "/workspace/demo",
+  "golden_fingerprints_v2": [
+    {
+      "id": "cmd_inject_occ0",
+      "rule_id": "SHIELD-001",
+      "file": "/workspace/demo/src/server.py",
+      "line": 12,
+      "column": 5,
+      "message": "Command injection",
+      "evidence": [
+        {
+          "description": "subprocess.run with tainted cmd",
+          "snippet": "subprocess.run(cmd, shell=True)"
+        }
+      ],
+      "expect_autofixable": false,
+      "expected_v2_fingerprint": "f2e1143dee3c2eb59fe36fb6c606b46337238b55d8dd20dd8915d29e8621d9a7"
+    },
+    {
+      "id": "cmd_inject_occ1",
+      "rule_id": "SHIELD-001",
+      "file": "/workspace/demo/src/server.py",
+      "line": 28,
+      "column": 5,
+      "message": "Command injection",
+      "evidence": [
+        {
+          "description": "subprocess.run with tainted cmd",
+          "snippet": "subprocess.run(cmd, shell=True)"
+        }
+      ],
+      "expect_autofixable": false,
+      "expected_v2_fingerprint": "d06aeb44ef97e5f8a56ad8dfa0ad4cb577d1246f32f7883d6ce94ac1d8a546cf"
+    },
+    {
+      "id": "npm_exact_fixable",
+      "rule_id": "SHIELD-009",
+      "file": "/workspace/demo/package.json",
+      "line": 7,
+      "column": 1,
+      "message": "Unpinned npm dependency",
+      "evidence": [
+        {
+          "description": "lodash ^4.17.21 on npm",
+          "snippet": null
+        }
+      ],
+      "expect_autofixable": true,
+      "expected_v2_fingerprint": "1930617118074c93ce5730d8ed4e1956b6754de4f863d9a568c2ba1530ba7236"
+    },
+    {
+      "id": "npm_partial_nonfixable",
+      "rule_id": "SHIELD-009",
+      "file": "/workspace/demo/package.json",
+      "line": 8,
+      "column": 1,
+      "message": "Unpinned partial npm dependency",
+      "evidence": [
+        {
+          "description": "lodash ^4.17 on npm",
+          "snippet": null
+        }
+      ],
+      "expect_autofixable": false,
+      "expected_v2_fingerprint": "50fe3cadca9a75f3f145afd0d8138f1588337b71176aec7c498f9cce19b2d9ed"
+    },
+    {
+      "id": "locationless_perm",
+      "rule_id": "SHIELD-008",
+      "file": null,
+      "line": null,
+      "column": null,
+      "message": "Wildcard tool scope",
+      "evidence": [],
+      "expect_autofixable": false,
+      "expected_v2_fingerprint": "18460670d5f6e591d3b1750231e7207a49dc6f00729857d6cc348de7afe95bda"
+    }
+  ],
+  "canonical_report": {
+    "schema_version": "1.0.0",
+    "tool_version": "1.3.2",
+    "target": "demo",
+    "scan_root": "/workspace/demo",
+    "generated_at": "2027-01-02T00:00:00Z",
+    "summary": {
+      "total": 4,
+      "critical": 1,
+      "high": 0,
+      "medium": 3,
+      "low": 0,
+      "info": 0
+    },
+    "verdict": {
+      "pass": false,
+      "total_findings": 4,
+      "effective_findings": 4,
+      "highest_severity": "critical",
+      "fail_threshold": "high"
+    },
+    "findings": [
+      {
+        "rule_id": "SHIELD-001",
+        "rule_name": "Command Injection",
+        "severity": "critical",
+        "confidence": "high",
+        "attack_category": "command_injection",
+        "message": "Command injection",
+        "location": {
+          "file": "/workspace/demo/src/server.py",
+          "line": 12,
+          "column": 5,
+          "end_line": 12,
+          "end_column": 36
+        },
+        "evidence": [
+          {
+            "description": "subprocess.run with tainted cmd",
+            "snippet": "subprocess.run(cmd, shell=True)"
+          }
+        ],
+        "taint_path": null,
+        "remediation": "Avoid shell=True and pass argument lists.",
+        "cwe_id": "CWE-78",
+        "owasp_mcp": "MCP05",
+        "fingerprint": "f2e1143dee3c2eb59fe36fb6c606b46337238b55d8dd20dd8915d29e8621d9a7",
+        "autofixable": false
+      },
+      {
+        "rule_id": "SHIELD-009",
+        "rule_name": "Unpinned Dependencies",
+        "severity": "medium",
+        "confidence": "high",
+        "attack_category": "supply_chain",
+        "message": "Unpinned npm dependency",
+        "location": {
+          "file": "/workspace/demo/package.json",
+          "line": 7,
+          "column": 1,
+          "end_line": 7,
+          "end_column": 25
+        },
+        "evidence": [
+          {
+            "description": "lodash ^4.17.21 on npm",
+            "snippet": null
+          }
+        ],
+        "taint_path": null,
+        "remediation": "Pin exact SemVer version.",
+        "cwe_id": "CWE-1104",
+        "owasp_mcp": "MCP04",
+        "fingerprint": "1930617118074c93ce5730d8ed4e1956b6754de4f863d9a568c2ba1530ba7236",
+        "autofixable": true
+      },
+      {
+        "rule_id": "SHIELD-009",
+        "rule_name": "Unpinned Dependencies",
+        "severity": "medium",
+        "confidence": "high",
+        "attack_category": "supply_chain",
+        "message": "Unpinned partial npm dependency",
+        "location": {
+          "file": "/workspace/demo/package.json",
+          "line": 8,
+          "column": 1,
+          "end_line": 8,
+          "end_column": 22
+        },
+        "evidence": [
+          {
+            "description": "lodash ^4.17 on npm",
+            "snippet": null
+          }
+        ],
+        "taint_path": null,
+        "remediation": "Pin exact major.minor.patch version manually.",
+        "cwe_id": "CWE-1104",
+        "owasp_mcp": "MCP04",
+        "fingerprint": "50fe3cadca9a75f3f145afd0d8138f1588337b71176aec7c498f9cce19b2d9ed",
+        "autofixable": false
+      },
+      {
+        "rule_id": "SHIELD-008",
+        "rule_name": "Excessive Permissions",
+        "severity": "medium",
+        "confidence": "medium",
+        "attack_category": "excessive_permissions",
+        "message": "Wildcard tool scope",
+        "location": null,
+        "evidence": [],
+        "taint_path": null,
+        "remediation": "Restrict tool scope.",
+        "cwe_id": "CWE-250",
+        "owasp_mcp": "MCP02",
+        "fingerprint": "18460670d5f6e591d3b1750231e7207a49dc6f00729857d6cc348de7afe95bda",
+        "autofixable": false
+      }
+    ]
+  },
+  "missing_pass_verdict_report": {
+    "schema_version": "1.0.0",
+    "tool_version": "1.3.2",
+    "target": "demo",
+    "scan_root": "/workspace/demo",
+    "summary": {
+      "total": 0,
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "info": 0
+    },
+    "verdict": {
+      "total_findings": 0,
+      "effective_findings": 0
+    },
+    "findings": []
+  }
+}

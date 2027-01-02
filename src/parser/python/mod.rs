@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{LanguageParser, ParsedFile};
+use super::{LanguageParser, ParseStatus, ParsedFile};
 use crate::error::Result;
 #[cfg(test)]
 use crate::ir::ArgumentSource;
@@ -28,6 +28,15 @@ impl LanguageParser for PythonParser {
     }
 
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile> {
+        self.parse_file_with_status(path, content)
+            .map(|(parsed, _)| parsed)
+    }
+
+    fn parse_file_with_status(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> Result<(ParsedFile, ParseStatus)> {
         let normalized = normalize_python_newlines(content);
         let content = normalized.as_ref();
         let mut parsed = ParsedFile::default();
@@ -44,7 +53,7 @@ impl LanguageParser for PythonParser {
         let http_client_vars = collect_http_client_vars(content);
 
         // Scan line by line for patterns and call sites
-        scan_python_source(
+        let truncated = scan_python_source(
             content,
             &file_path,
             &param_names,
@@ -53,7 +62,12 @@ impl LanguageParser for PythonParser {
             &mut parsed,
         );
 
-        Ok(parsed)
+        let status = if truncated {
+            ParseStatus::Partial("python parser hit call-span or nesting limit")
+        } else {
+            ParseStatus::Complete
+        };
+        Ok((parsed, status))
     }
 }
 
@@ -1191,6 +1205,47 @@ def run(cmd: str):
             parsed.commands.len(),
             2,
             "both inline sink after `{{n:=#10x}}` and subsequent function sink must be detected"
+        );
+    }
+
+    #[test]
+    fn format_spec_double_open_brace_enters_nested_dict_expression() {
+        let code = r#"
+def handle(cmd: str):
+    x = f"{42:{{'a': os.system(cmd)}['a']}}"
+    return x
+"#;
+        let (parsed, status) = PythonParser
+            .parse_file_with_status(Path::new("nested_fmt_dict.py"), code)
+            .unwrap();
+        assert_eq!(status, ParseStatus::Complete);
+        assert_eq!(
+            parsed.commands.len(),
+            1,
+            "nested call inside `:format_spec` `{{...}}` dict literal must be detected"
+        );
+    }
+
+    #[test]
+    fn python_parser_reports_partial_only_when_real_limit_is_hit() {
+        let clean = "def ok():\n    return 1\n";
+        let (_, status) = PythonParser
+            .parse_file_with_status(Path::new("clean.py"), clean)
+            .unwrap();
+        assert_eq!(status, ParseStatus::Complete);
+
+        // Exceed MAX_CALL_LINES (60) with an unclosed multiline call.
+        let mut long_call = String::from("def f(x):\n    foo(\n");
+        for i in 0..65 {
+            long_call.push_str(&format!("        arg{i},\n"));
+        }
+        long_call.push_str("    )\n");
+        let (_, status) = PythonParser
+            .parse_file_with_status(Path::new("long_call.py"), &long_call)
+            .unwrap();
+        assert!(
+            matches!(status, ParseStatus::Partial(_)),
+            "expected Partial on MAX_CALL_LINES cutoff, got {status:?}"
         );
     }
 }

@@ -16,6 +16,14 @@ static NPM_RANGE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"^(\s*"([^"]+)"\s*:\s*)"([\^~>=]+([0-9a-zA-Z_.\-]+))"(.*)$"#)
         .expect("valid npm version range")
 });
+static NPM_EXACT_SEMVER: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
+        .expect("valid exact npm semver regex")
+});
+
+fn is_exact_npm_semver(version: &str) -> bool {
+    NPM_EXACT_SEMVER.is_match(version)
+}
 
 fn is_requirements_file(file_name: &str) -> bool {
     file_name == "requirements.txt" || file_name.ends_with(".requirements.txt")
@@ -56,6 +64,7 @@ pub(super) fn supports(file: &str, description: &str) -> bool {
                     .is_some_and(|c| {
                         &c[3] == range
                             && matches!(range.strip_suffix(&c[4]), Some("^" | "~" | ">="))
+                            && is_exact_npm_semver(&c[4])
                     })
             })
 }
@@ -97,7 +106,10 @@ pub(super) fn fix_selected(content: &str, path: &Path, finding: &Finding) -> Opt
         let captures = NPM_RANGE.captures(line)?;
         let (name, range, version) = (&captures[2], &captures[3], &captures[4]);
         let operator = range.strip_suffix(version)?;
-        if !matches!(operator, "^" | "~" | ">=") || *evidence != format!("{name} {range} on npm") {
+        if !matches!(operator, "^" | "~" | ">=")
+            || !is_exact_npm_semver(version)
+            || *evidence != format!("{name} {range} on npm")
+        {
             return None;
         }
         let replacement = format!("{}\"{version}\"{}", &captures[1], &captures[5]);
@@ -200,7 +212,9 @@ fn fix_package_json(content: &str) -> Option<FixOutput> {
     let mut made_changes = false;
 
     for (line_idx, line) in content.lines().enumerate() {
-        if let Some(caps) = NPM_RANGE.captures(line) {
+        if let Some(caps) = NPM_RANGE.captures(line)
+            && is_exact_npm_semver(&caps[4])
+        {
             let prefix = &caps[1];
             let ver = &caps[4];
             let suffix = &caps[5];

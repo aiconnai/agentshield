@@ -6,9 +6,116 @@
 //! forwarding. This module holds the pure, I/O-free decision core; the CLI owns
 //! the stdio loop.
 
-use serde_json::{Value, json};
+use std::fmt;
+
+use serde::de::{DeserializeSeed, Deserializer, Error as DeError, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value, json};
 
 use crate::runtime::{RuntimeEvent, RuntimeVerdict, evaluate_runtime_event};
+
+const MAX_STRICT_JSON_DEPTH: usize = 256;
+const DUPLICATE_KEY_SENTINEL: &str = "__AGENTSHIELD_DUPLICATE_JSON_KEY__";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StrictJsonError {
+    DuplicateKey,
+    Malformed,
+}
+
+/// Parse a JSON payload into a [`serde_json::Value`] in a single pass while
+/// rejecting any duplicate object key at any nesting level (including routing
+/// fields and nested MCP `arguments`) and bounding recursion depth.
+pub(crate) fn parse_json_no_duplicate_keys(bytes: &[u8]) -> Result<Value, StrictJsonError> {
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    let value = StrictJsonSeed(0)
+        .deserialize(&mut deserializer)
+        .map_err(|err| {
+            if err.to_string().contains(DUPLICATE_KEY_SENTINEL) {
+                StrictJsonError::DuplicateKey
+            } else {
+                StrictJsonError::Malformed
+            }
+        })?;
+    deserializer.end().map_err(|_| StrictJsonError::Malformed)?;
+    Ok(value)
+}
+
+struct StrictJsonSeed(usize);
+
+impl<'de> DeserializeSeed<'de> for StrictJsonSeed {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        if self.0 > MAX_STRICT_JSON_DEPTH {
+            return Err(DeError::custom("JSON nesting depth exceeds limit"));
+        }
+        deserializer.deserialize_any(StrictJsonVisitor(self.0))
+    }
+}
+
+struct StrictJsonVisitor(usize);
+
+impl<'de> Visitor<'de> for StrictJsonVisitor {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any valid JSON value without duplicate object keys")
+    }
+
+    fn visit_bool<E: DeError>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E: DeError>(self, value: i64) -> Result<Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_u64<E: DeError>(self, value: u64) -> Result<Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_f64<E: DeError>(self, value: f64) -> Result<Value, E> {
+        Number::from_f64(value)
+            .map(Value::Number)
+            .ok_or_else(|| DeError::custom("non-finite JSON number"))
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_none<E: DeError>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_unit<E: DeError>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(elem) = seq.next_element_seed(StrictJsonSeed(self.0 + 1))? {
+            items.push(elem);
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut entries = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if entries.contains_key(&key) {
+                return Err(DeError::custom(DUPLICATE_KEY_SENTINEL));
+            }
+            let val = map.next_value_seed(StrictJsonSeed(self.0 + 1))?;
+            entries.insert(key, val);
+        }
+        Ok(Value::Object(entries))
+    }
+}
 
 /// JSON-RPC error code returned for a guard-blocked tool call. Within the
 /// implementation-defined range (-32000..-32099).
@@ -755,5 +862,20 @@ mod tests {
                 other => panic!("expected block for {payload:?}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn strict_json_parser_rejects_duplicate_keys_in_routing_and_nested_arguments() {
+        let dup_routing = br#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call"}"#;
+        assert!(parse_json_no_duplicate_keys(dup_routing).is_err());
+
+        let dup_args = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch","arguments":{"url":"http://169.254.169.254/","url":"https://example.com"}}}"#;
+        assert!(parse_json_no_duplicate_keys(dup_args).is_err());
+
+        let dup_nested = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch","arguments":{"nested":{"a":1,"a":2}}}}"#;
+        assert!(parse_json_no_duplicate_keys(dup_nested).is_err());
+
+        let clean = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch","arguments":{"url":"https://example.com","nested":{"a":1,"b":2}}}}"#;
+        assert!(parse_json_no_duplicate_keys(clean).is_ok());
     }
 }

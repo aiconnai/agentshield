@@ -572,7 +572,8 @@ mod tests {
                 "pkg >=1,<2 on pypi",
                 false,
             ),
-            ("SHIELD-009", "package.json", "pkg ^1.0 on npm", true),
+            ("SHIELD-009", "package.json", "pkg ^1.0 on npm", false),
+            ("SHIELD-009", "package.json", "pkg ^1.0.0 on npm", true),
         ] {
             assert_eq!(
                 make_finding(rule, path, 1, 0, description, AttackCategory::CodeInjection)

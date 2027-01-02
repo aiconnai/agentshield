@@ -305,7 +305,9 @@ fn final_output_backpressure_is_reported_as_incomplete() {
         r#"
 import json, sys
 request = json.loads(sys.stdin.readline())
-print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "x" * 2_000_000}), flush=True)
+# Emit one bounded (< 1 MiB) line large enough to fill the OS stdout pipe buffer
+# after the child finishes writing and exits, exercising STDOUT_DRAIN_TIMEOUT.
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "x" * 900_000}), flush=True)
 "#,
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -313,6 +315,27 @@ print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "x" * 2_000_0
     assert!(
         stderr.contains("downstream MCP output was incomplete"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn oversized_downstream_stdout_line_is_rejected_fail_closed() {
+    let output = run_transport_with_stdin_held_open(
+        r#"
+import json, sys
+request = json.loads(sys.stdin.readline())
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": "x" * 1_200_000}), flush=True)
+"#,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("exceeded 1048576 byte"),
+        "expected per-line cap error, got: {stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "oversized unredacted line must not be forwarded to stdout"
     );
 }
 

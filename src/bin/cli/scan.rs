@@ -338,11 +338,18 @@ fn run_scan(args: ScanArgs) -> Result<ScanStatus> {
     if let Some(ref egress_path) = emit_egress_policy_path {
         let policy = EgressPolicy::from_scan_targets(&report.targets);
         policy.save(egress_path)?;
-        eprintln!(
-            "Wrote egress policy with {} allowed domain(s) to {}",
-            policy.domains.allow.len(),
-            egress_path.display()
-        );
+        if policy.domains.allow.is_empty() {
+            eprintln!(
+                "Warning: no literal outbound domains inferred; wrote deny-all (`deny = [\"*\"]`) egress policy to {}",
+                egress_path.display()
+            );
+        } else {
+            eprintln!(
+                "Wrote egress policy with {} allowed domain(s) to {}",
+                policy.domains.allow.len(),
+                egress_path.display()
+            );
+        }
     }
 
     let rendered = if explain {

@@ -21,6 +21,7 @@ const SHUTDOWN_POLL_MIN: Duration = Duration::from_millis(5);
 const SHUTDOWN_POLL_MAX: Duration = Duration::from_millis(50);
 
 const MAX_STDIO_AUDIT_TOOL_BYTES: usize = 512;
+const MAX_SERVER_LINE_BYTES: usize = 1024 * 1024;
 
 fn cap_stdio_audit_field(input: String) -> String {
     if input.len() <= MAX_STDIO_AUDIT_TOOL_BYTES {
@@ -143,7 +144,7 @@ impl ReadLine {
                 if line.trim().is_empty() {
                     return None;
                 }
-                Some(serde_json::from_str::<Value>(line).map_err(|_| ()))
+                Some(mcp_proxy::parse_json_no_duplicate_keys(line.as_bytes()).map_err(|_| ()))
             }
         }
     }
@@ -673,15 +674,38 @@ where
 }
 
 fn pump_server_output(server_stdout: impl Read) -> std::io::Result<()> {
+    pump_server_output_bounded(server_stdout, std::io::stdout(), MAX_SERVER_LINE_BYTES)
+}
+
+fn pump_server_output_bounded(
+    server_stdout: impl Read,
+    mut out: impl Write,
+    max_line_bytes: usize,
+) -> std::io::Result<()> {
     let mut reader = std::io::BufReader::new(server_stdout);
-    let stdout = std::io::stdout();
-    let mut line = String::new();
-    while reader.read_line(&mut line)? != 0 {
-        let (redacted, _) = crate::runtime::redaction::redact_transport_line(&line);
-        let mut out = stdout.lock();
-        out.write_all(redacted.as_bytes())?;
-        out.flush()?;
-        line.clear();
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match read_input_line(&mut reader, &mut raw, max_line_bytes)? {
+            ReadLine::Eof => break,
+            ReadLine::TooLong => {
+                eprintln!(
+                    "agentshield: downstream MCP output line exceeded {max_line_bytes} byte limit; closing stream"
+                );
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "downstream MCP stdout line exceeded {max_line_bytes} byte redaction limit"
+                    ),
+                ));
+            }
+            ReadLine::Complete => {
+                let line = String::from_utf8_lossy(&raw);
+                let (redacted, _) = crate::runtime::redaction::redact_transport_line(&line);
+                out.write_all(redacted.as_bytes())?;
+                out.flush()?;
+            }
+        }
     }
     Ok(())
 }
@@ -730,4 +754,36 @@ fn write_json_line_to(out: &mut impl Write, value: &Value) -> std::io::Result<()
     let rendered = serde_json::to_string(value).map_err(std::io::Error::other)?;
     writeln!(out, "{rendered}")?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pump_server_output_enforces_line_size_cap_fail_closed() {
+        let ok_line = r#"{"jsonrpc":"2.0","id":1,"result":{"DB_PASSWORD":"supersecret"}}"#;
+        let input = format!("{ok_line}\n");
+        let mut out = Vec::new();
+        pump_server_output_bounded(input.as_bytes(), &mut out, 1024).unwrap();
+        let rendered = String::from_utf8(out).unwrap();
+        assert!(rendered.contains("[REDACTED:generic_secret]"));
+        assert!(!rendered.contains("supersecret"));
+
+        let oversized = format!("{{\"token\":\"{}\"}}\n", "A".repeat(256));
+        let mut rejected_out = Vec::new();
+        let err = pump_server_output_bounded(oversized.as_bytes(), &mut rejected_out, 128)
+            .expect_err("oversized server stdout line must fail closed");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            rejected_out.is_empty(),
+            "oversized unredacted bytes must never be forwarded"
+        );
+    }
+
+    #[test]
+    fn inbound_stdio_line_rejects_duplicate_json_keys() {
+        let dup = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch","arguments":{"url":"http://169.254.169.254/","url":"https://example.com"}}}"#;
+        assert!(matches!(ReadLine::Complete.parse(dup), Some(Err(()))));
+    }
 }

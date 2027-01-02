@@ -253,8 +253,7 @@ async function scan(
 
     if (!report) {
       statusBar.text = `$(error) ${label}`;
-      statusBar.tooltip = "Scan failed — check Output panel";
-      diagnostics.clear();
+      statusBar.tooltip = "Scan failed — previous findings preserved; check Output panel";
       return;
     }
 

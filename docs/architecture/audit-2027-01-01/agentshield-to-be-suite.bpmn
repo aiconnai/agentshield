@@ -1338,6 +1338,9 @@
     <bpmn:task id="T4_AcquirePermit" name="Acquire Concurrent Permit (MAX_CONNECTIONS = 64; 503 if Full)">
       <bpmn:incoming>SF_PR_T04_10</bpmn:incoming>
       <bpmn:outgoing>SF_PR_T04_11</bpmn:outgoing>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">64</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
     </bpmn:task>
     <bpmn:task id="T4_ReadHead8K" name="Shared http_transport Read Head (8 KiB / 10s, 10 MiB Body Cap)">
       <bpmn:incoming>SF_PR_T04_11</bpmn:incoming>

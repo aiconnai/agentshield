@@ -694,4 +694,69 @@ deny = ["evil.example.com", "_dmarc.example.com"]
         assert!(only_blocking("metadata").is_ip_blocked("::ffff:168.63.129.16"));
         assert!(!open_policy().is_ip_blocked("168.63.129.17"));
     }
+
+    #[test]
+    fn merge_override_preserves_base_audit_when_operator_omits_audit() {
+        let mut base = sample_policy();
+        base.audit = AuditPolicy {
+            log_path: Some(PathBuf::from("/var/log/agentshield-egress.jsonl")),
+            log_format: "text".into(),
+            log_allowed: true,
+        };
+        let operator = policy_with_deny(&["extra-blocked.example"]);
+
+        let merged = base.merge_override(&operator);
+        assert_eq!(merged.audit.log_path, base.audit.log_path);
+        assert_eq!(merged.audit.log_format, "text");
+        assert!(merged.audit.log_allowed);
+    }
+
+    #[test]
+    fn empty_scan_inference_generates_deny_all_policy() {
+        let policy = EgressPolicy::from_scan_targets(&[]);
+        assert!(policy.domains.allow.is_empty());
+        assert_eq!(policy.domains.deny, vec!["*".to_string()]);
+        assert!(!policy.is_domain_allowed("example.com"));
+    }
+
+    #[test]
+    fn load_rejects_inert_wildcards_in_domains_and_per_domain() {
+        for bad_domain in ["evil.*", "a*b.example.com", "*.foo.*.com", "**"] {
+            let toml = format!(
+                "schema_version = 1\n[domains]\ndeny = [{}]\n",
+                toml::Value::String(bad_domain.into())
+            );
+            let err = load_toml(&toml).expect_err(&format!("{bad_domain:?} must be rejected"));
+            assert!(
+                err.to_string().contains("wildcards are only supported"),
+                "unexpected error for {bad_domain:?}: {err}"
+            );
+        }
+
+        let err = load_toml(
+            "schema_version = 1\n[domains]\n[rate_limits.per_domain]\n\"*.example.com\" = 10\n",
+        )
+        .expect_err("wildcard per_domain key must be rejected");
+        assert!(
+            err.to_string().contains("wildcards are not supported"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn extract_domain_strips_userinfo_query_fragment_and_preserves_ipv6() {
+        assert_eq!(
+            extract_domain("https://user:s3cr3t@api.example.com:8443/v1?token=abc#frag"),
+            Some("api.example.com".into())
+        );
+        assert_eq!(
+            extract_domain("https://secret_token@api.example.com/v1"),
+            Some("api.example.com".into())
+        );
+        assert_eq!(
+            extract_domain("https://[2001:db8::1]:8443/v1"),
+            Some("2001:db8::1".into())
+        );
+        assert_eq!(extract_domain("user:pass@api.example.com"), None);
+    }
 }

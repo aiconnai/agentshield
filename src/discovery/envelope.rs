@@ -4,17 +4,20 @@ use super::types::{
 };
 
 pub(crate) fn build_envelope(mut parsed_sources: Vec<ParsedDiscoverySource>) -> DiscoveryEnvelope {
+    // Allocate the global entry budget with User-scope configs prioritized over
+    // Workspace-scope `--root` configs so an untrusted workspace with 1,024+
+    // entries cannot evict the user's own client configs (e.g. ~/.cursor/mcp.json).
     parsed_sources.sort_by(|left, right| {
         (
+            left.source.scope,
             left.source.client_id,
             left.source.path_ref.as_str(),
-            left.source.scope,
             left.source.source_id.as_str(),
         )
             .cmp(&(
+                right.source.scope,
                 right.source.client_id,
                 right.source.path_ref.as_str(),
-                right.source.scope,
                 right.source.source_id.as_str(),
             ))
     });
@@ -33,6 +36,20 @@ pub(crate) fn build_envelope(mut parsed_sources: Vec<ParsedDiscoverySource>) -> 
         entries.extend(parsed.entries);
         diagnostics.extend(parsed.diagnostics);
     }
+    sources.sort_by(|left, right| {
+        (
+            left.client_id,
+            left.path_ref.as_str(),
+            left.scope,
+            left.source_id.as_str(),
+        )
+            .cmp(&(
+                right.client_id,
+                right.path_ref.as_str(),
+                right.scope,
+                right.source_id.as_str(),
+            ))
+    });
     entries.sort_by(|left, right| {
         (
             left.source_id.as_str(),

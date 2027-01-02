@@ -970,7 +970,8 @@ async fn selected_tool_masks_non_sse_text_and_recalculates_utf8_content_length()
         serde_json::json!({
             "total_requests": 1, "allowed_requests": 1, "blocked_requests": 0,
             "active_sessions": 0, "active_sse_connections": 0, "redacted_events": 0,
-            "http_results_unchanged": 0, "http_results_masked": 1, "http_results_withheld": 0
+            "http_results_unchanged": 0, "http_results_masked": 1, "http_results_withheld": 0,
+            "audit_write_failures": 0, "audit_degraded": false
         })
     );
     let (head, body) = response.split_once("\r\n\r\n").unwrap();
@@ -1126,6 +1127,18 @@ async fn opted_in_proxy_rejects_ambiguous_tool_routing_before_forwarding() {
     let (response, contacted) =
         send_raw_with_redaction(mcp_post(request).as_bytes(), selected_tools()).await;
     assert!(!contacted);
+    let (_, body) = response.split_once("\r\n\r\n").unwrap();
+    let reply: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(reply["error"]["code"], -32600);
+    assert!(reply["id"].is_null());
+}
+
+#[tokio::test]
+async fn default_proxy_rejects_duplicate_keys_in_arguments_without_opt_in() {
+    let request = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fetch","arguments":{"url":"http://169.254.169.254/","url":"https://example.com"}}}"#;
+    let (response, contacted) =
+        send_raw_with_redaction(mcp_post(request).as_bytes(), Vec::new()).await;
+    assert!(!contacted, "duplicate keys in arguments must never forward");
     let (_, body) = response.split_once("\r\n\r\n").unwrap();
     let reply: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(reply["error"]["code"], -32600);

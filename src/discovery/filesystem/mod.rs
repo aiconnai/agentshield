@@ -50,6 +50,22 @@ mod platform {
     use crate::discovery::DiscoveryBase;
 
     pub(super) fn discover(request: &DiscoveryRequest) -> Result<DiscoveryEnvelope, String> {
+        // Validate and open every explicit `--root` before applying invocation
+        // quotas so invalid, symlinked, or filesystem-root arguments always
+        // fail closed even if earlier roots or profile paths exhaust the budget.
+        let mut explicit_roots = Vec::with_capacity(request.roots.len());
+        for (index, root_path) in request.roots.iter().enumerate() {
+            validate_user_root_syntax(root_path, index)?;
+            let root = open_root(root_path, &format!("root[{index}]"))
+                .map_err(|reason| format!("invalid root[{index}]: {reason}"))?;
+            if is_filesystem_root(&root)? {
+                return Err(format!(
+                    "invalid root[{index}]: filesystem root is not allowed"
+                ));
+            }
+            explicit_roots.push((index, root));
+        }
+
         let mut parsed = Vec::new();
         let mut opened = Vec::new();
         let mut invocation_budget = DiscoveryBudget::default();
@@ -89,20 +105,12 @@ mod platform {
         }
 
         if continue_discovery {
-            for (index, root_path) in request.roots.iter().enumerate() {
-                validate_user_root_syntax(root_path, index)?;
-                let root = open_root(root_path, &format!("root[{index}]"))
-                    .map_err(|reason| format!("invalid root[{index}]: {reason}"))?;
-                if is_filesystem_root(&root)? {
-                    return Err(format!(
-                        "invalid root[{index}]: filesystem root is not allowed"
-                    ));
-                }
+            for (index, root) in &explicit_roots {
                 let mut root_budget = DiscoveryBudget::default();
                 if !inspect_descriptors(
-                    &root,
+                    root,
                     DiscoveryBase::ExplicitRoot,
-                    Some(index),
+                    Some(*index),
                     &mut invocation_budget,
                     &mut root_budget,
                     &mut opened,

@@ -9,8 +9,8 @@ use crate::semantics::looks_sensitive_name;
 
 use super::calls::{
     CALL_NAME_BEFORE_PAREN_RE, CallContext, code_parens, first_unclosed_paren,
-    is_definition_header, is_non_call_keyword, join_call_arguments, join_closed_call_arguments,
-    record_call,
+    is_definition_header, is_non_call_keyword, join_call_arguments_checked,
+    join_closed_call_arguments, record_call,
 };
 use super::classify::{classify_argument, is_write_open_mode, loc, loc_from_range};
 use super::imports::PythonImports;
@@ -241,20 +241,17 @@ pub(crate) fn strip_python_non_code_line(line: &str, state: &mut PythonLineState
                     out.push(ch);
                     i += 1;
                 } else if ch == '{' {
-                    if chars.get(i + 1) == Some(&'{') {
-                        out.push('{');
-                        out.push('{');
-                        i += 2;
-                    } else {
-                        if let Some(top) = state.stack.last_mut()
-                            && top.expr_depth < 31
-                        {
-                            top.expr_depth += 1;
-                            top.group_depth = 0;
-                        }
-                        out.push('{');
-                        i += 1;
+                    // Inside a Python `:format_spec`, `{` always begins a nested
+                    // replacement expression (`{{` opens an expression starting
+                    // with a dict/set literal, never a literal escaped brace).
+                    if let Some(top) = state.stack.last_mut()
+                        && top.expr_depth < 31
+                    {
+                        top.expr_depth += 1;
+                        top.group_depth = 0;
                     }
+                    out.push('{');
+                    i += 1;
                 } else if ch == '}' {
                     if let Some(top) = state.stack.last_mut() {
                         if top.expr_depth < 32 {
@@ -639,6 +636,7 @@ fn record_nested_calls(
     file_path: &Path,
     outer_calls: &[(usize, usize)],
     parsed: &mut ParsedFile,
+    truncated: &mut bool,
 ) -> Vec<usize> {
     let line = lines[line_idx];
     let parens = code_parens(line);
@@ -683,7 +681,11 @@ fn record_nested_calls(
         let is_outer = outer_calls
             .binary_search_by_key(&paren, |&(open, _)| open)
             .is_ok();
-        if !nested || is_outer || depth > MAX_NESTED_CALL_DEPTH {
+        if !nested || is_outer {
+            continue;
+        }
+        if depth > MAX_NESTED_CALL_DEPTH {
+            *truncated = true;
             continue;
         }
         let Some(name_match) = CALL_NAME_BEFORE_PAREN_RE.find(&line[..paren]) else {
@@ -693,7 +695,10 @@ fn record_nested_calls(
         if is_non_call_keyword(name) {
             continue;
         }
-        let (args, _end_line) = join_call_arguments(lines, line_idx, paren);
+        let (args, _end_line, closed) = join_call_arguments_checked(lines, line_idx, paren);
+        if !closed {
+            *truncated = true;
+        }
         let end = close.map_or(line.len(), |close| close + 1);
         let call_location = loc_from_range(file_path, line_idx + 1, line, name_match.start(), end);
         record_call(ctx, name, &args, call_location, parsed);
@@ -709,7 +714,8 @@ pub(crate) fn scan_python_source(
     http_client_vars: &HashSet<String>,
     scoped_sanitizers: &ScopedSanitizers,
     parsed: &mut ParsedFile,
-) {
+) -> bool {
+    let mut truncated = false;
     let raw_lines: Vec<&str> = content.lines().collect();
     let mut line_state = PythonLineState::default();
     let mut masked_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
@@ -717,6 +723,9 @@ pub(crate) fn scan_python_source(
     for raw_line in &raw_lines {
         starts_inside_multiline_str.push(line_state.is_inside_multiline_str());
         masked_lines.push(strip_python_non_code_line(raw_line, &mut line_state));
+        if line_state.stack.len() >= MAX_PY_STR_NESTING {
+            truncated = true;
+        }
     }
     let masked_refs: Vec<&str> = masked_lines.iter().map(String::as_str).collect();
 
@@ -816,6 +825,7 @@ pub(crate) fn scan_python_source(
             file_path,
             &outer_calls,
             parsed,
+            &mut truncated,
         );
 
         // GitPython command execution (FN-2 fix):
@@ -856,7 +866,11 @@ pub(crate) fn scan_python_source(
                 if let Some(name_match) = CALL_NAME_BEFORE_PAREN_RE.find(&line[..open]) {
                     let name_start = name_match.start();
                     if !already_recorded && !is_non_call_keyword(name_match.as_str().trim_end()) {
-                        let (args, _end_line) = join_call_arguments(&masked_refs, line_idx, open);
+                        let (args, _end_line, closed) =
+                            join_call_arguments_checked(&masked_refs, line_idx, open);
+                        if !closed {
+                            truncated = true;
+                        }
                         let call_location =
                             loc_from_range(file_path, line_num, line, name_start, line.len());
                         record_call(
@@ -871,4 +885,5 @@ pub(crate) fn scan_python_source(
             }
         }
     }
+    truncated
 }

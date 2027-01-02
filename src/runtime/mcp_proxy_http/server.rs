@@ -416,20 +416,45 @@ async fn handle_connection_with_state(
             }
         }
 
-        // Fail closed: a body that is not JSON cannot be inspected, so it is
-        // answered with a JSON-RPC parse error instead of being forwarded.
-        let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-            metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            audit.log("rejected_invalid_json").await;
-            let resp_body = serde_json::to_vec(&parse_error_response()).unwrap_or_default();
-            return send_http_response(
-                &mut client_write,
-                400,
-                "Bad Request",
-                "application/json",
-                &resp_body,
-            )
-            .await;
+        // Fail closed: a body that is not valid JSON or contains duplicate
+        // object keys (in routing fields or nested arguments) cannot be
+        // inspected unambiguously, so reject it instead of forwarding.
+        let request = match crate::runtime::mcp_proxy::parse_json_no_duplicate_keys(&body) {
+            Ok(request) => request,
+            Err(crate::runtime::mcp_proxy::StrictJsonError::DuplicateKey) => {
+                metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+                audit.log("rejected_duplicate_json_key").await;
+                let resp_body = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32600,
+                        "message": "Invalid Request: duplicate JSON object key"
+                    }
+                }))
+                .unwrap_or_default();
+                return send_http_response(
+                    &mut client_write,
+                    400,
+                    "Bad Request",
+                    "application/json",
+                    &resp_body,
+                )
+                .await;
+            }
+            Err(crate::runtime::mcp_proxy::StrictJsonError::Malformed) => {
+                metrics.blocked_requests.fetch_add(1, Ordering::Relaxed);
+                audit.log("rejected_invalid_json").await;
+                let resp_body = serde_json::to_vec(&parse_error_response()).unwrap_or_default();
+                return send_http_response(
+                    &mut client_write,
+                    400,
+                    "Bad Request",
+                    "application/json",
+                    &resp_body,
+                )
+                .await;
+            }
         };
 
         let mut audited = decide_with_audit(&request, &config.policy);

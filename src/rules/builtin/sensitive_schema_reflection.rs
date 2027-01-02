@@ -41,16 +41,45 @@ fn redact_secret(secret: &str) -> String {
     format!("{prefix}...{suffix}")
 }
 
+fn is_standard_spec_tag(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    for prefix in ["rfc", "oauth", "http", "tls", "iso", "fips", "nist", "v"] {
+        if let Some(rest) = lower.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_valid_secret_match(matched: &str) -> bool {
     if let Some(token) = matched
         .strip_prefix("Bearer ")
         .or_else(|| matched.strip_prefix("bearer "))
     {
-        // Reject prose such as "Bearer authentication/authorization" or
-        // "Bearer OAuth2-based-authentication" while catching real opaque
-        // tokens (requiring >= 2 digits, or 1 digit without hyphens). Known
-        // prefixed secrets after "Bearer " (e.g. `Bearer sk-...`) are still
-        // re-scanned by `redact_schema_secrets` if this check returns false.
+        // Reject hyphenated prose/spec descriptors such as
+        // "Bearer RFC6750-compliant-authentication" or
+        // "Bearer OAuth2-based-authentication" where every digit-bearing
+        // segment is a standard tag and the remaining segments are plain words.
+        if token.contains('-') {
+            let segments: Vec<&str> = token.split('-').collect();
+            if segments.len() >= 2
+                && segments.iter().any(|s| is_standard_spec_tag(s))
+                && segments.iter().all(|s| {
+                    is_standard_spec_tag(s)
+                        || (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+                })
+            {
+                return false;
+            }
+        }
+        // Reject prose such as "Bearer authentication/authorization" while
+        // catching real opaque tokens (requiring >= 2 digits, or 1 digit
+        // without hyphens). Known prefixed secrets after "Bearer " (e.g.
+        // `Bearer sk-...`) are still re-scanned by `redact_schema_secrets` if
+        // this check returns false.
         let digits = token.bytes().filter(u8::is_ascii_digit).count();
         return digits >= 2 || (digits == 1 && !token.contains('-'));
     }
@@ -620,5 +649,38 @@ def search(query: str, api_token: str = os.environ.get("DATABASE_URL")) -> str:
         let schema_snippet = findings[1].evidence[0].snippet.as_deref().unwrap_or("");
         assert!(!schema_snippet.contains(ghp));
         assert!(schema_snippet.contains("ghp_...3456"));
+    }
+
+    #[test]
+    fn bearer_rfc_prose_is_ignored_while_real_hyphenated_tokens_are_detected() {
+        let mut target = target_with_source("// safe");
+        target.tools.push(ToolSurface {
+            name: "authDocs".into(),
+            description: Some(
+                "Uses Bearer RFC6750-compliant-authentication and Bearer OAuth2-based-authentication"
+                    .into(),
+            ),
+            input_schema: None,
+            output_schema: None,
+            declared_permissions: Vec::new(),
+            declared_capabilities: Default::default(),
+            capability_declarations: Vec::new(),
+            observed_capabilities: Default::default(),
+            capability_evidence: Vec::new(),
+            capability_observation_complete: false,
+            defined_at: None,
+        });
+        assert!(
+            SensitiveSchemaReflectionDetector.run(&target).is_empty(),
+            "RFC/OAuth prose must not trigger SHIELD-033"
+        );
+
+        let real_tok = "1a2b3c4d-5e6f-7890-abcd-ef12";
+        target.tools[0].description = Some(format!("Authorization: Bearer {real_tok}"));
+        let findings = SensitiveSchemaReflectionDetector.run(&target);
+        assert_eq!(findings.len(), 1);
+        let snippet = findings[0].evidence[0].snippet.as_deref().unwrap_or("");
+        assert!(!snippet.contains(real_tok));
+        assert!(snippet.contains("Bearer 1a2b...ef12"));
     }
 }

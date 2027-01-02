@@ -34,13 +34,19 @@ impl Default for RateLimitPolicy {
 }
 
 impl RateLimitPolicy {
-    /// Reject per-domain keys that are not usable host names.
+    /// Reject per-domain keys that are not exact usable host names.
+    /// Wildcards such as `*.example.com` are rejected because per-domain
+    /// buckets match exact normalized host names only.
     pub(super) fn validate(&self) -> Result<(), ShieldError> {
         match self
             .per_domain
             .keys()
-            .find(|key| normalize_host(key).is_none())
+            .find(|key| key.contains('*') || normalize_host(key).is_none())
         {
+            Some(key) if key.contains('*') => Err(ShieldError::Config(format!(
+                "Egress policy: rate_limits.per_domain key {key:?} is invalid: \
+                 wildcards are not supported in rate_limits.per_domain"
+            ))),
             Some(key) => Err(ShieldError::Config(format!(
                 "Egress policy: rate_limits.per_domain key {key:?} is invalid: \
                  it is not a valid host name (empty label or invalid internationalized name)"
@@ -117,17 +123,35 @@ impl Default for AuditPolicy {
 /// - `networks`: if either policy blocks a range, it is blocked in the result
 /// - `rate_limits.max_requests_per_minute` = stricter of the two (`0` means unlimited)
 /// - `rate_limits.per_domain`: stricter effective rate of both policies per domain
-/// - `audit`: operator override wins (operator controls where logs go)
+/// - `audit`: preserves base `[audit]` settings when the operator override leaves
+///   them unset (`log_path` prefers operator if set else base; `log_allowed` is
+///   the union `base || operator`; `log_format` follows operator when overridden)
 pub(super) fn merge_override(base: &EgressPolicy, operator: &EgressPolicy) -> EgressPolicy {
     let mut deny = merge_deny(&base.domains.deny, &operator.domains.deny);
     let allow = merge_allow(&base.domains.allow, &operator.domains.allow, &mut deny);
+
+    let audit = AuditPolicy {
+        log_path: operator
+            .audit
+            .log_path
+            .clone()
+            .or_else(|| base.audit.log_path.clone()),
+        log_format: if operator.audit.log_path.is_some()
+            || operator.audit.log_format != default_log_format()
+        {
+            operator.audit.log_format.clone()
+        } else {
+            base.audit.log_format.clone()
+        },
+        log_allowed: base.audit.log_allowed || operator.audit.log_allowed,
+    };
 
     EgressPolicy {
         schema_version: base.schema_version,
         domains: DomainPolicy { allow, deny },
         networks: merge_networks(&base.networks, &operator.networks),
         rate_limits: merge_rate_limits(&base.rate_limits, &operator.rate_limits),
-        audit: operator.audit.clone(),
+        audit,
     }
 }
 

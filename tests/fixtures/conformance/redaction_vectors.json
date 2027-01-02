@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "description": "Shared secret redaction vectors enforced across Rust (redact_text / redact_runtime_event / redact_transport_line) and Python (@shield). Secrets are stored as split `parts` joined at test runtime to keep the repository free of raw secret patterns.",
+  "text_cases": [
+    {
+      "id": "openai_key",
+      "parts": ["token ", "sk-", "conformance0123456789abcd", " end"],
+      "must_not_contain": ["conformance0123456789abcd"],
+      "expect_changed": true
+    },
+    {
+      "id": "github_pat",
+      "parts": ["gh=", "ghp_", "conformance0123456789abcd"],
+      "must_not_contain": ["conformance0123456789abcd"],
+      "expect_changed": true
+    },
+    {
+      "id": "aws_access_key_id",
+      "parts": ["id=", "AKIA", "IOSFODNN7EXAMPLE"],
+      "must_not_contain": ["IOSFODNN7EXAMPLE"],
+      "expect_changed": true
+    },
+    {
+      "id": "bearer_token",
+      "parts": ["Authorization: ", "Bearer ", "conformance_bearer_tok_0123456789"],
+      "must_not_contain": ["conformance_bearer_tok_0123456789"],
+      "expect_changed": true
+    },
+    {
+      "id": "jwt_three_part",
+      "parts": ["jwt=", "eyJhbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", ".", "conformanceSigValue12345"],
+      "must_not_contain": ["conformanceSigValue12345"],
+      "expect_changed": true
+    },
+    {
+      "id": "pem_private_key",
+      "parts": ["-----BEGIN ", "RSA PRIVATE KEY-----\nMIIEFAKEPAYLOAD\n-----END ", "RSA PRIVATE KEY-----"],
+      "must_not_contain": ["MIIEFAKEPAYLOAD"],
+      "expect_changed": true
+    },
+    {
+      "id": "basic_auth_url",
+      "parts": ["https://alice:", "superSecretPass99", "@api.example.com/v1"],
+      "must_not_contain": ["superSecretPass99"],
+      "expect_changed": true
+    },
+    {
+      "id": "slack_token",
+      "parts": ["slack=", "xoxb-", "123456789012-abcdefghij"],
+      "must_not_contain": ["123456789012-abcdefghij"],
+      "expect_changed": true
+    },
+    {
+      "id": "google_api_key",
+      "parts": ["gkey=", "AIza", "SyConformanceFixtureKey123456789"],
+      "must_not_contain": ["SyConformanceFixtureKey123456789"],
+      "expect_changed": true
+    },
+    {
+      "id": "stripe_secret_key",
+      "parts": ["stripe=", "sk_live_", "conformance0123456789"],
+      "must_not_contain": ["conformance0123456789"],
+      "expect_changed": true
+    },
+    {
+      "id": "db_password_assignment",
+      "parts": ["DB_PASSWORD=", "hunter2_db_secret"],
+      "must_not_contain": ["hunter2_db_secret"],
+      "expect_changed": true
+    },
+    {
+      "id": "underscore_password_assignment",
+      "parts": ["_PASSWORD=", "leading_underscore_secret"],
+      "must_not_contain": ["leading_underscore_secret"],
+      "expect_changed": true
+    },
+    {
+      "id": "aws_secret_value_40",
+      "parts": ["val ", "wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"],
+      "must_not_contain": ["bPxRfiCYEXAMPLEKEY"],
+      "expect_changed": true
+    },
+    {
+      "id": "benign_oauth_word",
+      "parts": ["oauth=enabled"],
+      "must_not_contain": [],
+      "expect_changed": false
+    },
+    {
+      "id": "benign_primary_key",
+      "parts": ["primary_key=user_id"],
+      "must_not_contain": [],
+      "expect_changed": false
+    },
+    {
+      "id": "benign_plain_text",
+      "parts": ["normal log line with status 200"],
+      "must_not_contain": [],
+      "expect_changed": false
+    }
+  ],
+  "structured_cases": [
+    {
+      "id": "nested_password_array",
+      "payload": { "password": ["nested_pw_1", 9876, null, true] },
+      "must_not_contain": ["nested_pw_1", "9876"],
+      "expect_changed": true
+    },
+    {
+      "id": "nested_credentials_object",
+      "payload": { "credentials": { "nested": ["cred_a", "cred_b"], "enabled": false, "empty": null } },
+      "must_not_contain": ["cred_a", "cred_b"],
+      "expect_changed": true
+    },
+    {
+      "id": "db_and_underscore_password_keys",
+      "payload": { "DB_PASSWORD": "db_secret_val", "_PASSWORD": "under_secret_val" },
+      "must_not_contain": ["db_secret_val", "under_secret_val"],
+      "expect_changed": true
+    },
+    {
+      "id": "benign_structured_object",
+      "payload": { "primary_key": "id_42", "tokenize": "yes", "author": "alice", "count": 3 },
+      "must_not_contain": [],
+      "expect_changed": false
+    }
+  ]
+}

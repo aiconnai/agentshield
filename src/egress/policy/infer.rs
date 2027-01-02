@@ -46,13 +46,16 @@ pub(crate) fn from_scan_targets(targets: &[ScanTarget]) -> EgressPolicy {
 
     let mut allow: Vec<String> = domains.into_iter().collect();
     allow.sort();
+    // Fail closed: an empty allow list without a deny rule would mean "allow all".
+    let deny = if allow.is_empty() {
+        vec!["*".to_string()]
+    } else {
+        vec![]
+    };
 
     EgressPolicy {
         schema_version: CURRENT_SCHEMA_VERSION,
-        domains: DomainPolicy {
-            allow,
-            deny: vec![],
-        },
+        domains: DomainPolicy { allow, deny },
         networks: NetworkPolicy::default(),
         rate_limits: RateLimitPolicy::default(),
         audit: AuditPolicy::default(),

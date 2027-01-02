@@ -130,8 +130,70 @@ pub(crate) fn parse_mcp_servers_from_yaml(
     path: &Path,
     tools: &mut Vec<ToolSurface>,
     execution: &mut ExecutionSurface,
-) {
-    let servers = parse_mcp_server_entries(content);
+) -> std::result::Result<(), String> {
+    let parsed_doc: serde_json::Value = serde_saphyr::from_str(content)
+        .map_err(|err| format!("Failed to parse Hermes YAML: {err}"))?;
+    if !parsed_doc.is_object() && !parsed_doc.is_null() {
+        return Err("Hermes YAML root must be a mapping".into());
+    }
+
+    let mut servers = parse_mcp_server_entries(content);
+
+    // Supplement line-based extraction with flow-style / inline `mcp_servers`
+    // definitions (e.g. `mcp_servers: { foo: { command: "bash", env: { KEY: "v" } } }`).
+    if let Some(mcp_map) = parsed_doc.get("mcp_servers").and_then(|v| v.as_object()) {
+        for (name, spec) in mcp_map {
+            if servers.iter().any(|existing| existing.name == *name) {
+                continue;
+            }
+            let Some(obj) = spec.as_object() else {
+                continue;
+            };
+            let enabled = match obj.get("enabled") {
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(serde_json::Value::String(s)) => !matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "false" | "no" | "off" | "0"
+                ),
+                Some(serde_json::Value::Number(n)) => n.as_i64() != Some(0),
+                _ => true,
+            };
+            let command = obj
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let url = obj.get("url").and_then(|v| v.as_str()).map(str::to_string);
+            let args = obj
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let env_vars = obj
+                .get("env")
+                .and_then(|v| v.as_object())
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            let headers = obj
+                .get("headers")
+                .and_then(|v| v.as_object())
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            servers.push(HermesMcpServer {
+                name: name.clone(),
+                command,
+                args,
+                url,
+                env_vars,
+                headers,
+                enabled,
+                line: 1,
+            });
+        }
+    }
 
     for server in servers.into_iter().filter(|server| server.enabled) {
         let location = SourceLocation {
@@ -201,6 +263,8 @@ pub(crate) fn parse_mcp_servers_from_yaml(
             });
         }
     }
+
+    Ok(())
 }
 
 pub(crate) fn parse_mcp_server_entries(content: &str) -> Vec<HermesMcpServer> {

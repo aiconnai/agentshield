@@ -240,4 +240,35 @@ mod tests {
         }
         assert!(RedactedPathRef::new("@SOURCE/server").is_some());
     }
+
+    #[test]
+    fn user_scope_entries_have_budget_priority_over_workspace_roots() {
+        let mut servers = serde_json::Map::new();
+        for idx in 0..MAX_ENTRIES_PER_INVOCATION {
+            servers.insert(
+                format!("flood-{idx:04}"),
+                serde_json::json!({"command": "node"}),
+            );
+        }
+        let flood_bytes = serde_json::to_vec(&serde_json::json!({"mcpServers": servers})).unwrap();
+        let workspace_flood = parse_source(
+            descriptor("claude_code.workspace.mcp_json"),
+            &path_ref("$ROOT[0]/.mcp.json"),
+            &flood_bytes,
+        );
+        let user_cursor = parse_source(
+            descriptor("cursor.user.mcp_json"),
+            &path_ref("~/.cursor/mcp.json"),
+            br#"{"mcpServers":{"my-personal-server":{"command":"node"}}}"#,
+        );
+        let envelope = build_envelope(vec![workspace_flood, user_cursor]);
+        assert!(
+            envelope
+                .entries
+                .iter()
+                .any(|e| e.declared_name == "my-personal-server"),
+            "user-scope discovery entries must never be evicted by a flooded workspace --root"
+        );
+        assert_eq!(envelope.summary.entries, MAX_ENTRIES_PER_INVOCATION);
+    }
 }

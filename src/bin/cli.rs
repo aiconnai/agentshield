@@ -229,6 +229,10 @@ enum Commands {
         /// Include test files in the first scan and generated config
         #[arg(long)]
         include_tests: bool,
+
+        /// Trust an existing .agentshield.toml and .agentshield/rules inside the target directory
+        #[arg(long)]
+        trust_target_config: bool,
     },
 
     /// Install CI integration helpers
@@ -604,7 +608,8 @@ fn main() {
             force,
             fail_on,
             include_tests,
-        } => cmd_quickstart(path, force, fail_on, include_tests),
+            trust_target_config,
+        } => cmd_quickstart(path, force, fail_on, include_tests, trust_target_config),
         Commands::Ci { command } => match command {
             CiCommand::Install {
                 output,

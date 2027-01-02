@@ -112,6 +112,13 @@ pub(super) fn cmd_suppress(
             )
         })?;
 
+    if suppressions.iter().any(|entry| {
+        entry.get("fingerprint").and_then(|value| value.as_str()) == Some(fingerprint.as_str())
+    }) {
+        println!("Fingerprint {fingerprint} already exists in suppressions; no update needed.");
+        return Ok(0);
+    }
+
     let mut new_entry = toml_edit::Table::new();
     new_entry.insert("fingerprint", toml_edit::value(fingerprint.clone()));
     new_entry.insert("reason", toml_edit::value(reason.clone()));

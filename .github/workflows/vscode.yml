@@ -101,7 +101,7 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           set -o pipefail
-          if ! npx -y ovsx publish "$RUNNER_TEMP/agentshield-vsix/agentshield.vsix" -p "$OVSX_PAT" 2>&1 | tee /tmp/ovsx.log; then
+          if ! npx -y ovsx@1.5.1 publish "$RUNNER_TEMP/agentshield-vsix/agentshield.vsix" -p "$OVSX_PAT" 2>&1 | tee /tmp/ovsx.log; then
             if grep -qiE "already exists|already published" /tmp/ovsx.log; then
               echo "::notice::This extension version is already on Open VSX"
             else

@@ -145,7 +145,7 @@ class PolicyVerdict:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> PolicyVerdict:
         return cls(
-            passed=data.get("pass", True),
+            passed=bool(data.get("pass", False)),
             total_findings=data.get("total_findings", 0),
             effective_findings=data.get("effective_findings", 0),
             highest_severity=data.get("highest_severity"),
@@ -349,6 +349,7 @@ CLOUD_METADATA_ENDPOINTS = (
     "169.254.169.254",           # AWS/Azure/GCP IMDS
     "metadata.google.internal",  # GCP
     "metadata.google",           # GCP alternate
+    "metadata.goog",             # GCP short alias
     "100.100.100.200",           # Alibaba Cloud
     "169.254.170.2",             # AWS ECS task metadata
     "168.63.129.16",             # Azure WireServer / host agent
@@ -423,7 +424,7 @@ _MAX_JSON_DECODE_DEPTH = 8
 _AWS_KEYS = r"aws_secret_access_key|secret_access_key"
 _GENERIC_KEYS = (
     r"api[_-]?key|token|secret|password|passwd|pwd|"
-    r"access_key|private_key|credential|auth"
+    r"access_key|private_key|credentials?|auth"
 )
 _SECRET_KEY_NAME_RE = re.compile(rf"(?i)(?:^|[_\-\.])(?:{_AWS_KEYS}|{_GENERIC_KEYS})$")
 
@@ -465,9 +466,10 @@ SECRET_PATTERNS = [
     re.compile(r"AIza[A-Za-z0-9_-]{20,}"),
     # 11. Stripe secret keys
     re.compile(r"sk_(?:live|test)_[A-Za-z0-9]{16,}"),
-    # 12. Generic secret assignments (preserves key & quotes; ignores standalone null/bool
-    #     literals and JSON container starts while catching plain values starting with {/[ or
-    #     quoted values ending with a literal backslash)
+    # 12. Generic secret assignments (preserves key & quotes; boundary check in
+    #     _replace_kv_secret preserves CPython literal-prefix fast scan while
+    #     matching DB_PASSWORD / _PASSWORD and rejecting oauth=...; ignores
+    #     standalone null/bool literals and JSON container starts)
     re.compile(
         rf"(?i)(?P<kv_prefix>(?:{_GENERIC_KEYS})\b[\"']?\s*[:=]\s*)"
         r"(?:\"((?:\\[^\r\n]|[^\"\\\r\n])+)\"|\"([^\"\r\n]+)\"|"
@@ -835,6 +837,11 @@ def _redact_pem_blocks(text: str) -> str:
 
 
 def _replace_kv_secret(match: re.Match[str]) -> str:
+    start = match.start()
+    if start > 0:
+        prev = match.string[start - 1]
+        if prev.isascii() and prev.isalnum():
+            return match.group(0)
     prefix = match.group("kv_prefix")
     rest = match.group(0)[len(prefix) :]
     if rest.startswith('"') and rest.endswith('"'):
@@ -1039,13 +1046,35 @@ def shield(
                 return _redact_value(result, {})
             return result
 
+        def redact_exception(exc: BaseException) -> None:
+            if not redact_secrets:
+                return
+            seen_excs: Set[int] = set()
+            current: Optional[BaseException] = exc
+            for _ in range(8):
+                if current is None or id(current) in seen_excs:
+                    break
+                seen_excs.add(id(current))
+                if getattr(current, "args", None):
+                    try:
+                        current.args = tuple(_redact_value(arg, {}) for arg in current.args)
+                    except (AttributeError, TypeError):
+                        pass
+                current = current.__cause__ or current.__context__
+
         if inspect.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 blocked = check_arguments(args, kwargs)
                 if blocked is not None:
                     return blocked
-                return redact_result(await func(*args, **kwargs))
+                try:
+                    return redact_result(await func(*args, **kwargs))
+                except SecurityBlockError:
+                    raise
+                except Exception as exc:
+                    redact_exception(exc)
+                    raise
 
             return async_wrapper
 
@@ -1054,7 +1083,13 @@ def shield(
             blocked = check_arguments(args, kwargs)
             if blocked is not None:
                 return blocked
-            return redact_result(func(*args, **kwargs))
+            try:
+                return redact_result(func(*args, **kwargs))
+            except SecurityBlockError:
+                raise
+            except Exception as exc:
+                redact_exception(exc)
+                raise
 
         return wrapper
 

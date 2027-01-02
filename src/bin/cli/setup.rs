@@ -25,6 +25,7 @@ pub(super) fn cmd_quickstart(
     force: bool,
     fail_on_str: String,
     include_tests: bool,
+    trust_target_config: bool,
 ) -> Result<i32, agentshield::error::ShieldError> {
     let fail_on = require_severity(&fail_on_str)?;
     let ignore_tests = !include_tests;
@@ -34,7 +35,8 @@ pub(super) fn cmd_quickstart(
     println!("Project: {}", path.display());
 
     let starter = agentshield::ux::quickstart_config_toml(fail_on, ignore_tests);
-    if !write_file_no_follow(&config_path, &starter, force)? {
+    let created_config = write_file_no_follow(&config_path, &starter, force)?;
+    if !created_config {
         println!(
             "Config: {} already exists; left unchanged",
             config_path.display()
@@ -49,18 +51,22 @@ pub(super) fn cmd_quickstart(
     );
     println!();
 
+    // Trust a freshly written starter config immediately; for a pre-existing
+    // config in an external directory, require the standard cwd or explicit
+    // `--trust-target-config` opt-in so untrusted repos cannot silence findings.
     let options = ScanOptions {
-        config_path: Some(config_path),
+        config_path: created_config.then_some(config_path),
         format: OutputFormat::Console,
         fail_on_override: Some(fail_on),
         ignore_tests,
         custom_rules_dir: None,
-        // Quickstart initializes the user's own project: it writes (or keeps)
-        // that project's config and scans it with that project's rules.
-        trust_target_config: true,
+        trust_target_config: created_config || trust_target_config,
     };
 
     let policy = agentshield::resolve_scan_policy(&path, &options)?;
+    if let Some(notice) = policy.ignored_notice() {
+        eprintln!("{notice}");
+    }
     let ignore_tests = ignore_tests || policy.config.scan.ignore_tests;
     let filters = ScanPathFilterSummary {
         include: policy.config.scan.include.clone(),

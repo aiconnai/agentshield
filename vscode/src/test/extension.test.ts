@@ -230,6 +230,17 @@ test("keeps activation passive, validates editor revisions, and drains queued sc
   assert.doesNotMatch(statusBar.text, /\$\(error\)/);
   assert.equal(published.size, 0);
 
+  // Transient scan/parse errors preserve prior diagnostics instead of clearing them
+  const seededScan = scan();
+  finishScans.shift()!(scanReport());
+  await seededScan;
+  assert.equal(published.get(uri.fsPath)?.length, 1);
+  const failedScan = scan();
+  finishScans.shift()!({ kind: "error", message: "Failed to parse scanner JSON" });
+  await failedScan;
+  assert.match(statusBar.text, /\$\(error\)/);
+  assert.equal(published.get(uri.fsPath)?.length, 1, "prior diagnostics must be preserved on scan error");
+
   // Locationless findings (e.g. SHIELD-008) reconcile with status bar count
   const loclessReport: AgentShieldReport = {
     tool_version: "1.2.4",

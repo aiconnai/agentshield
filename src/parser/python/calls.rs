@@ -74,37 +74,37 @@ pub(crate) fn first_unclosed_paren(line: &str) -> Option<usize> {
 /// the byte offset of the `)` that balances it on the same line, if any.
 /// Understands PEP 701 nested f/t-string quotes, `:format_spec` tails, and `\{`.
 pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
-    use super::scanner::{PyStrFrame, PythonLineState, has_interpolated_prefix};
+    use super::scanner::{PyStrFrame, PythonLineState, has_interpolated_prefix_str};
 
     let indexed: Vec<(usize, char)> = line.char_indices().collect();
-    let chars: Vec<char> = indexed.iter().map(|&(_, c)| c).collect();
     let mut parens: Vec<(usize, Option<usize>)> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut state = PythonLineState::default();
     let mut i = 0usize;
     let mut escaped = false;
 
-    while i < chars.len() {
+    while i < indexed.len() {
         let (byte_idx, ch) = indexed[i];
+        let next_ch = indexed.get(i + 1).map(|&(_, c)| c);
+        let next2_ch = indexed.get(i + 2).map(|&(_, c)| c);
         if let Some(&frame) = state.stack.last() {
             if frame.expr_depth == 0 {
                 if escaped {
                     escaped = false;
                     i += 1;
                 } else if ch == '\\' {
-                    if !(frame.interpolated && matches!(chars.get(i + 1), Some(&'{' | &'}'))) {
+                    if !(frame.interpolated && matches!(next_ch, Some('{' | '}'))) {
                         escaped = true;
                     }
                     i += 1;
                 } else if ch == frame.quote
                     && (!frame.triple
-                        || (chars.get(i + 1) == Some(&frame.quote)
-                            && chars.get(i + 2) == Some(&frame.quote)))
+                        || (next_ch == Some(frame.quote) && next2_ch == Some(frame.quote)))
                 {
                     i += if frame.triple { 3 } else { 1 };
                     state.stack.pop();
                 } else if frame.interpolated && ch == '{' {
-                    if chars.get(i + 1) == Some(&'{') {
+                    if next_ch == Some('{') {
                         i += 2;
                     } else {
                         if let Some(top) = state.stack.last_mut() {
@@ -114,7 +114,7 @@ pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
                         }
                         i += 1;
                     }
-                } else if frame.interpolated && ch == '}' && chars.get(i + 1) == Some(&'}') {
+                } else if frame.interpolated && ch == '}' && next_ch == Some('}') {
                     i += 2;
                 } else {
                     i += 1;
@@ -126,22 +126,21 @@ pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
                     escaped = false;
                     i += 1;
                 } else if ch == '\\' {
-                    if !matches!(chars.get(i + 1), Some(&'{' | &'}')) {
+                    if !matches!(next_ch, Some('{' | '}')) {
                         escaped = true;
                     }
                     i += 1;
                 } else if ch == '{' {
-                    if chars.get(i + 1) == Some(&'{') {
-                        i += 2;
-                    } else {
-                        if let Some(top) = state.stack.last_mut()
-                            && top.expr_depth < 31
-                        {
-                            top.expr_depth += 1;
-                            top.group_depth = 0;
-                        }
-                        i += 1;
+                    // Inside a Python `:format_spec`, `{` always begins a nested
+                    // replacement expression (`{{` is a nested expression starting
+                    // with a dict/set literal, never a literal escaped brace).
+                    if let Some(top) = state.stack.last_mut()
+                        && top.expr_depth < 31
+                    {
+                        top.expr_depth += 1;
+                        top.group_depth = 0;
                     }
+                    i += 1;
                 } else if ch == '}' {
                     if let Some(top) = state.stack.last_mut() {
                         if top.expr_depth < 32 {
@@ -161,8 +160,8 @@ pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
         match ch {
             '#' => break,
             '"' | '\'' => {
-                let is_triple = chars.get(i + 1) == Some(&ch) && chars.get(i + 2) == Some(&ch);
-                let is_interp = has_interpolated_prefix(&chars[..i]);
+                let is_triple = next_ch == Some(ch) && next2_ch == Some(ch);
+                let is_interp = has_interpolated_prefix_str(&line[..byte_idx]);
                 i += if is_triple { 3 } else { 1 };
                 if state.stack.len() < 32 {
                     state.stack.push(PyStrFrame::new(ch, is_triple, is_interp));
@@ -232,6 +231,16 @@ pub(crate) fn code_parens(line: &str) -> Vec<(usize, Option<usize>)> {
 pub(crate) fn join_call_arguments(lines: &[&str], start: usize, open: usize) -> (String, usize) {
     let (joined, end, _closed) = join_call_arguments_inner(lines, start, open);
     (joined, end)
+}
+
+/// Like [`join_call_arguments`], also reporting whether the call closed within
+/// `MAX_CALL_LINES` so the parser can record `ParseStatus::Partial` on cutoff.
+pub(crate) fn join_call_arguments_checked(
+    lines: &[&str],
+    start: usize,
+    open: usize,
+) -> (String, usize, bool) {
+    join_call_arguments_inner(lines, start, open)
 }
 
 /// Like [`join_call_arguments`], but `None` when the call is not closed within
@@ -321,18 +330,15 @@ fn join_call_arguments_inner(lines: &[&str], start: usize, open: usize) -> (Stri
                         }
                         joined.push(ch);
                     } else if ch == '{' {
-                        if rest.starts_with('{') {
-                            joined.push_str("{{");
-                            pos += 1;
-                        } else {
-                            if let Some(top) = state.stack.last_mut()
-                                && top.expr_depth < 31
-                            {
-                                top.expr_depth += 1;
-                                top.group_depth = 0;
-                            }
-                            joined.push('{');
+                        // Inside a Python `:format_spec`, `{` always begins a nested
+                        // replacement expression (never `{{` literal escaping).
+                        if let Some(top) = state.stack.last_mut()
+                            && top.expr_depth < 31
+                        {
+                            top.expr_depth += 1;
+                            top.group_depth = 0;
                         }
+                        joined.push('{');
                     } else if ch == '}' {
                         if let Some(top) = state.stack.last_mut() {
                             if top.expr_depth < 32 {

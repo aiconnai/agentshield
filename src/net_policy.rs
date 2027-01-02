@@ -22,7 +22,11 @@ const METADATA_V4_TEXTS: [&str; 4] = [
     "168.63.129.16",
 ];
 
-const METADATA_DOMAINS: [&str; 2] = ["metadata.google.internal", "metadata.google"];
+const METADATA_DOMAINS: [&str; 3] = [
+    "metadata.google.internal",
+    "metadata.google",
+    "metadata.goog",
+];
 
 // AWS IMDS over IPv6
 const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
@@ -786,6 +790,54 @@ mod tests {
             assert!(
                 !text_references_metadata_endpoint(benign),
                 "unexpected metadata detection for {benign:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_json_ssrf_conformance_corpus_matches_net_policy() {
+        let corpus_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/conformance/ssrf_vectors.json");
+        let raw = std::fs::read_to_string(&corpus_path).expect("ssrf conformance corpus exists");
+        let doc: serde_json::Value = serde_json::from_str(&raw).expect("valid conformance JSON");
+
+        for case in doc["detection_mode"]
+            .as_array()
+            .expect("detection_mode array")
+        {
+            let id = case["id"].as_str().unwrap();
+            let input = case["input"].as_str().unwrap();
+            let expected = case["expect_block"].as_bool().unwrap();
+            assert_eq!(
+                text_references_metadata_endpoint(input),
+                expected,
+                "SSRF detection_mode mismatch on vector {id} ({input:?})"
+            );
+        }
+
+        for case in doc["authorization_mode"]
+            .as_array()
+            .expect("authorization_mode array")
+        {
+            let id = case["id"].as_str().unwrap();
+            let host = case["host"].as_str().unwrap();
+            let expected_canonical = case["expect_canonical"].as_str().map(str::to_string);
+            let expected_meta = case["expect_metadata_ip"].as_bool().unwrap();
+            let expected_local = case["expect_localhost"].as_bool().unwrap();
+            assert_eq!(
+                normalize_host(host),
+                expected_canonical,
+                "authorization_mode canonical mismatch on vector {id} ({host:?})"
+            );
+            assert_eq!(
+                is_metadata_ip(host),
+                expected_meta,
+                "authorization_mode metadata mismatch on vector {id} ({host:?})"
+            );
+            assert_eq!(
+                is_localhost(host),
+                expected_local,
+                "authorization_mode localhost mismatch on vector {id} ({host:?})"
             );
         }
     }

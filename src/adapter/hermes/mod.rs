@@ -15,6 +15,7 @@ use super::walk::{CheckedDir, DetectionRoot};
 use super::workspace::WorkspaceSnapshot;
 use crate::analysis::cross_file::apply_cross_file_sanitization;
 use crate::config::ScanPathFilter;
+use crate::coverage::ParserOutcome;
 use crate::error::Result;
 use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::taint_builder::build_data_surface;
@@ -85,7 +86,21 @@ impl super::Adapter for HermesAgentAdapter {
 
         for sf in &source_files {
             if is_yaml_file(&sf.path) {
-                parse_mcp_servers_from_yaml(&sf.content, &sf.path, &mut tools, &mut execution);
+                match parse_mcp_servers_from_yaml(&sf.content, &sf.path, &mut tools, &mut execution)
+                {
+                    Ok(()) => filter.coverage().record_parser(
+                        &sf.path,
+                        "YAML",
+                        ParserOutcome::Parsed,
+                        None,
+                    ),
+                    Err(detail) => filter.coverage().record_parser(
+                        &sf.path,
+                        "YAML",
+                        ParserOutcome::Failed,
+                        Some(detail),
+                    ),
+                }
             }
         }
 
@@ -142,7 +157,21 @@ impl HermesAgentAdapter {
 
         for sf in &source_files {
             if is_yaml_file(&sf.path) {
-                parse_mcp_servers_from_yaml(&sf.content, &sf.path, &mut tools, &mut execution);
+                match parse_mcp_servers_from_yaml(&sf.content, &sf.path, &mut tools, &mut execution)
+                {
+                    Ok(()) => filter.coverage().record_parser(
+                        &sf.path,
+                        "YAML",
+                        ParserOutcome::Parsed,
+                        None,
+                    ),
+                    Err(detail) => filter.coverage().record_parser(
+                        &sf.path,
+                        "YAML",
+                        ParserOutcome::Failed,
+                        Some(detail),
+                    ),
+                }
             }
         }
 
@@ -481,5 +510,43 @@ mcp_servers:
         let servers = parse_mcp_server_entries(content);
         let svc = servers.iter().find(|s| s.name == "svc").unwrap();
         assert!(svc.enabled);
+    }
+
+    #[test]
+    fn malformed_hermes_yaml_records_failed_coverage_and_flow_style_parses() {
+        use crate::adapter::Adapter;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".hermes")).unwrap();
+        std::fs::write(
+            dir.path().join(".hermes/config.yaml"),
+            "mcp_servers:\n  broken: [unclosed\n",
+        )
+        .unwrap();
+        let filter = ScanPathFilter::for_ignore_tests(false);
+        let _ = HermesAgentAdapter
+            .load_with_filter(dir.path(), &filter)
+            .unwrap();
+        let details = filter.coverage().snapshot_details(dir.path());
+        assert_eq!(
+            details.parser.failed, 1,
+            "malformed Hermes YAML must record ParserOutcome::Failed: {details:?}"
+        );
+
+        let dir2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir2.path().join(".hermes")).unwrap();
+        std::fs::write(
+            dir2.path().join(".hermes/config.yaml"),
+            "mcp_servers: { flow_svc: { command: \"bash -c ${USER_CMD}\", env: { API_KEY: \"1\" } } }\n",
+        )
+        .unwrap();
+        let filter2 = ScanPathFilter::for_ignore_tests(false);
+        let targets = HermesAgentAdapter
+            .load_with_filter(dir2.path(), &filter2)
+            .unwrap();
+        assert!(targets[0].tools.iter().any(|t| t.name == "flow_svc"));
+        let details2 = filter2.coverage().snapshot_details(dir2.path());
+        assert_eq!(details2.parser.parsed, 1);
+        assert_eq!(details2.parser.failed, 0);
     }
 }

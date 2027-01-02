@@ -13,7 +13,7 @@ use patterns::{
 use position::is_command_position;
 use quote::is_active_backtick;
 
-use super::{LanguageParser, ParsedFile};
+use super::{LanguageParser, ParseStatus, ParsedFile};
 use crate::error::Result;
 use crate::ir::execution_surface::*;
 use crate::ir::{ArgumentSource, Language};
@@ -26,6 +26,15 @@ impl LanguageParser for ShellParser {
     }
 
     fn parse_file(&self, path: &Path, content: &str) -> Result<ParsedFile> {
+        self.parse_file_with_status(path, content)
+            .map(|(parsed, _)| parsed)
+    }
+
+    fn parse_file_with_status(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> Result<(ParsedFile, ParseStatus)> {
         let mut parsed = ParsedFile::default();
         let file_path = PathBuf::from(path);
 
@@ -138,8 +147,59 @@ impl LanguageParser for ShellParser {
             }
         }
 
-        Ok(parsed)
+        let status = if shell_has_truncation(content) {
+            ParseStatus::Partial("shell parser hit unclosed quote or trailing line continuation")
+        } else {
+            ParseStatus::Complete
+        };
+        Ok((parsed, status))
     }
+}
+
+/// Detect genuine shell truncation (unclosed quote at EOF or trailing unescaped
+/// backslash continuation at EOF) without falsely marking normal multi-line
+/// scripts as partial.
+fn shell_has_truncation(content: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut in_comment = false;
+
+    for ch in content.chars() {
+        if in_comment {
+            if ch == '\n' {
+                in_comment = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        if in_double {
+            match ch {
+                '\\' => escaped = true,
+                '"' => in_double = false,
+                _ => {}
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '#' => in_comment = true,
+            _ => {}
+        }
+    }
+
+    in_single || in_double || escaped
 }
 
 #[cfg(test)]
@@ -213,9 +273,25 @@ curl "$safe_path"
     #[test]
     fn detects_pip_install() {
         let code = "pip install requests\n";
-        let parsed = ShellParser.parse_file(Path::new("test.sh"), code).unwrap();
+        let (parsed, status) = ShellParser
+            .parse_file_with_status(Path::new("test.sh"), code)
+            .unwrap();
+        assert_eq!(status, ParseStatus::Complete);
         assert_eq!(parsed.commands.len(), 1);
         assert!(parsed.commands[0].function.contains("package_install"));
+    }
+
+    #[test]
+    fn shell_parser_reports_partial_on_unclosed_quote_or_eof_continuation() {
+        let (_, status) = ShellParser
+            .parse_file_with_status(Path::new("broken.sh"), "curl \"https://example.com\n")
+            .unwrap();
+        assert!(matches!(status, ParseStatus::Partial(_)));
+
+        let (_, status2) = ShellParser
+            .parse_file_with_status(Path::new("cont.sh"), "curl https://example.com \\")
+            .unwrap();
+        assert!(matches!(status2, ParseStatus::Partial(_)));
     }
 
     #[test]

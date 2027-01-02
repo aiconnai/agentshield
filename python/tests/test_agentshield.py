@@ -567,3 +567,54 @@ def test_scan_subprocess_uses_explicit_utf8_encoding(monkeypatch, tmp_path):
     assert captured.get("encoding") == "utf-8"
     assert report.findings[0].message == "Árvore “não-ASCII”"
     assert report.findings[0].owasp_mcp == "MCP05"
+
+
+def test_policy_verdict_missing_pass_fails_closed():
+    verdict = agentshield.PolicyVerdict.from_dict({})
+    assert verdict.passed is False
+    report = agentshield.ScanReport.from_dict({"findings": []})
+    assert report.passed is False
+
+
+def test_shield_redacts_secrets_in_raised_exceptions_sync_and_async():
+    secret = "sk-" + "Z" * 24
+
+    @shield(redact_secrets=True)
+    def failing_sync():
+        raise RuntimeError(f"upstream failed with {secret} and _PASSWORD=topsecret")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        failing_sync()
+    msg = str(exc_info.value)
+    assert secret not in msg
+    assert "topsecret" not in msg
+    assert "[REDACTED_BY_AGENTSHIELD]" in msg
+
+    @shield(redact_secrets=True)
+    async def failing_async():
+        try:
+            raise ValueError(f"inner DB_PASSWORD=secret42")
+        except ValueError as cause:
+            raise RuntimeError(f"outer {secret}") from cause
+
+    with pytest.raises(RuntimeError) as async_exc:
+        asyncio.run(failing_async())
+    assert secret not in str(async_exc.value)
+    assert "secret42" not in str(async_exc.value.__cause__)
+
+
+def test_underscore_password_prefix_linear_time_and_no_oauth_fp():
+    import time
+
+    @shield(redact_secrets=True)
+    def ret(payload):
+        return payload
+
+    assert ret("_PASSWORD=secret1") == "_PASSWORD=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("DB_PASSWORD=secret2") == "DB_PASSWORD=[REDACTED_BY_AGENTSHIELD]"
+    assert ret("oauth=enabled") == "oauth=enabled"
+
+    t0 = time.perf_counter()
+    long_underscores = "_" * 50_000 + "password_not_assigned"
+    assert ret(long_underscores) == long_underscores
+    assert (time.perf_counter() - t0) * 1000 < 200

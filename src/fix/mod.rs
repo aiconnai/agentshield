@@ -277,7 +277,11 @@ fn replace_source_line(content: &str, offset: usize, line: &str, replacement: &s
     updated
 }
 
-/// Simple line-based unified diff generator.
+/// O(n) common-prefix/common-suffix unified diff generator.
+///
+/// Trimming both the unchanged prefix and unchanged suffix avoids tail
+/// desynchronization on multi-line insertions or replacements so unmodified
+/// trailing lines are never leaked into the rendered diff.
 pub fn generate_unified_diff(file_path: &Path, original: &str, modified: &str) -> String {
     let orig_lines: Vec<&str> = original.lines().collect();
     let mod_lines: Vec<&str> = modified.lines().collect();
@@ -286,53 +290,52 @@ pub fn generate_unified_diff(file_path: &Path, original: &str, modified: &str) -
     diff.push_str(&format!("--- a/{}\n", file_path.display()));
     diff.push_str(&format!("+++ b/{}\n", file_path.display()));
 
-    let mut i = 0;
-    let mut j = 0;
+    let prefix = orig_lines
+        .iter()
+        .zip(mod_lines.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
 
-    while i < orig_lines.len() || j < mod_lines.len() {
-        if i < orig_lines.len() && j < mod_lines.len() && orig_lines[i] == mod_lines[j] {
-            i += 1;
-            j += 1;
-            continue;
-        }
+    let mut orig_end = orig_lines.len();
+    let mut mod_end = mod_lines.len();
+    while orig_end > prefix
+        && mod_end > prefix
+        && orig_lines[orig_end - 1] == mod_lines[mod_end - 1]
+    {
+        orig_end -= 1;
+        mod_end -= 1;
+    }
 
-        let start_i = i;
-        let start_j = j;
+    if prefix == orig_end && prefix == mod_end {
+        return diff;
+    }
 
-        // Collect changed lines
-        let mut orig_chunk = Vec::new();
-        let mut mod_chunk = Vec::new();
+    let orig_chunk = &orig_lines[prefix..orig_end];
+    let mod_chunk = &mod_lines[prefix..mod_end];
+    let start_orig = if orig_chunk.is_empty() {
+        prefix
+    } else {
+        prefix + 1
+    };
+    let start_mod = if mod_chunk.is_empty() {
+        prefix
+    } else {
+        prefix + 1
+    };
 
-        while i < orig_lines.len() && (j >= mod_lines.len() || orig_lines[i] != mod_lines[j]) {
-            orig_chunk.push(orig_lines[i]);
-            i += 1;
-            if i >= orig_lines.len() || j >= mod_lines.len() || orig_lines[i] == mod_lines[j] {
-                break;
-            }
-        }
+    diff.push_str(&format!(
+        "@@ -{},{} +{},{} @@\n",
+        start_orig,
+        orig_chunk.len(),
+        start_mod,
+        mod_chunk.len()
+    ));
 
-        while j < mod_lines.len() && (i >= orig_lines.len() || orig_lines[i] != mod_lines[j]) {
-            mod_chunk.push(mod_lines[j]);
-            j += 1;
-            if i < orig_lines.len() && j < mod_lines.len() && orig_lines[i] == mod_lines[j] {
-                break;
-            }
-        }
-
-        diff.push_str(&format!(
-            "@@ -{},{} +{},{} @@\n",
-            start_i + 1,
-            orig_chunk.len(),
-            start_j + 1,
-            mod_chunk.len()
-        ));
-
-        for line in orig_chunk {
-            diff.push_str(&format!("-{line}\n"));
-        }
-        for line in mod_chunk {
-            diff.push_str(&format!("+{line}\n"));
-        }
+    for line in orig_chunk {
+        diff.push_str(&format!("-{line}\n"));
+    }
+    for line in mod_chunk {
+        diff.push_str(&format!("+{line}\n"));
     }
 
     diff
@@ -400,8 +403,26 @@ mod tests {
         let diff = generate_unified_diff(Path::new("test.txt"), orig, modified);
         assert!(diff.contains("--- a/test.txt"));
         assert!(diff.contains("+++ b/test.txt"));
-        assert!(diff.contains("-line 2"));
-        assert!(diff.contains("+line 2 modified"));
+        assert!(diff.contains("-line 2\n"));
+        assert!(diff.contains("+line 2 modified\n"));
+        assert!(
+            !diff.contains("-line 3"),
+            "unchanged tail must not leak into diff: {diff}"
+        );
+        assert!(
+            !diff.contains("+line 3"),
+            "unchanged tail must not leak into diff: {diff}"
+        );
+
+        // Multi-line insertion must not desynchronize and leak unchanged tail lines.
+        let orig2 = "a\nb\nSECRET_TAIL=keep_private\n";
+        let mod2 = "a\nins1\nins2\nb\nSECRET_TAIL=keep_private\n";
+        let diff2 = generate_unified_diff(Path::new("t.txt"), orig2, mod2);
+        assert!(diff2.contains("+ins1\n+ins2\n"));
+        assert!(
+            !diff2.contains("SECRET_TAIL"),
+            "unchanged trailing line must never leak into diff: {diff2}"
+        );
     }
 
     #[test]

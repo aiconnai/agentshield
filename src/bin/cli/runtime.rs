@@ -19,6 +19,83 @@ const GUARD_STDIN_MAX_BYTES: usize = 1024 * 1024;
 const GUARD_BLOCK_EXIT: i32 = 3;
 
 #[cfg(feature = "runtime-guard")]
+fn validate_no_duplicate_json_keys(bytes: &[u8]) -> Result<(), &'static str> {
+    use serde::de::{
+        DeserializeSeed, Deserializer, Error as DeError, MapAccess, SeqAccess, Visitor,
+    };
+    use std::collections::HashSet;
+    use std::fmt;
+
+    const MAX_DEPTH: usize = 256;
+    struct Seed(usize);
+    impl<'de> DeserializeSeed<'de> for Seed {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            if self.0 > MAX_DEPTH {
+                return Err(DeError::custom("depth"));
+            }
+            deserializer.deserialize_any(V(self.0))
+        }
+    }
+    struct V(usize);
+    impl<'de> Visitor<'de> for V {
+        type Value = ();
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("JSON value without duplicate keys")
+        }
+        fn visit_bool<E: DeError>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_i64<E: DeError>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_u64<E: DeError>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_f64<E: DeError>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_str<E: DeError>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_string<E: DeError>(self, _: String) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_none<E: DeError>(self) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_unit<E: DeError>(self) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq.next_element_seed(Seed(self.0 + 1))?.is_some() {}
+            Ok(())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let mut seen = HashSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if !seen.insert(key) {
+                    return Err(DeError::custom("duplicate key"));
+                }
+                map.next_value_seed(Seed(self.0 + 1))?;
+            }
+            Ok(())
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    Seed(0)
+        .deserialize(&mut de)
+        .map_err(|err| match err.classify() {
+            serde_json::error::Category::Eof => "truncated JSON runtime guard input",
+            serde_json::error::Category::Io => "runtime guard JSON read failed",
+            serde_json::error::Category::Syntax | serde_json::error::Category::Data => {
+                "malformed JSON runtime guard input"
+            }
+        })?;
+    de.end().map_err(|_| "malformed JSON runtime guard input")
+}
+
+#[cfg(feature = "runtime-guard")]
 pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::error::Result<i32> {
     if !read_stdin {
         return emit_invalid_guard_input("unsupported runtime guard invocation", false);
@@ -42,6 +119,10 @@ pub(super) fn cmd_guard(read_stdin: bool, strict_schema: bool) -> agentshield::e
         Ok(input) => input,
         Err(_) => return emit_invalid_guard_input("non-UTF-8 runtime guard input", true),
     };
+
+    if let Err(reason) = validate_no_duplicate_json_keys(input.as_bytes()) {
+        return emit_invalid_guard_input(reason, true);
+    }
 
     let event: RuntimeEvent = if strict_schema {
         let value: serde_json::Value = match serde_json::from_str(&input) {

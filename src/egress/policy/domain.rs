@@ -71,6 +71,8 @@ pub(super) enum PatternError {
     Empty,
     /// An empty label, such as `*.`, `.`, `a..b` or `*..x`.
     EmptyLabel,
+    /// A `*` outside the leading `*` or `*.domain` position (e.g. `evil.*`).
+    InvalidWildcard,
     /// Not a valid host name (for example a malformed `xn--` label).
     InvalidHost,
 }
@@ -82,6 +84,9 @@ impl std::fmt::Display for PatternError {
             Self::EmptyLabel => {
                 "it contains an empty label (a wildcard needs a domain after `*.`, \
                  and a bare `*` is the only way to match every host)"
+            }
+            Self::InvalidWildcard => {
+                "wildcards are only supported as a bare `*` or leading `*.domain` prefix"
             }
             Self::InvalidHost => "it is not a valid host name or IP literal",
         })
@@ -115,11 +120,19 @@ impl Pattern {
             Some(rest) => {
                 let dotted = rest.starts_with('.');
                 let body = rest.strip_prefix('.').unwrap_or(rest);
+                if body.contains('*') {
+                    return Err(PatternError::InvalidWildcard);
+                }
                 let body = normalize_wildcard_part(body)?;
                 let suffix = if dotted { format!(".{body}") } else { body };
                 Ok(Self::Wildcard { suffix, dotted })
             }
-            None => normalize_part(raw).map(Self::Exact),
+            None => {
+                if raw.contains('*') {
+                    return Err(PatternError::InvalidWildcard);
+                }
+                normalize_part(raw).map(Self::Exact)
+            }
         }
     }
 
@@ -182,23 +195,49 @@ pub(super) fn domain_matches(domain: &str, pattern: &str) -> bool {
 /// cannot be mapped to a useful hostname (e.g., paths, IP-like without dot).
 /// The hostname is returned in canonical form (see [`normalize_host`]).
 pub(super) fn extract_domain(url_or_domain: &str) -> Option<String> {
-    // Try stripping http:// or https://
-    let rest = if let Some(r) = url_or_domain.strip_prefix("https://") {
-        r
-    } else if let Some(r) = url_or_domain.strip_prefix("http://") {
-        r
+    let trimmed = url_or_domain.trim();
+    // Try stripping http:// or https:// (case-insensitive)
+    let rest = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+        &trimmed[8..]
+    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        &trimmed[7..]
     } else {
-        // Bare domain: must contain a dot and no slashes
-        if url_or_domain.contains('.') && !url_or_domain.contains('/') {
-            return normalize_host(url_or_domain);
+        // Bare domain: must contain a dot, no slashes, and no embedded userinfo/whitespace
+        if trimmed.contains('.')
+            && !trimmed.contains(['/', '?', '#', '@'])
+            && !trimmed.chars().any(char::is_whitespace)
+        {
+            return normalize_host(trimmed);
         }
         return None;
     };
 
-    // Take the host portion (before first '/')
-    let host = rest.split('/').next()?;
-    // Strip port if present
-    let host = host.split(':').next()?;
+    // Take the authority portion (before path, query, or fragment)
+    let authority = rest.split(['/', '?', '#']).next()?;
+    // Strip any embedded `user:pass@` userinfo so credentials never leak into policy TOML
+    let host_port = match authority.rsplit_once('@') {
+        Some((_, after)) => after,
+        None => authority,
+    };
+    if host_port.is_empty() {
+        return None;
+    }
+
+    // Strip port while preserving bracketed IPv6 literals such as `[2001:db8::1]:8443`
+    let host = if host_port.starts_with('[') {
+        let end = host_port.find(']')?;
+        &host_port[..=end]
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, port))
+                if !h.contains(':')
+                    && (port.is_empty() || port.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                h
+            }
+            _ => host_port,
+        }
+    };
 
     if host.is_empty() {
         return None;
