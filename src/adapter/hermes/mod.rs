@@ -45,25 +45,7 @@ impl super::Adapter for HermesAgentAdapter {
     }
 
     fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        let Some(directory) = DetectionRoot::open(root, filter) else {
-            return false;
-        };
-        let has_other_hermes_artifact = directory.is_file(&root.join(".hermes.md"))
-            || has_profile_config(&directory)
-            || has_hermes_skill_tree(&directory)
-            || has_optional_mcp_catalog(&directory);
-
-        // `.hermes/config.yaml` is a Hermes-specific path, so `model:` alone
-        // is trusted there. A bare top-level `config.yaml` is generic enough
-        // (ML/CI configs use `model:` too) that `model:` only counts when
-        // paired with another Hermes artifact already found above.
-        has_other_hermes_artifact
-            || looks_like_hermes_config(
-                &directory,
-                &root.join("config.yaml"),
-                has_other_hermes_artifact,
-            )
-            || looks_like_hermes_config(&directory, &root.join(".hermes").join("config.yaml"), true)
+        DetectionRoot::open(root, filter).is_some_and(|directory| self.detect_in(&directory))
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -138,6 +120,26 @@ impl super::Adapter for HermesAgentAdapter {
 }
 
 impl HermesAgentAdapter {
+    pub(super) fn detect_in(&self, directory: &DetectionRoot<'_>) -> bool {
+        let root = directory.path();
+        let has_other_hermes_artifact = directory.is_file(&root.join(".hermes.md"))
+            || has_profile_config(directory)
+            || has_hermes_skill_tree(directory)
+            || has_optional_mcp_catalog(directory);
+
+        // `.hermes/config.yaml` is a Hermes-specific path, so `model:` alone
+        // is trusted there. A bare top-level `config.yaml` is generic enough
+        // (ML/CI configs use `model:` too) that `model:` only counts when
+        // paired with another Hermes artifact already found above.
+        has_other_hermes_artifact
+            || looks_like_hermes_config(
+                directory,
+                &root.join("config.yaml"),
+                has_other_hermes_artifact,
+            )
+            || looks_like_hermes_config(directory, &root.join(".hermes").join("config.yaml"), true)
+    }
+
     pub(super) fn load_with_workspace(
         &self,
         root: &Path,

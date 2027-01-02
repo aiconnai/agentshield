@@ -17,20 +17,25 @@ pub struct DomainPolicy {
 }
 
 impl DomainPolicy {
-    /// Reject patterns that cannot be matched safely, naming the field and
-    /// the offending pattern. An empty-label pattern such as `*.` would
-    /// otherwise normalize to something broader than written.
-    pub(super) fn validate(&self) -> Result<(), ShieldError> {
-        for (field, patterns) in [("allow", &self.allow), ("deny", &self.deny)] {
-            for raw in patterns {
-                Pattern::parse(raw).map_err(|reason| {
+    /// Compile all allow/deny patterns once into canonical form for fast
+    /// repeated per-request matching without re-parsing glob/IDNA strings.
+    pub(super) fn compile(&self) -> Result<CompiledDomainPolicy, ShieldError> {
+        let mut allow = Vec::with_capacity(self.allow.len());
+        let mut deny = Vec::with_capacity(self.deny.len());
+        for (field, raw_list, target) in [
+            ("allow", &self.allow, &mut allow),
+            ("deny", &self.deny, &mut deny),
+        ] {
+            for raw in raw_list {
+                let parsed = Pattern::parse(raw).map_err(|reason| {
                     ShieldError::Config(format!(
                         "Egress policy: domains.{field} pattern {raw:?} is invalid: {reason}"
                     ))
                 })?;
+                target.push(parsed);
             }
         }
-        Ok(())
+        Ok(CompiledDomainPolicy { allow, deny })
     }
 
     /// Check if a domain is allowed by this policy.
@@ -42,26 +47,44 @@ impl DomainPolicy {
     /// [`normalize_host`]) is never allowed, and neither is anything when a
     /// rule cannot be parsed, so a broken rule can never widen access.
     pub(super) fn is_domain_allowed(&self, domain: &str) -> bool {
-        let Some(host) = normalize_host(domain) else {
+        let Ok(compiled) = self.compile() else {
             return false;
         };
-        let (Some(deny), Some(allow)) = (parse_all(&self.deny), parse_all(&self.allow)) else {
-            return false;
-        };
-        // Deny takes precedence
-        if deny.iter().any(|pattern| pattern.matches(&host)) {
-            return false;
-        }
-        // If allow list is empty, allow all (that aren't denied)
-        allow.is_empty() || allow.iter().any(|pattern| pattern.matches(&host))
+        compiled.is_domain_allowed(domain)
     }
 }
 
-fn parse_all(patterns: &[String]) -> Option<Vec<Pattern>> {
-    patterns
-        .iter()
-        .map(|pattern| Pattern::parse(pattern).ok())
-        .collect()
+/// Pre-parsed, canonicalized domain matcher derived from [`DomainPolicy`].
+#[derive(Debug, Clone)]
+pub(super) struct CompiledDomainPolicy {
+    allow: Vec<Pattern>,
+    deny: Vec<Pattern>,
+}
+
+impl CompiledDomainPolicy {
+    /// Match a host that has already been canonicalized via [`normalize_host`].
+    #[cfg_attr(not(feature = "runtime"), allow(dead_code))]
+    pub(super) fn is_canonical_host_allowed(&self, canonical_host: &str) -> bool {
+        if self
+            .deny
+            .iter()
+            .any(|pattern| pattern.matches(canonical_host))
+        {
+            return false;
+        }
+        self.allow.is_empty()
+            || self
+                .allow
+                .iter()
+                .any(|pattern| pattern.matches(canonical_host))
+    }
+
+    pub(super) fn is_domain_allowed(&self, domain: &str) -> bool {
+        let Some(host) = normalize_host(domain) else {
+            return false;
+        };
+        self.is_canonical_host_allowed(&host)
+    }
 }
 
 /// Why a domain pattern was rejected.

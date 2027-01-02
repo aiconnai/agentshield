@@ -47,14 +47,17 @@ impl super::Adapter for OpenClawAdapter {
 }
 
 impl OpenClawAdapter {
+    pub(super) fn detect_in(&self, directory: &DetectionRoot<'_>) -> bool {
+        !find_openclaw_skill_roots(directory).is_empty()
+    }
+
     pub(super) fn load_with_workspace(
         &self,
-        root: &Path,
+        _root: &Path,
         filter: &ScanPathFilter,
         workspace: &mut WorkspaceSnapshot,
     ) -> Result<Vec<ScanTarget>> {
-        let checked = CheckedDir::open(root)?;
-        let det_root = DetectionRoot::from_checked(checked, filter);
+        let det_root = DetectionRoot::from_shared(workspace.shared_root(), filter);
         let skill_roots = find_openclaw_skill_roots(&det_root);
 
         Ok(skill_roots

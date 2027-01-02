@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::analysis::AnalysisBundle;
 use crate::analysis::composite_flow::ast::relative_import_targets;
+use crate::analysis::index::SymbolResolution;
 use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::coverage::{CoverageRecorder, DetailedCoverageReason};
 use crate::ir::data_surface::{TaintPath, TaintSink, TaintSinkType, TaintSource, TaintSourceType};
@@ -232,10 +233,8 @@ impl<'a> Program<'a> {
                 }
             }
         }
-        let [callee] = matching.as_slice() else {
-            return None;
-        };
-        let found = &self.scopes[*callee];
+        let callee = SymbolResolution::from_matches(matching).into_resolved()?;
+        let found = &self.scopes[callee];
         if let (Some(graph), Some(name)) = (graph, found.name.as_ref()) {
             if !graph.functions.get(name).is_some_and(|nodes| {
                 nodes.iter().any(|node| {
@@ -245,7 +244,7 @@ impl<'a> Program<'a> {
                 return None;
             }
         }
-        Some(*callee)
+        Some(callee)
     }
 
     fn import_targets(&self, caller: &Path, module: &str, path: &Path) -> bool {

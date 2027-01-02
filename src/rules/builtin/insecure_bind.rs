@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{full_line_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, full_line_location, scan_py_ts_line_rule};
 
 /// SHIELD-024: Insecure Network Bind (Unauthenticated Local MCP Network Exposure)
 ///
@@ -46,6 +46,43 @@ static TS_INSECURE_BIND_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex pattern is valid")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-024",
+        py_regex: &PY_INSECURE_BIND_RE,
+        ts_regex: &TS_INSECURE_BIND_RE,
+        build_finding: |source, _lang, line_idx, line, _mat| {
+            let loc = full_line_location(source, line_idx, line);
+
+            Some(Finding {
+                rule_id: "SHIELD-024".into(),
+                rule_name: "Insecure Network Bind".into(),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::ExcessivePermissions,
+                message: format!(
+                    "Server in '{}' binds to wildcard interface (0.0.0.0) at line {}",
+                    source.path.display(),
+                    line_idx + 1
+                ),
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description:
+                        "Server transport configured with wildcard interface '0.0.0.0'".into(),
+                    location: Some(loc),
+                    snippet: Some(line.trim().to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(
+                    "Bind local MCP tools exclusively to localhost (127.0.0.1) or enforce strict bearer authentication and network authorization when exposing on public interfaces."
+                        .into(),
+                ),
+                cwe_id: Some("CWE-1327".into()),
+            })
+        },
+    }
+}
+
 impl Detector for InsecureBindDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -61,44 +98,7 @@ impl Detector for InsecureBindDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_INSECURE_BIND_RE,
-            &TS_INSECURE_BIND_RE,
-            |source, _lang, line_idx, line, _mat| {
-                let loc = full_line_location(source, line_idx, line);
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-024".into(),
-                    rule_name: "Insecure Network Bind".into(),
-                    severity: Severity::High,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::ExcessivePermissions,
-                    message: format!(
-                        "Server in '{}' binds to wildcard interface (0.0.0.0) at line {}",
-                        source.path.display(),
-                        line_idx + 1
-                    ),
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description:
-                            "Server transport configured with wildcard interface '0.0.0.0'".into(),
-                        location: Some(loc),
-                        snippet: Some(line.trim().to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(
-                        "Bind local MCP tools exclusively to localhost (127.0.0.1) or enforce strict bearer authentication and network authorization when exposing on public interfaces."
-                            .into(),
-                    ),
-                    cwe_id: Some("CWE-1327".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

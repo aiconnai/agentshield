@@ -71,12 +71,13 @@ impl super::AnalysisAdapter for McpAnalysisAdapter {
 
     fn detect_and_load_analysis(
         &self,
-        root: &Path,
+        _root: &Path,
         filter: &ScanPathFilter,
+        directory: &super::walk::DetectionRoot<'_>,
         _python: &PythonImportProbe<'_>,
         workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>> {
-        McpProject::detect(root, filter)
+        McpProject::detect_in(directory)
             .map(|project| Ok(load_mcp_analysis_with_workspace(project, filter, workspace)))
     }
 }

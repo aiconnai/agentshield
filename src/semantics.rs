@@ -159,8 +159,6 @@ static PATH_SANITIZER_NAMES: &[&str] = &[
     "normalizePath",
     "resolvePath",
     "canonicalizePath",
-    "realpath",
-    "os.path.realpath",
 ];
 
 static UNCONFINED_CANONICALIZER_NAMES: &[&str] = &[
@@ -170,8 +168,10 @@ static UNCONFINED_CANONICALIZER_NAMES: &[&str] = &[
     "normalize",
     "os.path.abspath",
     "os.path.normpath",
+    "os.path.realpath",
     "abspath",
     "normpath",
+    "realpath",
 ];
 
 static NETWORK_SANITIZER_NAMES: &[&str] = &[

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use crate::analysis::index::{AnalysisIndex, SymbolResolution};
 use crate::ir::{ArgumentSource, SinkClass};
 use crate::parser::ParsedFile;
 
@@ -29,11 +30,10 @@ pub fn apply_cross_file_sanitization(
     let mut downgraded_count = 0;
     let mut sanitized_functions = Vec::new();
 
-    // Phase 1: Build function definition map (production files only; test-file
-    // mocks must not introduce homonyms that suppress production analysis).
-    // Key: function name → (file index, param names)
-    let scan_root = common_parent(parsed_files);
-    let mut func_defs: HashMap<String, Vec<(usize, Vec<String>, bool)>> = HashMap::new();
+    // Phase 1: Build immutable symbol index once ahead of sanitizer resolution
+    // (production files only; test-file mocks never suppress production sinks).
+    let index = AnalysisIndex::from_parsed_files(parsed_files);
+
     // Per-file set of (param name, sink) that are UNAMBIGUOUSLY safe:
     // every function in the file declaring `param_name` is itself proven
     // safe for `sink`. Used to scope the downgrade to the proven-safe
@@ -41,12 +41,8 @@ pub fn apply_cross_file_sanitization(
     // name (issue #33). When two functions in a file share a param
     // name but only one is proven safe, that (param, sink) is excluded.
     let mut file_safe_param_sinks: HashMap<usize, HashSet<(String, SinkClass)>> = HashMap::new();
-    let mut entry_point_defs: Vec<(usize, Vec<String>)> = Vec::new();
-    let mut entry_point_names: HashSet<String> = HashSet::new();
-    for (idx, (path, parsed)) in parsed_files.iter().enumerate() {
-        if crate::semantics::is_test_file_in(&scan_root, path) {
-            continue;
-        }
+    for &idx in index.production_file_indices() {
+        let (_, parsed) = &parsed_files[idx];
         let has_cmd = !parsed.commands.is_empty();
         let has_file = !parsed.file_operations.is_empty();
         let has_net = !parsed.network_operations.is_empty();
@@ -79,97 +75,64 @@ pub fn apply_cross_file_sanitization(
                         .insert((param.clone(), SinkClass::DynamicExec));
                 }
             }
-            if parsed.entry_points.contains(&def.name) {
-                entry_point_defs.push((idx, def.params.clone()));
-                entry_point_names.insert(def.name.clone());
-                continue;
-            }
-            func_defs.entry(def.name.clone()).or_default().push((
-                idx,
-                def.params.clone(),
-                def.is_exported,
-            ));
         }
     }
 
     // Entry points (tool handlers) receive arguments from the agent, so no
     // internal call site can prove them safe. Like uncalled functions, they
     // also make their param names ambiguous for siblings in the same file.
-    for (file_idx, params) in &entry_point_defs {
+    for (file_idx, params) in index.entry_point_defs() {
         invalidate_params(&mut file_safe_param_sinks, *file_idx, params);
     }
 
-    // Phase 2: Build call-site map.
-    // Key: callee name → Vec of (argument sources)
-    //
-    // Call sites in test files are not evidence about production inputs: a
-    // test calling `run_cmd("ls")` must not prove that the `run_cmd` tool
-    // handler only ever receives literals.
-    let mut call_sites: HashMap<String, Vec<Vec<ArgumentSource>>> = HashMap::new();
-    for (path, parsed) in parsed_files.iter() {
-        if crate::semantics::is_test_file_in(&scan_root, path) {
-            continue;
-        }
-        for cs in &parsed.call_sites {
-            call_sites
-                .entry(cs.callee.clone())
-                .or_default()
-                .push(cs.arguments.clone());
-        }
-    }
-
-    // Phase 3: Determine which functions have all-sanitized parameters per sink.
-    // For each function with a definition AND call sites, check if every
-    // call site passes values safe for each sink category. When a function is
-    // proven safe for a (param, sink), record it; if ANY function in the
-    // same file declaring that param is NOT proven safe, drop the
-    // (param, sink) from the unambiguous-safe set (issue #33).
+    // Phase 2: Resolve each indexed function through tri-state symbol
+    // resolution (`Resolved` / `Ambiguous` / `Unknown`) and determine which
+    // parameters are proven safe per sink across all discovered call sites.
     let mut params_to_downgrade: Vec<(usize, String, String, SinkClass)> = Vec::new();
 
-    for (func_name, defs) in &func_defs {
-        // Conservative homonymy guard: when multiple definitions across files
-        // share the same unqualified name (or collide with an entry-point
-        // name), call sites cannot prove which definition receives sanitized
-        // arguments. Refuse to downgrade any of the ambiguous definitions.
-        if defs.len() > 1 || entry_point_names.contains(func_name) {
-            for (file_idx, params, _) in defs {
-                invalidate_params(&mut file_safe_param_sinks, *file_idx, params);
-            }
-            continue;
-        }
-
-        let sites = match call_sites.get(func_name) {
-            Some(s) if !s.is_empty() => s,
-            _ => {
-                // No discovered call sites. Uncalled functions must invalidate
-                // unambiguous safety for their params within their declaring files
-                // so no unsafe sibling sharing the param name gets downgraded.
-                for (file_idx, params, _) in defs {
-                    invalidate_params(&mut file_safe_param_sinks, *file_idx, params);
+    for (func_name, defs) in index.function_defs() {
+        let resolved = match index.resolve_function(func_name) {
+            SymbolResolution::Resolved(def) => def,
+            // Conservative homonymy guard: when multiple definitions across files
+            // share the same unqualified name (or collide with an entry-point
+            // name), refuse to downgrade any of the ambiguous definitions.
+            SymbolResolution::Ambiguous | SymbolResolution::Unknown => {
+                for def in defs {
+                    invalidate_params(&mut file_safe_param_sinks, def.file_idx, &def.params);
                 }
                 continue;
             }
         };
 
-        for (file_idx, params, _is_exported) in defs {
-            // Check each parameter position
-            for (param_idx, param_name) in params.iter().enumerate() {
-                for sink in SINKS {
-                    if all_call_sites_safe_for_sink(sites, param_idx, sink) {
-                        params_to_downgrade.push((
-                            *file_idx,
-                            param_name.clone(),
-                            func_name.clone(),
-                            sink,
-                        ));
-                    } else {
-                        // This function is NOT safe for this (param, sink), so the
-                        // param name is ambiguous within the file — remove it from
-                        // the unambiguous-safe set so no sibling gets downgraded.
-                        if let Some(set) = file_safe_param_sinks.get_mut(file_idx) {
-                            set.remove(&(param_name.clone(), sink));
-                        }
-                    }
+        let sites = match index.call_sites(func_name) {
+            Some(s) if !s.is_empty() => s,
+            _ => {
+                // No discovered call sites. Uncalled functions must invalidate
+                // unambiguous safety for their params within their declaring files
+                // so no unsafe sibling sharing the param name gets downgraded.
+                invalidate_params(
+                    &mut file_safe_param_sinks,
+                    resolved.file_idx,
+                    &resolved.params,
+                );
+                continue;
+            }
+        };
+
+        for (param_idx, param_name) in resolved.params.iter().enumerate() {
+            for sink in SINKS {
+                if all_call_sites_safe_for_sink(sites, param_idx, sink) {
+                    params_to_downgrade.push((
+                        resolved.file_idx,
+                        param_name.clone(),
+                        func_name.clone(),
+                        sink,
+                    ));
+                } else if let Some(set) = file_safe_param_sinks.get_mut(&resolved.file_idx) {
+                    // This function is NOT safe for this (param, sink), so the
+                    // param name is ambiguous within the file — remove it from
+                    // the unambiguous-safe set so no sibling gets downgraded.
+                    set.remove(&(param_name.clone(), sink));
                 }
             }
         }
@@ -279,23 +242,4 @@ fn invalidate_params(
             }
         }
     }
-}
-
-/// Deepest directory containing every parsed file, used to judge test-file
-/// conventions relative to the scanned tree instead of its absolute location.
-fn common_parent(parsed_files: &[(PathBuf, ParsedFile)]) -> PathBuf {
-    let mut parents = parsed_files
-        .iter()
-        .map(|(path, _)| path.parent().map(PathBuf::from).unwrap_or_default());
-    let Some(first) = parents.next() else {
-        return PathBuf::new();
-    };
-    parents.fold(first, |common, parent| {
-        common
-            .components()
-            .zip(parent.components())
-            .take_while(|(a, b)| a == b)
-            .map(|(a, _)| a)
-            .collect()
-    })
 }

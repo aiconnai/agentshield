@@ -4,10 +4,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::pipeline::DetectPythonFramework;
-use super::python_probe::{LANGCHAIN_IMPORTS, PythonImportProbe};
-
-use super::walk::DetectionRoot;
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
+use super::python_probe::LANGCHAIN_IMPORTS;
 
 /// LangChain framework adapter.
 ///
@@ -18,101 +16,26 @@ use super::walk::DetectionRoot;
 /// - Python files importing `from langchain` / `from langchain_core` / `from langgraph`
 pub struct LangChainAdapter;
 
-impl DetectPythonFramework for LangChainAdapter {
-    fn detect_with_python_probe(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool {
-        let Some(directory) = DetectionRoot::open(root, filter) else {
-            return false;
-        };
-        // Check for langgraph.json configuration file
-        if directory.is_file(&root.join("langgraph.json")) {
-            return true;
-        }
-
-        // Check package.json for @langchain dependencies
-        let package_json = root.join("package.json");
-        if let Some(content) = directory.read(&package_json) {
-            if content.contains("@langchain/")
-                || content.contains("\"langchain\"")
-                || content.contains("@langchain/core")
-            {
-                return true;
-            }
-        }
-
-        super::pipeline::detect_python_framework(
-            root,
-            filter,
-            &["langchain", "langgraph"],
-            |trimmed| trimmed.starts_with("langchain") || trimmed.starts_with("langgraph"),
-            LANGCHAIN_IMPORTS,
-            probe,
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::LangChain,
+    default_name: "langchain-project",
+    keep_lang: |lang| {
+        matches!(
+            lang,
+            Language::Python | Language::TypeScript | Language::JavaScript
         )
-    }
-}
+    },
+    extractor: None,
+    detector: DetectorSpec::Python {
+        pyproject_needles: &["langchain", "langgraph"],
+        req_matcher: |trimmed| trimmed.starts_with("langchain") || trimmed.starts_with("langgraph"),
+        import_needles: LANGCHAIN_IMPORTS,
+        extra_marker_files: &["langgraph.json"],
+        package_json_needles: &["@langchain/", "\"langchain\"", "@langchain/core"],
+    },
+};
 
-impl super::Adapter for LangChainAdapter {
-    fn framework(&self) -> Framework {
-        Framework::LangChain
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        self.detect_with_python_probe(root, filter, None)
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::LangChain,
-            "langchain-project",
-            |lang| {
-                matches!(
-                    lang,
-                    Language::Python | Language::TypeScript | Language::JavaScript
-                )
-            },
-            None,
-        )
-    }
-}
-
-impl LangChainAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::LangChain,
-            "langchain-project",
-            |lang| {
-                matches!(
-                    lang,
-                    Language::Python | Language::TypeScript | Language::JavaScript
-                )
-            },
-            None,
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(LangChainAdapter, SPEC);
 
 #[cfg(test)]
 mod tests {

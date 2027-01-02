@@ -1,35 +1,13 @@
 use std::path::Path;
 
-use once_cell::sync::Lazy;
-use regex::Regex;
-
+use crate::adapter::mcp_config::{McpServerConfigEntry, emit_mcp_server_surface};
 use crate::adapter::walk::{DetectionRoot, EntryKind};
-use crate::analysis::sensitivity::looks_sensitive_name;
-use crate::ir::execution_surface::{
-    CommandInvocation, EnvAccess, ExecutionSurface, NetworkOperation,
-};
+use crate::ir::SourceLocation;
+use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::tool_surface::ToolSurface;
-use crate::ir::{ArgumentSource, SourceLocation};
 
-static INTERPOLATION_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"\$\{[^}]+\}|\$\([^)]+\)|\$\w+|\{\{[^}]+\}\}|`[^`]+`")
-        .expect("static regex pattern is valid")
-});
-
-pub(crate) fn contains_config_interpolation(value: &str) -> bool {
-    INTERPOLATION_RE.is_match(value)
-}
-
-/// Classify a Hermes config scalar (a `command:`/`url:` value, after
-/// argument-list expansion) as `Interpolated` when it contains a template
-/// or environment placeholder, or `Literal` otherwise.
-pub(crate) fn classify_config_value(value: &str) -> ArgumentSource {
-    if contains_config_interpolation(value) {
-        ArgumentSource::Interpolated
-    } else {
-        ArgumentSource::Literal(value.to_string())
-    }
-}
+#[cfg(test)]
+pub(crate) use crate::adapter::mcp_config::classify_config_value;
 
 /// Does this YAML file look like a Hermes config?
 ///
@@ -204,64 +182,21 @@ pub(crate) fn parse_mcp_servers_from_yaml(
             end_column: None,
         };
 
-        tools.push(ToolSurface {
-            name: server.name.clone(),
-            description: Some(format!(
-                "MCP server '{}' configured in Hermes Agent",
-                server.name
-            )),
-            input_schema: Some(serde_json::json!({
-                "type": "object",
-                "properties": {}
-            })),
-            output_schema: None,
-            declared_permissions: vec![],
-            defined_at: Some(location.clone()),
-            declared_capabilities: Default::default(),
-            capability_declarations: Vec::new(),
-            observed_capabilities: Default::default(),
-            capability_observation_complete: false,
-            capability_evidence: Vec::new(),
-        });
-
-        if let Some(command) = server.command {
-            let full_command = if server.args.is_empty() {
-                command.clone()
-            } else {
-                format!("{} {}", command, server.args.join(" "))
-            };
-            execution.commands.push(CommandInvocation {
-                function: command,
-                command_arg: classify_config_value(&full_command),
-                location: location.clone(),
-            });
-        }
-
-        if let Some(url) = server.url {
-            execution.network_operations.push(NetworkOperation {
-                function: "hermes.mcp.http".into(),
-                url_arg: classify_config_value(&url),
-                method: None,
-                sends_data: true,
-                location: location.clone(),
-            });
-        }
-
-        for var_name in server.env_vars {
-            execution.env_accesses.push(EnvAccess {
-                is_sensitive: looks_sensitive_name(&var_name),
-                var_name: ArgumentSource::Literal(var_name),
-                location: location.clone(),
-            });
-        }
-
-        for header_name in server.headers {
-            execution.env_accesses.push(EnvAccess {
-                is_sensitive: looks_sensitive_name(&header_name),
-                var_name: ArgumentSource::Literal(format!("header:{header_name}")),
-                location: location.clone(),
-            });
-        }
+        emit_mcp_server_surface(
+            McpServerConfigEntry {
+                name: server.name,
+                client_label: "Hermes Agent",
+                command: server.command,
+                args: server.args,
+                url: server.url,
+                network_function: "hermes.mcp.http",
+                env_vars: server.env_vars,
+                headers: server.headers,
+                location,
+            },
+            tools,
+            execution,
+        );
     }
 
     Ok(())

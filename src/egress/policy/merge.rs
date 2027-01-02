@@ -55,6 +55,22 @@ impl RateLimitPolicy {
         }
     }
 
+    /// Compile validated per-domain rate limits into a canonical-host lookup
+    /// table, keeping the strictest limit when multiple spellings normalize to
+    /// the same host.
+    pub(super) fn compile_per_domain(&self) -> Result<HashMap<String, u32>, ShieldError> {
+        self.validate()?;
+        let mut compiled = HashMap::with_capacity(self.per_domain.len());
+        for (raw_key, &rate) in &self.per_domain {
+            let key = normalize_key(raw_key);
+            compiled
+                .entry(key)
+                .and_modify(|existing| *existing = stricter_rate(*existing, rate))
+                .or_insert(rate);
+        }
+        Ok(compiled)
+    }
+
     /// Get rate limit for a domain (requests per minute).
     ///
     /// Returns the per-domain override if one exists, otherwise the global default.

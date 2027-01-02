@@ -70,10 +70,7 @@ pub(super) fn cmd_suppress(
         return Ok(0);
     }
 
-    let outcome = ScanRequest::new(&workspace)
-        .options(options)
-        .resolved_policy(policy)
-        .run()?;
+    let outcome = run_with_resolved_policy(&workspace, options, policy, &[], &[])?;
     let matches = outcome
         .report
         .finding_fingerprints()
@@ -353,6 +350,8 @@ struct VerifyJsonSuccess<'a> {
     finding_count: usize,
     suppression_count: usize,
     scanned_at: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_binding: Option<&'a agentshield::certify::envelope::PolicyBinding>,
 }
 
 #[derive(Serialize)]
@@ -360,6 +359,41 @@ struct VerifyJsonFailure<'a> {
     schema_version: &'static str,
     verified: bool,
     error: &'a str,
+}
+
+pub(super) fn run_with_resolved_policy(
+    workspace: &Path,
+    options: ScanOptions,
+    policy: agentshield::config::trust::ResolvedPolicy,
+    include: &[String],
+    exclude: &[String],
+) -> Result<agentshield::ScanOutcome, agentshield::error::ShieldError> {
+    ScanRequest::new(workspace)
+        .options(options)
+        .resolved_policy(policy)
+        .path_filters(include, exclude)
+        .run()
+}
+
+pub(super) fn run_resolved_scan(
+    workspace: &Path,
+    options: ScanOptions,
+    include: &[String],
+    exclude: &[String],
+    emit_notice: bool,
+) -> Result<
+    (
+        agentshield::ScanOutcome,
+        agentshield::config::trust::ResolvedPolicy,
+    ),
+    agentshield::error::ShieldError,
+> {
+    let policy = agentshield::resolve_scan_policy(workspace, &options)?;
+    if emit_notice && let Some(notice) = policy.ignored_notice() {
+        eprintln!("{notice}");
+    }
+    let outcome = run_with_resolved_policy(workspace, options, policy.clone(), include, exclude)?;
+    Ok((outcome, policy))
 }
 
 fn scan_for_attestation(
@@ -373,6 +407,7 @@ fn scan_for_attestation(
     (
         agentshield::ScanReport,
         Vec<agentshield::rules::policy::Suppression>,
+        agentshield::certify::envelope::PolicyBinding,
     ),
     agentshield::error::ShieldError,
 > {
@@ -385,17 +420,15 @@ fn scan_for_attestation(
         trust_target_config,
     };
 
-    // Resolve once so the attested suppressions come from exactly the policy
-    // the scan applied, never from an untrusted target's own config.
-    let policy = agentshield::resolve_scan_policy(path, &options)?;
-    if let Some(notice) = policy.ignored_notice() {
-        eprintln!("{notice}");
-    }
+    // Resolve once so the attested suppressions and policy binding come from
+    // exactly the policy the scan applied, never from an untrusted target's own config.
+    let (outcome, policy) = run_resolved_scan(path, options, &[], &[], true)?;
     let suppressions = policy.config.policy.suppressions.clone();
-    let outcome = ScanRequest::new(path)
-        .options(options)
-        .resolved_policy(policy)
-        .run()?;
+    let policy_binding = agentshield::certify::envelope::PolicyBinding::from_scan(
+        &policy,
+        ignore_tests,
+        outcome.rule_metadata(),
+    );
     let (report, coverage) = outcome.into_parts();
     let mut gaps = coverage.gaps();
     if let Some(first) = gaps.next() {
@@ -407,7 +440,7 @@ fn scan_for_attestation(
         )));
     }
 
-    Ok((report, suppressions))
+    Ok((report, suppressions, policy_binding))
 }
 
 pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::ShieldError> {
@@ -423,7 +456,7 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
         trust_target_config,
     } = args;
 
-    let (report, suppressions) = scan_for_attestation(
+    let (report, suppressions, policy_binding) = scan_for_attestation(
         &path,
         config,
         rules_dir,
@@ -441,7 +474,7 @@ pub(super) fn cmd_certify(args: CertifyArgs) -> Result<i32, agentshield::error::
         None,
     );
 
-    let mut envelope = DsseEnvelope::new(&payload)?;
+    let mut envelope = DsseEnvelope::new_with_policy_binding(&payload, &policy_binding)?;
 
     if let Some(key_path) = sign_key {
         let key_bytes = read_and_parse_signing_key(&key_path)?;
@@ -545,6 +578,9 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
     let payload = envelope
         .decode_payload()
         .map_err(|e| VerificationError::Failed(format!("Invalid attestation payload: {e}")))?;
+    let attested_policy_binding = envelope.decode_policy_binding().map_err(|e| {
+        VerificationError::Failed(format!("Invalid attestation policy_binding: {e}"))
+    })?;
 
     if payload.attestation_type != STATEMENT_TYPE {
         return Err(VerificationError::Failed(format!(
@@ -592,7 +628,7 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
             ));
         }
 
-        let (report, _) = scan_for_attestation(
+        let (report, _, actual_policy_binding) = scan_for_attestation(
             source_dir,
             config,
             rules_dir,
@@ -607,6 +643,14 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
         if !attested_digest.eq_ignore_ascii_case(&actual_digest) {
             return Err(VerificationError::Failed(format!(
                 "Source manifest digest mismatch: attested {attested_digest}, actual {actual_digest}"
+            )));
+        }
+        if let Some(ref attested_binding) = attested_policy_binding
+            && attested_binding != &actual_policy_binding
+        {
+            return Err(VerificationError::Failed(format!(
+                "Policy binding mismatch: attested sha256:{}, actual sha256:{}",
+                attested_binding.policy_sha256, actual_policy_binding.policy_sha256
             )));
         }
     }
@@ -637,6 +681,7 @@ fn verify_attestation(args: VerifyArgs) -> Result<i32, agentshield::error::Verif
             finding_count: payload.predicate.findings.len(),
             suppression_count: payload.predicate.suppressions.len(),
             scanned_at: &payload.predicate.scanned_at,
+            policy_binding: attested_policy_binding.as_ref(),
         };
         let rendered = serde_json::to_string_pretty(&report).map_err(ShieldError::from)?;
         println!("{rendered}");

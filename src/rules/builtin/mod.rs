@@ -91,3 +91,18 @@ pub(crate) fn all_context_detectors() -> Vec<Box<dyn ContextDetector>> {
         composite_toxic_flow::ArbitraryReadExfiltrationDetector,
     )]
 }
+
+/// Shared single-pass `RegexSet` scanner for line-level Python/TypeScript rules.
+pub(super) fn single_pass_py_ts_scanner() -> &'static source_scan::SinglePassPyTsScanner {
+    source_scan::single_pass_scanner(|| {
+        vec![
+            system_prompt_tampering::line_rule(),
+            insecure_bind::line_rule(),
+            insecure_temp_file::line_rule(),
+            insecure_prompt_concat::line_rule(),
+            dynamic_tool_registration::line_rule(),
+            cross_session_state_bleed::line_rule(),
+            insecure_subagent_delegation::line_rule(),
+        ]
+    })
+}

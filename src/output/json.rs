@@ -8,7 +8,9 @@ use crate::coverage::{
 };
 use crate::error::Result;
 use crate::rules::policy::PolicyVerdict;
-use crate::rules::{Finding, OwaspMcp, RuleMetadata, Severity};
+use crate::rules::{Finding, OwaspMcp, RuleMetadata};
+
+use super::model::{ReportModel, SeverityBreakdown};
 
 /// A finding entry with an attached fingerprint, OWASP MCP mapping, and autofix metadata for JSON output.
 #[derive(Serialize)]
@@ -34,24 +36,20 @@ pub struct JsonSummary {
 
 impl JsonSummary {
     pub fn from_findings(findings: &[Finding]) -> Self {
-        let mut summary = Self {
-            total: findings.len(),
-            critical: 0,
-            high: 0,
-            medium: 0,
-            low: 0,
-            info: 0,
-        };
-        for f in findings {
-            match f.severity {
-                Severity::Critical => summary.critical += 1,
-                Severity::High => summary.high += 1,
-                Severity::Medium => summary.medium += 1,
-                Severity::Low => summary.low += 1,
-                Severity::Info => summary.info += 1,
-            }
+        Self::from(SeverityBreakdown::from_findings(findings))
+    }
+}
+
+impl From<SeverityBreakdown> for JsonSummary {
+    fn from(counts: SeverityBreakdown) -> Self {
+        Self {
+            total: counts.total,
+            critical: counts.critical,
+            high: counts.high,
+            medium: counts.medium,
+            low: counts.low,
+            info: counts.info,
         }
-        summary
     }
 }
 
@@ -175,24 +173,26 @@ pub(crate) fn render_fingerprinted(
     } else {
         rule_metadata
     };
-    let findings_with_fp: Vec<FindingWithFingerprint<'_>> = findings
+    let model = ReportModel::build(
+        findings,
+        fingerprints,
+        Some(verdict),
+        target_name,
+        scan_root,
+        metadata,
+    );
+    let findings_with_fp: Vec<FindingWithFingerprint<'_>> = model
+        .entries
         .iter()
-        .zip(fingerprints)
-        .map(|(f, fp)| {
-            let owasp_mcp = metadata
-                .iter()
-                .find(|m| m.id == f.rule_id)
-                .and_then(|m| m.owasp_mcp);
-            FindingWithFingerprint {
-                finding: f,
-                fingerprint: fp.clone(),
-                owasp_mcp,
-                autofixable: f.is_autofixable(),
-            }
+        .map(|entry| FindingWithFingerprint {
+            finding: entry.finding,
+            fingerprint: entry.fingerprint.to_string(),
+            owasp_mcp: entry.owasp_mcp,
+            autofixable: entry.autofixable,
         })
         .collect();
 
-    let summary = JsonSummary::from_findings(findings);
+    let summary = JsonSummary::from(model.summary);
 
     let report = JsonReport {
         schema_version: "1.0.0",
@@ -213,7 +213,7 @@ pub(crate) fn render_fingerprinted(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{AttackCategory, Confidence};
+    use crate::rules::{AttackCategory, Confidence, Severity};
     use std::path::PathBuf;
 
     #[test]

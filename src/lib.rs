@@ -557,7 +557,6 @@ fn execute_scan(request: &ScanRequest<'_>, policy: ResolvedPolicy) -> Result<Sca
             tracing::warn!(dir = %dir.display(), error = %err, "Failed to load custom rules");
         }
     }
-    let mut all_findings: Vec<Finding> = Vec::new();
 
     let target_name = if let Some(first) = bundles.first() {
         first.target.name.clone()
@@ -579,6 +578,8 @@ fn execute_scan(request: &ScanRequest<'_>, policy: ResolvedPolicy) -> Result<Sca
         .map(|lockfile| lockfile.path.as_path())
         .collect::<std::collections::BTreeSet<_>>()
         .len();
+    let mut all_findings = Vec::new();
+    let mut all_shadowed = Vec::new();
     let mut targets = Vec::with_capacity(bundles.len());
     for bundle in bundles {
         let input = crate::analysis::DetectionInput {
@@ -589,7 +590,9 @@ fn execute_scan(request: &ScanRequest<'_>, policy: ResolvedPolicy) -> Result<Sca
             }),
             interprocedural_enriched: bundle.interprocedural_enriched,
         };
-        all_findings.extend(engine.run_with_context(&input));
+        let partitioned = engine.run_with_context_partitioned(&input);
+        all_findings.extend(partitioned.visible);
+        all_shadowed.extend(partitioned.shadowed);
         targets.push(bundle.target);
     }
     coverage.load_work.retained_source_bytes = targets
@@ -601,9 +604,34 @@ fn execute_scan(request: &ScanRequest<'_>, policy: ResolvedPolicy) -> Result<Sca
     // Canonicalize for stable fingerprints; fall back to the raw path on error.
     let scan_root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
 
-    // Fingerprint the complete set before filtering so occurrence indexes do
-    // not depend on which siblings are suppressed.
-    let all_fingerprints = rules::fingerprint::compute_fingerprints(&all_findings, &scan_root);
+    // Compute scheme-v2 fingerprints strictly over `visible` findings so
+    // `identical_ordinal` matches v1.2.4..v1.3.2 golden vectors exactly.
+    let mut all_fingerprints = rules::fingerprint::compute_fingerprints(&all_findings, &scan_root);
+
+    // Promote `shadowed -> visible` ONLY when the dominant rule is explicitly
+    // listed in `config.policy.ignore_rules` (never on fingerprint suppression
+    // or baseline filtering). Extend ordinals after `all_findings` so existing
+    // visible fingerprints never drift.
+    let promoted: Vec<Finding> = all_shadowed
+        .into_iter()
+        .filter(|shadowed| {
+            config.policy.ignore_rules.contains(shadowed.dominant_rule)
+                && !config
+                    .policy
+                    .ignore_rules
+                    .contains(&shadowed.finding.rule_id)
+        })
+        .map(|shadowed| shadowed.finding)
+        .collect();
+    if !promoted.is_empty() {
+        let promoted_fingerprints = rules::fingerprint::compute_fingerprints_extending(
+            &all_findings,
+            &promoted,
+            &scan_root,
+        );
+        all_findings.extend(promoted);
+        all_fingerprints.extend(promoted_fingerprints);
+    }
 
     // Apply policy (ignore rules, overrides, suppressions) once, then optional baseline.
     let (mut effective_findings, mut fingerprints) =

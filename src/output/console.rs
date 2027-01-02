@@ -4,6 +4,8 @@ use std::path::Path;
 use crate::rules::policy::PolicyVerdict;
 use crate::rules::{AttackCategory, Finding, Severity};
 
+use super::model::{ReportFinding, ReportModel};
+
 // ANSI color codes
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
@@ -44,19 +46,28 @@ pub(crate) fn render_fingerprinted(
         return output;
     }
 
+    let model = ReportModel::build(
+        findings,
+        fingerprints,
+        Some(verdict),
+        "",
+        Path::new(""),
+        &[],
+    );
+
     // Sort by severity (critical first), then by file path
-    let mut sorted: Vec<(&Finding, &String)> = findings.iter().zip(fingerprints).collect();
-    sorted.sort_by(|(a, _), (b, _)| {
-        b.severity.cmp(&a.severity).then_with(|| {
-            let a_file = a.location.as_ref().map(|l| &l.file);
-            let b_file = b.location.as_ref().map(|l| &l.file);
+    let mut sorted: Vec<&ReportFinding<'_>> = model.entries.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.finding.severity.cmp(&a.finding.severity).then_with(|| {
+            let a_file = a.finding.location.as_ref().map(|l| &l.file);
+            let b_file = b.finding.location.as_ref().map(|l| &l.file);
             a_file.cmp(&b_file)
         })
     });
 
     output.push_str(&format!(
         "\n  {bold}{} finding(s) detected:{reset}\n\n",
-        findings.len(),
+        model.summary.total,
         bold = if use_color { BOLD } else { "" },
         reset = if use_color { RESET } else { "" },
     ));
@@ -69,7 +80,9 @@ pub(crate) fn render_fingerprinted(
         grouped_count(findings, true)
     ));
 
-    for &(finding, fp) in &sorted {
+    for entry in &sorted {
+        let finding = entry.finding;
+        let fp = entry.fingerprint;
         let severity_tag = if use_color {
             match finding.severity {
                 Severity::Critical => format!("{RED}{BOLD}[CRITICAL]{RESET}"),

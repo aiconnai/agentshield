@@ -4,8 +4,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::pipeline::DetectPythonFramework;
-use super::python_probe::{CREWAI_IMPORTS, PythonImportProbe};
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
+use super::python_probe::CREWAI_IMPORTS;
 
 /// CrewAI framework adapter.
 ///
@@ -15,80 +15,29 @@ use super::python_probe::{CREWAI_IMPORTS, PythonImportProbe};
 /// - Python files importing `from crewai` or `from crewai_tools`
 pub struct CrewAiAdapter;
 
-impl DetectPythonFramework for CrewAiAdapter {
-    fn detect_with_python_probe(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool {
-        super::pipeline::detect_python_framework(
-            root,
-            filter,
-            &["crewai"],
-            |trimmed| {
-                trimmed == "crewai"
-                    || trimmed.starts_with("crewai==")
-                    || trimmed.starts_with("crewai>=")
-                    || trimmed.starts_with("crewai[")
-                    || trimmed == "crewai-tools"
-                    || trimmed.starts_with("crewai-tools==")
-                    || trimmed.starts_with("crewai-tools>=")
-            },
-            CREWAI_IMPORTS,
-            probe,
-        )
-    }
-}
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::CrewAi,
+    default_name: "crewai-project",
+    keep_lang: |lang| matches!(lang, Language::Python),
+    extractor: None,
+    detector: DetectorSpec::Python {
+        pyproject_needles: &["crewai"],
+        req_matcher: |trimmed| {
+            trimmed == "crewai"
+                || trimmed.starts_with("crewai==")
+                || trimmed.starts_with("crewai>=")
+                || trimmed.starts_with("crewai[")
+                || trimmed == "crewai-tools"
+                || trimmed.starts_with("crewai-tools==")
+                || trimmed.starts_with("crewai-tools>=")
+        },
+        import_needles: CREWAI_IMPORTS,
+        extra_marker_files: &[],
+        package_json_needles: &[],
+    },
+};
 
-impl super::Adapter for CrewAiAdapter {
-    fn framework(&self) -> Framework {
-        Framework::CrewAi
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        self.detect_with_python_probe(root, filter, None)
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::CrewAi,
-            "crewai-project",
-            |lang| matches!(lang, Language::Python),
-            None,
-        )
-    }
-}
-
-impl CrewAiAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::CrewAi,
-            "crewai-project",
-            |lang| matches!(lang, Language::Python),
-            None,
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(CrewAiAdapter, SPEC);
 
 #[cfg(test)]
 mod tests {

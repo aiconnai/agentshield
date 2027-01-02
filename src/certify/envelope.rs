@@ -17,13 +17,16 @@
 //!   them as [`DsseVerification::VerifiedLegacy`]; the legacy encoding is
 //!   never accepted for a v2 predicate.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use crate::config::trust::ResolvedPolicy;
 use crate::ir::ScanTarget;
+use crate::rules::RuleMetadata;
 use crate::rules::finding::Finding;
 use crate::rules::policy::Suppression;
 
@@ -145,6 +148,151 @@ pub struct ProvenanceSummary {
     pub license: Option<String>,
 }
 
+/// Cryptographically signed binding of the effective scan policy and rule set
+/// that produced an attestation.
+///
+/// Carried as the additive optional `predicate.policy_binding` JSON field on
+/// DSSE v2 envelopes created via [`DsseEnvelope::new_with_policy_binding`] and
+/// read back via [`DsseEnvelope::decode_policy_binding`], preserving full Rust
+/// SemVer compatibility on [`ScanAttestation`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PolicyBinding {
+    /// Canonical SHA-256 hex digest of all effective policy parameters
+    /// (`fail_on`, `ignore_rules`, `overrides`, `suppressions`, `include_paths`,
+    /// `exclude_paths`, `ignore_tests`, and active/custom rule set).
+    pub policy_sha256: String,
+    /// Effective `fail_on` severity threshold.
+    pub fail_on: String,
+    /// Sorted rule IDs ignored via `[policy].ignore_rules`.
+    #[serde(default)]
+    pub ignore_rules: Vec<String>,
+    /// Effective scan include globs.
+    #[serde(default)]
+    pub include_paths: Vec<String>,
+    /// Effective scan exclude globs.
+    #[serde(default)]
+    pub exclude_paths: Vec<String>,
+    /// Whether test files and directories were excluded.
+    pub ignore_tests: bool,
+    /// Total active scanner rule count (built-in + custom).
+    pub active_rule_count: usize,
+    /// Number of custom rules loaded for the scan.
+    pub custom_rule_count: usize,
+}
+
+impl PolicyBinding {
+    /// Compute a canonical, workspace-path-independent [`PolicyBinding`] from
+    /// the resolved policy, effective `ignore_tests` flag, and active rule
+    /// metadata of a scan.
+    pub fn from_scan(
+        policy: &ResolvedPolicy,
+        ignore_tests: bool,
+        rule_metadata: &[RuleMetadata],
+    ) -> Self {
+        let effective_ignore_tests = ignore_tests || policy.config.scan.ignore_tests;
+        let fail_on = policy.config.policy.fail_on.to_string();
+
+        let mut ignore_rules: Vec<String> =
+            policy.config.policy.ignore_rules.iter().cloned().collect();
+        ignore_rules.sort();
+
+        let mut overrides: Vec<(&str, String)> = policy
+            .config
+            .policy
+            .overrides
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.to_string()))
+            .collect();
+        overrides.sort();
+
+        let mut suppressions: Vec<(&str, &str, &str)> = policy
+            .config
+            .policy
+            .suppressions
+            .iter()
+            .map(|s| {
+                (
+                    s.fingerprint.as_str(),
+                    s.reason.as_str(),
+                    s.expires.as_deref().unwrap_or(""),
+                )
+            })
+            .collect();
+        suppressions.sort();
+
+        let include_paths = policy.config.scan.include.clone();
+        let exclude_paths = policy.config.scan.exclude.clone();
+
+        let builtin_ids: BTreeSet<&str> = crate::rules::builtin_scanner_rules()
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        let mut custom_rules: Vec<(&str, String)> = rule_metadata
+            .iter()
+            .filter(|m| !builtin_ids.contains(m.id.as_str()))
+            .map(|m| (m.id.as_str(), m.default_severity.to_string()))
+            .collect();
+        custom_rules.sort();
+
+        let active_rule_count = rule_metadata.len();
+        let custom_rule_count = custom_rules.len();
+
+        let mut hasher = Sha256::new();
+        let hash_field = |h: &mut Sha256, label: &str, value: &str| {
+            h.update((label.len() as u64).to_be_bytes());
+            h.update(label.as_bytes());
+            h.update((value.len() as u64).to_be_bytes());
+            h.update(value.as_bytes());
+        };
+        hash_field(&mut hasher, "scheme", "agentshield-policy-binding-v1");
+        hash_field(&mut hasher, "fail_on", &fail_on);
+        hash_field(
+            &mut hasher,
+            "ignore_tests",
+            if effective_ignore_tests { "1" } else { "0" },
+        );
+        hash_field(
+            &mut hasher,
+            "active_rule_count",
+            &active_rule_count.to_string(),
+        );
+        for rule in &ignore_rules {
+            hash_field(&mut hasher, "ignore_rule", rule);
+        }
+        for (rule, sev) in &overrides {
+            hash_field(&mut hasher, "override_rule", rule);
+            hash_field(&mut hasher, "override_sev", sev);
+        }
+        for (fp, reason, expires) in &suppressions {
+            hash_field(&mut hasher, "suppression_fp", fp);
+            hash_field(&mut hasher, "suppression_reason", reason);
+            hash_field(&mut hasher, "suppression_expires", expires);
+        }
+        for pattern in &include_paths {
+            hash_field(&mut hasher, "include_path", pattern);
+        }
+        for pattern in &exclude_paths {
+            hash_field(&mut hasher, "exclude_path", pattern);
+        }
+        for (id, sev) in &custom_rules {
+            hash_field(&mut hasher, "custom_rule_id", id);
+            hash_field(&mut hasher, "custom_rule_sev", sev);
+        }
+
+        Self {
+            policy_sha256: hex::encode(hasher.finalize()),
+            fail_on,
+            ignore_rules,
+            include_paths,
+            exclude_paths,
+            ignore_tests: effective_ignore_tests,
+            active_rule_count,
+            custom_rule_count,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // DSSE PAE (Pre-Authentication Encoding)
 // ---------------------------------------------------------------------------
@@ -263,6 +411,39 @@ impl DsseEnvelope {
     /// Create an unsigned envelope from an attestation payload.
     pub fn new(payload: &AttestationPayload) -> Result<Self, crate::error::ShieldError> {
         let payload_json = serde_json::to_string(payload)?;
+        let payload_b64 = BASE64.encode(payload_json.as_bytes());
+
+        Ok(Self {
+            payload_type: PAYLOAD_TYPE.to_string(),
+            payload: payload_b64,
+            signatures: vec![],
+        })
+    }
+
+    /// Create an unsigned envelope from an attestation payload with an additive
+    /// signed `predicate.policy_binding` object.
+    ///
+    /// Legacy callers calling [`DsseEnvelope::decode_payload`] continue to
+    /// deserialize [`AttestationPayload`] cleanly, while policy-aware verifiers
+    /// extract the signed binding with [`DsseEnvelope::decode_policy_binding`].
+    pub fn new_with_policy_binding(
+        payload: &AttestationPayload,
+        policy_binding: &PolicyBinding,
+    ) -> Result<Self, crate::error::ShieldError> {
+        let mut value = serde_json::to_value(payload)?;
+        let predicate = value
+            .get_mut("predicate")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or_else(|| {
+                crate::error::ShieldError::Internal(
+                    "Attestation payload predicate must serialize as a JSON object".into(),
+                )
+            })?;
+        predicate.insert(
+            "policy_binding".to_string(),
+            serde_json::to_value(policy_binding)?,
+        );
+        let payload_json = serde_json::to_string(&value)?;
         let payload_b64 = BASE64.encode(payload_json.as_bytes());
 
         Ok(Self {
@@ -467,6 +648,26 @@ impl DsseEnvelope {
         let payload_bytes = self.payload_bytes()?;
         let payload: AttestationPayload = serde_json::from_slice(&payload_bytes)?;
         Ok(payload)
+    }
+
+    /// Decode the optional `predicate.policy_binding` field from the envelope.
+    ///
+    /// Returns `Ok(None)` for older v2/v1 envelopes that did not carry a policy
+    /// binding, and `Err` if a present `policy_binding` is malformed.
+    pub fn decode_policy_binding(
+        &self,
+    ) -> Result<Option<PolicyBinding>, crate::error::ShieldError> {
+        let payload_bytes = self.payload_bytes()?;
+        let value: serde_json::Value = serde_json::from_slice(&payload_bytes)?;
+        let Some(binding) = value
+            .get("predicate")
+            .and_then(|predicate| predicate.get("policy_binding"))
+            .filter(|binding| !binding.is_null())
+        else {
+            return Ok(None);
+        };
+        let parsed: PolicyBinding = serde_json::from_value(binding.clone())?;
+        Ok(Some(parsed))
     }
 }
 
@@ -1167,5 +1368,53 @@ mod tests {
         content.push_str("\n# changed\n");
         std::fs::write(&server, content).expect("write");
         assert_ne!(original, subject_digest_of(&first), "content is hashed");
+    }
+
+    #[test]
+    fn policy_binding_roundtrips_is_signed_and_preserves_legacy_v2_compatibility() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let payload = build_attestation(dir.path(), &[], &[], &[], None);
+
+        // Older v2 envelope without policy_binding decodes cleanly to Ok(None).
+        let legacy_v2 = DsseEnvelope::new(&payload).expect("v2 envelope");
+        assert_eq!(legacy_v2.decode_policy_binding().expect("decode"), None);
+
+        let rules = crate::rules::builtin_scanner_rules();
+        let policy_default = ResolvedPolicy::resolve(
+            dir.path(),
+            crate::config::trust::PolicySources {
+                explicit_config: None,
+                explicit_rules_dir: None,
+                trust_target_config: false,
+            },
+        )
+        .expect("resolve default policy");
+        let binding_a = PolicyBinding::from_scan(&policy_default, false, rules);
+        let binding_b = PolicyBinding::from_scan(&policy_default, true, rules);
+        assert_eq!(binding_a.policy_sha256.len(), 64);
+        assert_ne!(
+            binding_a.policy_sha256, binding_b.policy_sha256,
+            "ignore_tests must change policy_sha256"
+        );
+
+        let mut env =
+            DsseEnvelope::new_with_policy_binding(&payload, &binding_a).expect("envelope");
+        let key = [42u8; 32];
+        let pub_key = ed25519_dalek::SigningKey::from_bytes(&key)
+            .verifying_key()
+            .to_bytes();
+        env.sign(&key).expect("sign");
+
+        assert_eq!(
+            env.verify_with_keys_detailed(&[pub_key]).expect("verify"),
+            DsseVerification::Verified
+        );
+        // Existing AttestationPayload struct still decodes cleanly.
+        let decoded_payload = env.decode_payload().expect("decode payload");
+        assert_eq!(decoded_payload.predicate_type, PREDICATE_TYPE);
+        assert_eq!(
+            env.decode_policy_binding().expect("decode policy binding"),
+            Some(binding_a)
+        );
     }
 }

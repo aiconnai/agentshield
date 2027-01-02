@@ -47,39 +47,8 @@ impl super::Adapter for GptActionsAdapter {
     }
 
     fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        let Some(directory) = DetectionRoot::open(root, filter) else {
-            return false;
-        };
-        // Legacy plugin manifest at root or .well-known/
-        if has_plugin_manifest(&directory) {
-            return true;
-        }
-
-        // OpenAPI / Swagger specs: any recognized in-scope manifest filename at
-        // root is an OpenAPI candidate so structurally invalid specs (including
-        // `null` or malformed JSON/YAML) are always loaded and reported as
-        // coverage gaps.
-        for filename in OPENAPI_FILENAMES {
-            let path = root.join(filename);
-            if filter.allows_path(root, &path) && directory.is_file(&path) {
-                return true;
-            }
-        }
-
-        // OpenAI tools/functions definitions
-        for filename in OPENAI_TOOL_FILENAMES {
-            let path = root.join(filename);
-            if let Some(content) = directory.read(&path) {
-                if content.contains("\"function\"")
-                    || content.contains("\"parameters\"")
-                    || content.contains("parameters:")
-                {
-                    return true;
-                }
-            }
-        }
-
-        false
+        DetectionRoot::open(root, filter)
+            .is_some_and(|directory| self.detect_in(&directory, filter))
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -106,6 +75,33 @@ impl super::Adapter for GptActionsAdapter {
 }
 
 impl GptActionsAdapter {
+    pub(super) fn detect_in(&self, directory: &DetectionRoot<'_>, filter: &ScanPathFilter) -> bool {
+        let root = directory.path();
+        if has_plugin_manifest(directory) {
+            return true;
+        }
+
+        for filename in OPENAPI_FILENAMES {
+            let path = root.join(filename);
+            if filter.allows_path(root, &path) && directory.is_file(&path) {
+                return true;
+            }
+        }
+
+        for filename in OPENAI_TOOL_FILENAMES {
+            let path = root.join(filename);
+            if let Some(content) = directory.read(&path)
+                && (content.contains("\"function\"")
+                    || content.contains("\"parameters\"")
+                    || content.contains("parameters:"))
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+
     pub(super) fn load_with_workspace(
         &self,
         root: &Path,

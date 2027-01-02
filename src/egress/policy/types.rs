@@ -1,12 +1,42 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::error::ShieldError;
 use crate::ir::ScanTarget;
 
-use super::domain::DomainPolicy;
+use super::domain::{CompiledDomainPolicy, DomainPolicy};
 use super::merge::{self, AuditPolicy, RateLimitPolicy};
 use super::network::NetworkPolicy;
+
+/// Pre-compiled, validated egress policy for O(1) rate-limit lookups and
+/// zero-reparse domain matching on the proxy request hot path.
+#[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "runtime"), allow(dead_code))]
+pub(crate) struct CompiledPolicy {
+    domains: CompiledDomainPolicy,
+    networks: NetworkPolicy,
+    default_rate_limit: u32,
+    per_domain_limits: HashMap<String, u32>,
+}
+
+#[cfg_attr(not(feature = "runtime"), allow(dead_code))]
+impl CompiledPolicy {
+    pub(crate) fn is_ip_blocked(&self, ip: &str) -> bool {
+        self.networks.is_ip_blocked(ip)
+    }
+
+    pub(crate) fn is_canonical_domain_allowed(&self, canonical_host: &str) -> bool {
+        self.domains.is_canonical_host_allowed(canonical_host)
+    }
+
+    pub(crate) fn rate_limit_for_canonical(&self, canonical_host: &str) -> u32 {
+        self.per_domain_limits
+            .get(canonical_host)
+            .copied()
+            .unwrap_or(self.default_rate_limit)
+    }
+}
 
 pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -51,8 +81,20 @@ impl EgressPolicy {
     /// internationalized name is refused up front instead of matching more
     /// than it says. Call it yourself on policies built in code.
     pub fn validate(&self) -> Result<(), ShieldError> {
-        self.domains.validate()?;
-        self.rate_limits.validate()
+        self.compile().map(|_| ())
+    }
+
+    /// Validate and compile domain patterns and per-domain rate-limit keys once
+    /// for repeated evaluation on the proxy request path.
+    pub(crate) fn compile(&self) -> Result<CompiledPolicy, ShieldError> {
+        let domains = self.domains.compile()?;
+        let per_domain_limits = self.rate_limits.compile_per_domain()?;
+        Ok(CompiledPolicy {
+            domains,
+            networks: self.networks.clone(),
+            default_rate_limit: self.rate_limits.max_requests_per_minute,
+            per_domain_limits,
+        })
     }
 
     /// Save an egress policy to a TOML file atomically.

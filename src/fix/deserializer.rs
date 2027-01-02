@@ -12,16 +12,7 @@ use super::{AppliedFix, FixOutput, replace_source_line, source_line};
 static LOADER_ARG_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"Loader=[A-Za-z0-9_.]+").expect("valid regex"));
 
-pub(super) fn replacement_for(description: &str) -> Option<(&'static str, &'static str)> {
-    Some(match description {
-        "yaml.load without SafeLoader" => ("yaml.load", "yaml.safe_load"),
-        "Unsafe deserializer 'pickle.loads' found in source"
-        | "Unsafe deserializer 'pickle.loads' found in dynamic execution" => {
-            ("pickle.loads", "json.loads")
-        }
-        _ => return None,
-    })
-}
+pub(super) use super::support::deserializer_replacement_for as replacement_for;
 
 pub(super) fn fix_selected(
     content: &str,

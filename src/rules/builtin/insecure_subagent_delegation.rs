@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{SourceLang, regex_match_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, SourceLang, regex_match_location, scan_py_ts_line_rule};
 
 /// SHIELD-031: Insecure Inter-Agent Delegation / Unauthenticated Subagent Spawn
 ///
@@ -58,6 +58,50 @@ static TS_INSECURE_DELEGATION_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("valid TypeScript insecure delegation regex")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-031",
+        py_regex: &PY_INSECURE_DELEGATION_RE,
+        ts_regex: &TS_INSECURE_DELEGATION_RE,
+        build_finding: |source, lang, line_idx, line, mat| {
+            let pattern_name = match lang {
+                SourceLang::Python => "Python Unauthenticated / Unrestricted Subagent Spawn",
+                SourceLang::TypeScriptOrJs => {
+                    "TypeScript Unauthenticated / Unrestricted Subagent Spawn"
+                }
+            };
+            let loc = regex_match_location(source, line_idx, &mat);
+
+            Some(Finding {
+                rule_id: "SHIELD-031".into(),
+                rule_name:
+                    "Insecure Inter-Agent Delegation / Unauthenticated Subagent Spawn".into(),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::CodeInjection,
+                message: format!(
+                    "Unauthenticated or unconstrained subagent delegation pattern detected in '{}': \"{}\" ({})",
+                    source.path.display(),
+                    mat.as_str(),
+                    pattern_name
+                ),
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: format!("Matched {} in {}", pattern_name, source.path.display()),
+                    location: Some(loc),
+                    snippet: Some(line.to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(
+                    "Require explicit authentication envelopes or permission tokens for subagents, enforce strictly bounded read-only tool sets, and disallow passing untrusted user input directly as subagent system prompts."
+                        .into(),
+                ),
+                cwe_id: Some("CWE-287".into()),
+            })
+        },
+    }
+}
+
 impl Detector for InsecureSubagentDelegationDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -72,51 +116,7 @@ impl Detector for InsecureSubagentDelegationDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_INSECURE_DELEGATION_RE,
-            &TS_INSECURE_DELEGATION_RE,
-            |source, lang, line_idx, line, mat| {
-                let pattern_name = match lang {
-                    SourceLang::Python => "Python Unauthenticated / Unrestricted Subagent Spawn",
-                    SourceLang::TypeScriptOrJs => {
-                        "TypeScript Unauthenticated / Unrestricted Subagent Spawn"
-                    }
-                };
-                let loc = regex_match_location(source, line_idx, &mat);
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-031".into(),
-                    rule_name:
-                        "Insecure Inter-Agent Delegation / Unauthenticated Subagent Spawn".into(),
-                    severity: Severity::High,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::CodeInjection,
-                    message: format!(
-                        "Unauthenticated or unconstrained subagent delegation pattern detected in '{}': \"{}\" ({})",
-                        source.path.display(),
-                        mat.as_str(),
-                        pattern_name
-                    ),
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: format!("Matched {} in {}", pattern_name, source.path.display()),
-                        location: Some(loc),
-                        snippet: Some(line.to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(
-                        "Require explicit authentication envelopes or permission tokens for subagents, enforce strictly bounded read-only tool sets, and disallow passing untrusted user input directly as subagent system prompts."
-                            .into(),
-                    ),
-                    cwe_id: Some("CWE-287".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

@@ -1,21 +1,26 @@
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::config::ScanPathFilter;
 
 use super::walk::{CheckedDir, DetectionRoot, lexical_absolute};
 
 pub(super) struct McpProject {
-    pub(super) scan: CheckedDir,
-    pub(super) ancestor_metadata: Option<CheckedDir>,
+    pub(super) scan: Arc<CheckedDir>,
+    pub(super) ancestor_metadata: Option<Arc<CheckedDir>>,
 }
 
 impl McpProject {
     pub(super) fn detect(root: &Path, filter: &ScanPathFilter) -> Option<Self> {
         let scan = DetectionRoot::open(root, filter)?;
-        let (matched, ancestor_metadata) = find_metadata(&scan);
+        Self::detect_in(&scan)
+    }
+
+    pub(super) fn detect_in(scan: &DetectionRoot<'_>) -> Option<Self> {
+        let (matched, ancestor_metadata) = find_metadata(scan);
         matched.then_some(Self {
-            scan: scan.checked,
+            scan: Arc::clone(&scan.checked),
             ancestor_metadata,
         })
     }
@@ -30,7 +35,7 @@ impl McpProject {
     }
 }
 
-fn find_metadata(scan: &DetectionRoot<'_>) -> (bool, Option<CheckedDir>) {
+fn find_metadata(scan: &DetectionRoot<'_>) -> (bool, Option<Arc<CheckedDir>>) {
     if has_mcp_metadata(scan) {
         return (true, None);
     }
@@ -39,7 +44,7 @@ fn find_metadata(scan: &DetectionRoot<'_>) -> (bool, Option<CheckedDir>) {
     (sdk || ancestor_metadata.is_some(), ancestor_metadata)
 }
 
-fn ancestor_metadata_root(scan: &DetectionRoot<'_>) -> Option<CheckedDir> {
+fn ancestor_metadata_root(scan: &DetectionRoot<'_>) -> Option<Arc<CheckedDir>> {
     if has_git_boundary(&scan.checked) {
         return None;
     }

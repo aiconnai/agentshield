@@ -760,3 +760,106 @@ fn verify_inline_hex_key_is_never_shadowed_by_cwd_file() {
         .expect("run verify with explicit relative file path");
     assert_eq!(explicit.status.code(), Some(0));
 }
+
+#[test]
+fn verify_source_enforces_signed_policy_binding_and_accepts_unbound_v2_envelopes() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    let pkg = workspace.path().join("pkg");
+    write_minimal_mcp(&pkg);
+
+    let key_path = workspace.path().join("ed25519.key");
+    write_secret_key(&key_path, &tv1_secret());
+    let env_path = workspace.path().join("att.json");
+
+    let certify = run_cli(&[
+        "certify",
+        pkg.to_str().unwrap(),
+        "--sign-key",
+        key_path.to_str().unwrap(),
+        "--output",
+        env_path.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        certify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&certify.stderr)
+    );
+
+    // Matching policy verifies and exposes policy_binding in JSON output.
+    let ok = run_cli(&[
+        "verify",
+        env_path.to_str().unwrap(),
+        "--trusted-key",
+        RFC8032_TV1_PUBLIC_HEX,
+        "--source",
+        pkg.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&ok.stdout).expect("verify JSON");
+    assert_eq!(
+        parsed["policy_binding"]["policy_sha256"]
+            .as_str()
+            .map(str::len),
+        Some(64)
+    );
+
+    // Re-verifying with a different config (ignore_rules) must fail even when
+    // the source files and manifest digest are byte-identical.
+    let alt_config = workspace.path().join("weaker.toml");
+    std::fs::write(&alt_config, "[policy]\nignore_rules = [\"SHIELD-001\"]\n")
+        .expect("write alt config");
+    let mismatch = run_cli(&[
+        "verify",
+        env_path.to_str().unwrap(),
+        "--trusted-key",
+        RFC8032_TV1_PUBLIC_HEX,
+        "--source",
+        pkg.to_str().unwrap(),
+        "--config",
+        alt_config.to_str().unwrap(),
+    ]);
+    assert_eq!(mismatch.status.code(), Some(1));
+    let mismatch_stderr = String::from_utf8_lossy(&mismatch.stderr);
+    assert!(
+        mismatch_stderr.contains("Policy binding mismatch"),
+        "{mismatch_stderr}"
+    );
+
+    // Pre-v1.4.0 v2 envelopes without `predicate.policy_binding` remain accepted.
+    let report = agentshield::scan(&pkg, &agentshield::ScanOptions::default()).expect("scan");
+    let unbound_payload = agentshield::certify::envelope::build_attestation_with_fingerprints(
+        &report.scan_root,
+        &report.findings,
+        &report.finding_fingerprints(),
+        &[],
+        &report.targets,
+        None,
+    );
+    let mut unbound_env = DsseEnvelope::new(&unbound_payload).expect("unbound envelope");
+    unbound_env.sign(&tv1_secret()).expect("sign unbound");
+    let unbound_path = workspace.path().join("unbound-v2.json");
+    std::fs::write(&unbound_path, serde_json::to_string(&unbound_env).unwrap())
+        .expect("write unbound envelope");
+    let legacy_v2_ok = run_cli(&[
+        "verify",
+        unbound_path.to_str().unwrap(),
+        "--trusted-key",
+        RFC8032_TV1_PUBLIC_HEX,
+        "--source",
+        pkg.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        legacy_v2_ok.status.code(),
+        Some(0),
+        "v2 envelopes without policy_binding must stay backward compatible: {}",
+        String::from_utf8_lossy(&legacy_v2_ok.stderr)
+    );
+}

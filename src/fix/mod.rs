@@ -6,26 +6,13 @@ pub use crate::rules::finding::{AUTOFIXABLE_RULES, is_rule_autofixable};
 
 pub mod dependencies;
 pub mod deserializer;
+pub(crate) mod support;
 
 pub(crate) fn supports_finding(finding: &Finding) -> bool {
     let (Some(loc), Some(evidence)) = (&finding.location, finding.evidence.first()) else {
         return false;
     };
-    if loc.line == 0 {
-        return false;
-    }
-    match finding.rule_id.as_str() {
-        "SHIELD-016" => {
-            loc.file.extension().is_some_and(|ext| ext == "py")
-                && deserializer::replacement_for(&evidence.description).is_some()
-        }
-        "SHIELD-009" => loc
-            .file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|file| dependencies::supports(file, &evidence.description)),
-        _ => false,
-    }
+    support::supports_finding_spec(&finding.rule_id, &loc.file, loc.line, &evidence.description)
 }
 
 fn selected_fix(

@@ -20,26 +20,215 @@ use super::workspace::WorkspaceSnapshot;
 
 pub(super) type ToolExtractor = fn(&Path, &str) -> Vec<ToolSurface>;
 
-pub(super) trait DetectPythonFramework: super::Adapter {
-    fn detect_with_python_probe(
+/// Declarative detection rule for framework adapters that share the standard
+/// source-walking, parsing, and dependency/provenance loading pipeline.
+pub(super) enum DetectorSpec {
+    Python {
+        pyproject_needles: &'static [&'static str],
+        req_matcher: fn(&str) -> bool,
+        import_needles: &'static [&'static str],
+        extra_marker_files: &'static [&'static str],
+        package_json_needles: &'static [&'static str],
+    },
+    JsTs {
+        marker_files: &'static [&'static str],
+        package_json_matcher: fn(&str) -> bool,
+        import_needles: &'static [&'static str],
+    },
+}
+
+/// Declarative specification for a framework adapter (`CrewAI`, `LangChain`,
+/// `Vercel AI`, `AutoGen`, `LlamaIndex`, `Semantic Kernel`).
+pub(super) struct FrameworkSpec {
+    pub(super) framework: Framework,
+    pub(super) default_name: &'static str,
+    pub(super) keep_lang: fn(Language) -> bool,
+    pub(super) extractor: Option<ToolExtractor>,
+    pub(super) detector: DetectorSpec,
+}
+
+impl FrameworkSpec {
+    pub(super) fn detect_in(
+        &self,
+        directory: &DetectionRoot<'_>,
+        probe: Option<&PythonImportProbe<'_>>,
+    ) -> bool {
+        let root = directory.path();
+        match &self.detector {
+            DetectorSpec::Python {
+                pyproject_needles,
+                req_matcher,
+                import_needles,
+                extra_marker_files,
+                package_json_needles,
+            } => {
+                if extra_marker_files
+                    .iter()
+                    .any(|file| directory.is_file(&root.join(file)))
+                {
+                    return true;
+                }
+                if !package_json_needles.is_empty()
+                    && directory
+                        .read(&root.join("package.json"))
+                        .is_some_and(|content| {
+                            package_json_needles
+                                .iter()
+                                .any(|needle| content.contains(needle))
+                        })
+                {
+                    return true;
+                }
+                detect_python_framework_in(
+                    directory,
+                    pyproject_needles,
+                    *req_matcher,
+                    import_needles,
+                    probe,
+                )
+            }
+            DetectorSpec::JsTs {
+                marker_files,
+                package_json_matcher,
+                import_needles,
+            } => {
+                if directory
+                    .read(&root.join("package.json"))
+                    .is_some_and(|content| package_json_matcher(&content))
+                {
+                    return true;
+                }
+                if marker_files
+                    .iter()
+                    .any(|file| directory.is_file(&root.join(file)))
+                {
+                    return true;
+                }
+                for entry in directory.walk() {
+                    let path = entry.path();
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or_default();
+                    if !matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs") {
+                        continue;
+                    }
+                    if directory
+                        .read(path)
+                        .is_some_and(|content| import_needles.iter().any(|n| content.contains(n)))
+                    {
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    pub(super) fn detect_with_filter(
         &self,
         root: &Path,
         filter: &ScanPathFilter,
         probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool;
+    ) -> bool {
+        let Some(directory) = DetectionRoot::open(root, filter) else {
+            return false;
+        };
+        self.detect_in(&directory, probe)
+    }
+
+    pub(super) fn load_with_filter(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+    ) -> Result<Vec<ScanTarget>> {
+        load_framework_target(
+            root,
+            filter,
+            self.framework,
+            self.default_name,
+            self.keep_lang,
+            self.extractor,
+        )
+    }
+
+    pub(super) fn load_with_workspace(
+        &self,
+        root: &Path,
+        filter: &ScanPathFilter,
+        workspace: &mut WorkspaceSnapshot,
+    ) -> Result<Vec<ScanTarget>> {
+        load_framework_target_with_workspace(
+            root,
+            filter,
+            self.framework,
+            self.default_name,
+            self.keep_lang,
+            self.extractor,
+            workspace,
+        )
+    }
 }
 
-pub(super) fn detect_python_framework(
-    root: &Path,
-    filter: &ScanPathFilter,
+macro_rules! impl_framework_adapter {
+    ($adapter:ty, $spec:ident) => {
+        impl super::Adapter for $adapter {
+            fn framework(&self) -> Framework {
+                $spec.framework
+            }
+
+            fn detect(&self, root: &Path) -> bool {
+                self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
+            }
+
+            fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
+                $spec.detect_with_filter(root, filter, None)
+            }
+
+            fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
+                let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
+                self.load_with_filter(root, &filter)
+            }
+
+            fn load_with_filter(
+                &self,
+                root: &Path,
+                filter: &ScanPathFilter,
+            ) -> Result<Vec<ScanTarget>> {
+                $spec.load_with_filter(root, filter)
+            }
+        }
+
+        impl $adapter {
+            pub(super) fn detect_in(
+                &self,
+                directory: &super::walk::DetectionRoot<'_>,
+                probe: Option<&super::python_probe::PythonImportProbe<'_>>,
+            ) -> bool {
+                $spec.detect_in(directory, probe)
+            }
+
+            pub(super) fn load_with_workspace(
+                &self,
+                root: &Path,
+                filter: &ScanPathFilter,
+                workspace: &mut super::workspace::WorkspaceSnapshot,
+            ) -> Result<Vec<ScanTarget>> {
+                $spec.load_with_workspace(root, filter, workspace)
+            }
+        }
+    };
+}
+pub(super) use impl_framework_adapter;
+
+fn detect_python_framework_in(
+    directory: &DetectionRoot<'_>,
     pyproject_needles: &[&str],
     req_matcher: fn(&str) -> bool,
     import_needles: &[&str],
     probe: Option<&PythonImportProbe<'_>>,
 ) -> bool {
-    let Some(directory) = DetectionRoot::open(root, filter) else {
-        return false;
-    };
+    let root = directory.path();
     let pyproject = root.join("pyproject.toml");
     if directory.read(&pyproject).is_some_and(|content| {
         pyproject_needles
@@ -58,7 +247,7 @@ pub(super) fn detect_python_framework(
     }
 
     probe.map_or_else(
-        || has_recursive_python_import(&directory, import_needles),
+        || has_recursive_python_import(directory, import_needles),
         |probe| probe.has_import(import_needles),
     )
 }

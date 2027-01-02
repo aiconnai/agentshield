@@ -373,11 +373,27 @@ class Handler:
         let code = r#"
 def handler(raw_path: str):
     safe_path = os.path.realpath(raw_path)
+    if not safe_path.startswith(BASE_DIR):
+        raise ValueError("outside root")
     with open(safe_path) as f:
         return f.read()
 "#;
         let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
         assert!(parsed.sanitized_vars.contains("safe_path"));
+    }
+
+    #[test]
+    fn unconfined_realpath_stays_tainted() {
+        let code = r#"
+def handler(raw_path: str):
+    resolved = os.path.realpath(raw_path)
+    with open(resolved) as f:
+        return f.read()
+"#;
+        let parsed = PythonParser.parse_file(Path::new("test.py"), code).unwrap();
+        assert!(!parsed.sanitized_vars.contains("resolved"));
+        assert_eq!(parsed.file_operations.len(), 1);
+        assert!(parsed.file_operations[0].path_arg.is_tainted());
     }
 
     #[test]
@@ -413,6 +429,8 @@ def handler(raw_path: str):
         let code = r#"
 def handler(args):
     safe_path = os.path.realpath(args.path)
+    if not safe_path.startswith(BASE_DIR):
+        raise ValueError("outside root")
     content = read_file(safe_path)
     return content
 "#;

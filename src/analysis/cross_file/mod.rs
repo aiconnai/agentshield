@@ -54,7 +54,8 @@ mod tests {
     #[test]
     fn sanitizer_names_recognized() {
         assert!(is_sanitizer("validatePath"));
-        assert!(is_sanitizer("os.path.realpath"));
+        assert!(!is_sanitizer("os.path.realpath"));
+        assert!(!is_sanitizer("realpath"));
         assert!(!is_sanitizer("path.resolve"));
         assert!(!is_sanitizer("path.normalize"));
         assert!(!is_sanitizer("os.path.abspath"));
@@ -76,6 +77,24 @@ mod tests {
         assert_eq!(
             label("path.resolve", "p", "const p = path.resolve(b, x);"),
             None
+        );
+        assert_eq!(
+            label("os.path.realpath", "p", "p = os.path.realpath(raw_path)"),
+            None
+        );
+        assert_eq!(label("realpath", "p", "p = realpath(raw_path)"), None);
+        assert_eq!(
+            label(
+                "os.path.realpath",
+                "p",
+                "if not p.startswith(BASE): raise ValueError()"
+            )
+            .as_deref(),
+            Some("path:os.path.realpath")
+        );
+        assert_eq!(
+            label("realpath", "p", "os.path.commonpath([ROOT, p])").as_deref(),
+            Some("path:realpath")
         );
         assert_eq!(
             label("path.resolve", "p", "if (!p.startsWith(BASE)) throw 1;").as_deref(),

@@ -1,6 +1,7 @@
 pub mod console;
 pub mod html;
 pub mod json;
+pub(crate) mod model;
 pub mod sarif;
 
 use std::path::Path;
@@ -84,22 +85,16 @@ pub fn render_with_fingerprints(
     scan_root: &Path,
     rule_metadata: &[crate::rules::RuleMetadata],
 ) -> Result<String> {
-    let recomputed;
-    let fingerprints = if fingerprints.len() == findings.len() {
-        fingerprints
-    } else {
-        recomputed = compute_fingerprints(findings, scan_root);
-        &recomputed
-    };
+    let fingerprints = model::aligned_fingerprints(findings, fingerprints, scan_root);
     match format {
         OutputFormat::Console => Ok(console::render_fingerprinted(
             findings,
-            fingerprints,
+            &fingerprints,
             verdict,
         )),
         OutputFormat::Json => json::render_fingerprinted(
             findings,
-            fingerprints,
+            &fingerprints,
             verdict,
             target_name,
             scan_root,
@@ -108,13 +103,13 @@ pub fn render_with_fingerprints(
         ),
         OutputFormat::Sarif => sarif::render_fingerprinted(
             findings,
-            fingerprints,
+            &fingerprints,
             target_name,
             rule_metadata,
             Some(verdict),
         ),
         OutputFormat::Html => {
-            html::render_fingerprinted(findings, fingerprints, verdict, target_name)
+            html::render_fingerprinted(findings, &fingerprints, verdict, target_name)
         }
     }
 }

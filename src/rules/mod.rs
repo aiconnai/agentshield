@@ -35,11 +35,28 @@ pub(crate) trait ContextDetector: Send + Sync {
     fn run(&self, input: &DetectionInput<'_>) -> Vec<Finding>;
 }
 
+/// A finding suppressed by a more specific overlapping rule at the same exact
+/// source span, retained non-destructively so explicit `ignore_rules` on the
+/// dominant rule can promote it without mutating `visible` v2 ordinals.
+#[derive(Debug, Clone)]
+pub(crate) struct ShadowedFinding {
+    pub(crate) finding: Finding,
+    pub(crate) dominant_rule: &'static str,
+}
+
+/// Non-destructive overlap partition produced by [`RuleEngine::run_with_context_partitioned`].
+#[derive(Debug, Default)]
+pub(crate) struct PartitionedFindings {
+    pub(crate) visible: Vec<Finding>,
+    pub(crate) shadowed: Vec<ShadowedFinding>,
+}
+
 /// The rule engine runs all registered detectors against a target.
 pub struct RuleEngine {
     detectors: Vec<Box<dyn Detector>>,
     no_lockfile_index: Option<usize>,
     credential_exfil_index: Option<usize>,
+    single_pass_line_rules: Vec<Option<&'static str>>,
     context_detectors: Vec<Box<dyn ContextDetector>>,
     custom_detectors: Vec<CustomRuleDetector>,
 }
@@ -54,10 +71,22 @@ impl RuleEngine {
         let credential_exfil_index = detectors
             .iter()
             .position(|detector| detector.metadata().id == builtin::credential_exfil::RULE_ID);
+        let line_scanner = builtin::single_pass_py_ts_scanner();
+        let single_pass_line_rules = detectors
+            .iter()
+            .map(|detector| {
+                let id = detector.metadata().id;
+                line_scanner
+                    .contains_rule(&id)
+                    .then(|| single_pass_static_rule_id(&id))
+                    .flatten()
+            })
+            .collect();
         Self {
             detectors,
             no_lockfile_index,
             credential_exfil_index,
+            single_pass_line_rules,
             context_detectors: builtin::all_context_detectors(),
             custom_detectors: Vec::new(),
         }
@@ -100,11 +129,24 @@ impl RuleEngine {
 
     /// Run all built-in detectors, including contextual and custom detectors.
     pub(crate) fn run_with_context(&self, input: &DetectionInput<'_>) -> Vec<Finding> {
+        self.run_with_context_partitioned(input).visible
+    }
+
+    /// Run all detectors and return overlapping-rule suppression as a
+    /// non-destructive `(visible, shadowed)` partition.
+    pub(crate) fn run_with_context_partitioned(
+        &self,
+        input: &DetectionInput<'_>,
+    ) -> PartitionedFindings {
+        let mut single_pass_buckets = builtin::single_pass_py_ts_scanner().scan(input.target);
         let mut findings = self
             .detectors
             .iter()
             .enumerate()
             .flat_map(|(index, detector)| {
+                if let Some(Some(rule_id)) = self.single_pass_line_rules.get(index) {
+                    return single_pass_buckets.remove(rule_id).unwrap_or_default();
+                }
                 if Some(index) == self.no_lockfile_index
                     && let Some(context) = &input.dependency_lock_context
                 {
@@ -128,7 +170,7 @@ impl RuleEngine {
                 .iter()
                 .flat_map(|detector| detector.run(input.target)),
         );
-        apply_overlapping_rule_suppression(findings)
+        partition_overlapping_findings(findings)
     }
 
     /// List metadata for target-only and custom rules.
@@ -205,7 +247,20 @@ struct SuppressionKey {
     location: SourceLocationKey,
 }
 
-fn apply_overlapping_rule_suppression(findings: Vec<Finding>) -> Vec<Finding> {
+fn single_pass_static_rule_id(id: &str) -> Option<&'static str> {
+    match id {
+        "SHIELD-023" => Some("SHIELD-023"),
+        "SHIELD-024" => Some("SHIELD-024"),
+        "SHIELD-025" => Some("SHIELD-025"),
+        "SHIELD-026" => Some("SHIELD-026"),
+        "SHIELD-028" => Some("SHIELD-028"),
+        "SHIELD-029" => Some("SHIELD-029"),
+        "SHIELD-031" => Some("SHIELD-031"),
+        _ => None,
+    }
+}
+
+fn partition_overlapping_findings(findings: Vec<Finding>) -> PartitionedFindings {
     // Only dominant rules can suppress a candidate. Indexing those keys avoids
     // comparing every finding with every other finding on the scan path.
     let suppressors: HashSet<SuppressionKey> = findings
@@ -220,23 +275,31 @@ fn apply_overlapping_rule_suppression(findings: Vec<Finding>) -> Vec<Finding> {
         })
         .collect();
 
-    findings
-        .into_iter()
-        .filter(|candidate| {
-            let Some(dominant_rule) = dominant_rule_for_candidate(candidate.rule_id.as_str())
-            else {
-                return true;
-            };
-            let Some(location) = candidate.location.as_ref() else {
-                return true;
-            };
-
-            !suppressors.contains(&SuppressionKey {
+    let mut visible = Vec::with_capacity(findings.len());
+    let mut shadowed = Vec::new();
+    for candidate in findings {
+        if let Some(dominant_rule) = dominant_rule_for_candidate(candidate.rule_id.as_str())
+            && let Some(location) = candidate.location.as_ref()
+            && suppressors.contains(&SuppressionKey {
                 dominant_rule,
                 location: location.into(),
             })
-        })
-        .collect()
+        {
+            shadowed.push(ShadowedFinding {
+                finding: candidate,
+                dominant_rule,
+            });
+            continue;
+        }
+        visible.push(candidate);
+    }
+
+    PartitionedFindings { visible, shadowed }
+}
+
+#[allow(dead_code)]
+fn apply_overlapping_rule_suppression(findings: Vec<Finding>) -> Vec<Finding> {
+    partition_overlapping_findings(findings).visible
 }
 
 fn dominant_rule_for_candidate(candidate_rule: &str) -> Option<&'static str> {

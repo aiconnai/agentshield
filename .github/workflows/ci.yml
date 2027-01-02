@@ -188,3 +188,4 @@ jobs:
       - run: cargo semver-checks --baseline-rev v1.2.4 --all-features
       - run: cargo semver-checks --baseline-rev v1.3.0 --all-features
       - run: cargo semver-checks --baseline-rev v1.3.1 --all-features
+      - run: cargo semver-checks --baseline-rev v1.3.2 --all-features

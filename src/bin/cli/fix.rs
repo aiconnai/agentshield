@@ -6,7 +6,7 @@ use agentshield::fix::{
     FilePatch, FixEngine, finding_is_in_file, is_rule_autofixable, rule_is_selected,
 };
 use agentshield::rules::fingerprint::scan_relative_path;
-use agentshield::{ScanOptions, ScanReport, ScanRequest};
+use agentshield::{ScanOptions, ScanReport};
 use serde::Serialize;
 
 use crate::ConsoleJsonFormat;
@@ -139,11 +139,13 @@ pub fn cmd_fix(args: FixArgs) -> Result<i32> {
         args.fingerprint.as_deref(),
         &args.rules,
     );
-    let mut outcome = ScanRequest::new(&scan_path)
-        .options(args.scan_options)
-        .resolved_policy(policy)
-        .path_filters(&scoped_include, &[])
-        .run()?;
+    let mut outcome = super::reporting::run_with_resolved_policy(
+        &scan_path,
+        args.scan_options,
+        policy,
+        &scoped_include,
+        &[],
+    )?;
     if let Some(path) = args.baseline_path.as_deref() {
         let baseline = BaselineFile::load(path)?;
         outcome.apply_baseline(&baseline);

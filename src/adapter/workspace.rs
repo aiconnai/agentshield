@@ -7,21 +7,54 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::config::ScanPathFilter;
 use crate::coverage::{CoverageRecorder, ParserOutcome};
+use crate::error::Result;
 use crate::ir::{Language, SourceFile};
 use crate::parser::syntax_cache::SyntaxTreeCache;
 use crate::parser::{self, ParsedFile};
 
 use super::inventory::TextSource;
 use super::walk::{
-    CheckedDir, code_language, read_optional_text, read_source_file, record_unanalyzed_code,
-    source_walker_for,
+    CheckedDir, DetectionRoot, code_language, read_optional_text, read_source_file,
+    record_unanalyzed_code, source_walker_for,
 };
 
+/// Unified per-scan context that opens [`CheckedDir`] once and shares it
+/// between speculative framework detection probes and the bounded
+/// [`WorkspaceSnapshot`] file/parse/syntax caches.
+pub(super) struct ScanContext {
+    root: Arc<CheckedDir>,
+    workspace: WorkspaceSnapshot,
+}
+
+impl ScanContext {
+    pub(super) fn open(root: &Path) -> Result<Self> {
+        let checked = Arc::new(super::checked_scan_root(root)?);
+        let workspace = WorkspaceSnapshot::new(Arc::clone(&checked));
+        Ok(Self {
+            root: checked,
+            workspace,
+        })
+    }
+
+    pub(super) fn detection_root<'a>(&self, filter: &'a ScanPathFilter) -> DetectionRoot<'a> {
+        DetectionRoot::from_shared(Arc::clone(&self.root), filter)
+    }
+
+    pub(super) fn workspace_mut(&mut self) -> &mut WorkspaceSnapshot {
+        &mut self.workspace
+    }
+
+    pub(super) fn into_syntax_cache(self) -> SyntaxTreeCache {
+        self.workspace.into_syntax_cache()
+    }
+}
+
 pub(super) struct WorkspaceSnapshot {
-    root: CheckedDir,
+    root: Arc<CheckedDir>,
     remaining_input: usize,
     /// Lazily populated by a single [`source_walker_for`] pass when the first
     /// matching adapter requests walked paths.
@@ -39,9 +72,9 @@ pub(super) struct WorkspaceSnapshot {
 }
 
 impl WorkspaceSnapshot {
-    pub(super) fn new(root: CheckedDir) -> Self {
+    pub(super) fn new(root: impl Into<Arc<CheckedDir>>) -> Self {
         Self {
-            root,
+            root: root.into(),
             remaining_input: 4 * 1024 * 1024,
             entries: None,
             source_files: HashMap::new(),
@@ -62,6 +95,10 @@ impl WorkspaceSnapshot {
 
     pub(super) fn root(&self) -> &CheckedDir {
         &self.root
+    }
+
+    pub(super) fn shared_root(&self) -> Arc<CheckedDir> {
+        Arc::clone(&self.root)
     }
 
     /// Return all in-scope regular file paths under the scan root, walking the
@@ -249,4 +286,21 @@ fn uncached_inputs_are_still_scanned() {
             && workspace.source_files.is_empty()
             && workspace.parsed_cache.is_empty()
     );
+}
+
+#[test]
+fn scan_context_shares_single_checked_dir_with_detection_root_and_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("agent.py"), "from crewai import Agent\n").unwrap();
+    let filter = ScanPathFilter::for_ignore_tests(false);
+    let mut ctx = ScanContext::open(dir.path()).unwrap();
+    let det = ctx.detection_root(&filter);
+    assert!(std::sync::Arc::ptr_eq(
+        &det.checked,
+        &ctx.workspace_mut().shared_root()
+    ));
+    let sources = ctx
+        .workspace_mut()
+        .collect_matching_sources(&filter, |_| true, "test");
+    assert_eq!(sources.len(), 1);
 }

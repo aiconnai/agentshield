@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{SourceLang, full_line_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, SourceLang, full_line_location, scan_py_ts_line_rule};
 
 /// SHIELD-026: Insecure Prompt Template Concatenation
 ///
@@ -73,6 +73,60 @@ fn has_structural_encapsulation(line: &str) -> bool {
         || line.contains("JSON.stringify(")
 }
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-026",
+        py_regex: &PY_PROMPT_CONCAT_RE,
+        ts_regex: &TS_PROMPT_CONCAT_RE,
+        build_finding: |source, lang, line_idx, line, _mat| {
+            if has_structural_encapsulation(line) {
+                return None;
+            }
+
+            let trimmed = line.trim();
+            let loc = full_line_location(source, line_idx, line);
+            let (message, description, remediation) = match lang {
+                SourceLang::Python => (
+                    format!(
+                        "LLM prompt template in '{}' concatenates raw variables without boundary encapsulation: '{}'",
+                        source.path.display(),
+                        trimmed
+                    ),
+                    "Raw prompt concatenation / unescaped format string detected",
+                    "Use structured parameterization (e.g. ChatML role objects), template parameters (PromptTemplate input_variables), or wrap dynamic content in distinct XML boundary tags (e.g. <user_input>{input}</user_input>).",
+                ),
+                SourceLang::TypeScriptOrJs => (
+                    format!(
+                        "LLM prompt template in '{}' concatenates raw variables via template literal or string addition: '{}'",
+                        source.path.display(),
+                        trimmed
+                    ),
+                    "Raw template literal / string concatenation in prompt definition",
+                    "Use structured message role parameters or encapsulate dynamic input variables inside XML delimiter tags (e.g. `<user_input>${input}</user_input>`).",
+                ),
+            };
+
+            Some(Finding {
+                rule_id: "SHIELD-026".into(),
+                rule_name: "Insecure Prompt Template Concatenation".into(),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::PromptInjectionSurface,
+                message,
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: description.into(),
+                    location: Some(loc),
+                    snippet: Some(trimmed.to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(remediation.into()),
+                cwe_id: Some("CWE-94".into()),
+            })
+        },
+    }
+}
+
 impl Detector for InsecurePromptConcatDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -88,61 +142,7 @@ impl Detector for InsecurePromptConcatDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_PROMPT_CONCAT_RE,
-            &TS_PROMPT_CONCAT_RE,
-            |source, lang, line_idx, line, _mat| {
-                if has_structural_encapsulation(line) {
-                    return;
-                }
-
-                let trimmed = line.trim();
-                let loc = full_line_location(source, line_idx, line);
-                let (message, description, remediation) = match lang {
-                    SourceLang::Python => (
-                        format!(
-                            "LLM prompt template in '{}' concatenates raw variables without boundary encapsulation: '{}'",
-                            source.path.display(),
-                            trimmed
-                        ),
-                        "Raw prompt concatenation / unescaped format string detected",
-                        "Use structured parameterization (e.g. ChatML role objects), template parameters (PromptTemplate input_variables), or wrap dynamic content in distinct XML boundary tags (e.g. <user_input>{input}</user_input>).",
-                    ),
-                    SourceLang::TypeScriptOrJs => (
-                        format!(
-                            "LLM prompt template in '{}' concatenates raw variables via template literal or string addition: '{}'",
-                            source.path.display(),
-                            trimmed
-                        ),
-                        "Raw template literal / string concatenation in prompt definition",
-                        "Use structured message role parameters or encapsulate dynamic input variables inside XML delimiter tags (e.g. `<user_input>${input}</user_input>`).",
-                    ),
-                };
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-026".into(),
-                    rule_name: "Insecure Prompt Template Concatenation".into(),
-                    severity: Severity::High,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::PromptInjectionSurface,
-                    message,
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: description.into(),
-                        location: Some(loc),
-                        snippet: Some(trimmed.to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(remediation.into()),
-                    cwe_id: Some("CWE-94".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

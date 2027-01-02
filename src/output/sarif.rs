@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::Result;
 use crate::rules::policy::PolicyVerdict;
 use crate::rules::{Finding, OwaspMcp, RuleMetadata, Severity};
+
+use super::model::ReportModel;
 
 use serde_json::{Value, json};
 
@@ -66,8 +67,14 @@ pub(crate) fn render_fingerprinted(
     rule_metadata: &[RuleMetadata],
     verdict: Option<&PolicyVerdict>,
 ) -> Result<String> {
-    let meta_by_id: BTreeMap<&str, &RuleMetadata> =
-        rule_metadata.iter().map(|m| (m.id.as_str(), m)).collect();
+    let model = ReportModel::build(
+        findings,
+        fingerprints,
+        verdict,
+        target_name,
+        Path::new(""),
+        rule_metadata,
+    );
 
     let rules: Vec<Value> = findings
         .iter()
@@ -76,7 +83,7 @@ pub(crate) fn render_fingerprinted(
         .into_iter()
         .filter_map(|rule_id| findings.iter().find(|f| &f.rule_id == rule_id))
         .map(|finding| {
-            let meta = meta_by_id.get(finding.rule_id.as_str()).copied();
+            let meta = model.meta_by_id.get(finding.rule_id.as_str()).copied();
             let owasp = meta.and_then(|m| m.owasp_mcp);
             // The rule's default comes from its metadata; results carry their
             // own level. Without metadata, fall back to the first finding.
@@ -136,10 +143,12 @@ pub(crate) fn render_fingerprinted(
         Vec::new()
     };
 
-    let results: Vec<Value> = findings
+    let results: Vec<Value> = model
+        .entries
         .iter()
-        .zip(fingerprints)
-        .filter_map(|(f, fingerprint)| {
+        .filter_map(|entry| {
+            let f = entry.finding;
+            let fingerprint = entry.fingerprint;
             // SARIF consumers (GitHub Code Scanning) require at least one
             // location per result. Skip findings without a source location.
             // SHIELD-008 (Excessive Permissions) has no meaningful code
@@ -177,7 +186,7 @@ pub(crate) fn render_fingerprinted(
                 "attack_category": f.attack_category.to_string(),
                 "confidence": f.confidence.to_string(),
                 "result_severity": f.severity,
-                "autofixable": f.is_autofixable(),
+                "autofixable": entry.autofixable,
             });
             if let Some(verdict) = verdict {
                 properties["verdict"] = json!(verdict.pass);

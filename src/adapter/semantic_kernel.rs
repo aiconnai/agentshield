@@ -7,8 +7,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::pipeline::DetectPythonFramework;
-use super::python_probe::{PythonImportProbe, SEMANTIC_KERNEL_IMPORTS};
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
+use super::python_probe::SEMANTIC_KERNEL_IMPORTS;
 
 static SK_KERNEL_FN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)@kernel_function\s*(?:\(\s*(?:[^\)]*?name\s*=\s*["'`]([^"'`]+)["'`])?(?:[^\)]*?description\s*=\s*["'`]([^"'`]+)["'`])?[^\)]*\))?\s*\n\s*(?:async\s+)?def\s+(\w+)\s*\([^)]*\)\s*(?:->[^:]+)?:\s*(?:\n\s*["'`]([\s\S]*?)["'`])?"#)
@@ -22,74 +22,23 @@ static SK_KERNEL_FN_RE: Lazy<Regex> = Lazy::new(|| {
 /// - Python files importing `from semantic_kernel` or `import semantic_kernel`
 pub struct SemanticKernelAdapter;
 
-impl DetectPythonFramework for SemanticKernelAdapter {
-    fn detect_with_python_probe(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool {
-        super::pipeline::detect_python_framework(
-            root,
-            filter,
-            &["semantic-kernel", "semantic_kernel"],
-            |trimmed| {
-                trimmed.starts_with("semantic-kernel") || trimmed.starts_with("semantic_kernel")
-            },
-            SEMANTIC_KERNEL_IMPORTS,
-            probe,
-        )
-    }
-}
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::SemanticKernel,
+    default_name: "semantic-kernel-project",
+    keep_lang: |lang| lang == Language::Python,
+    extractor: Some(extract_semantic_kernel_tools_from_source),
+    detector: DetectorSpec::Python {
+        pyproject_needles: &["semantic-kernel", "semantic_kernel"],
+        req_matcher: |trimmed| {
+            trimmed.starts_with("semantic-kernel") || trimmed.starts_with("semantic_kernel")
+        },
+        import_needles: SEMANTIC_KERNEL_IMPORTS,
+        extra_marker_files: &[],
+        package_json_needles: &[],
+    },
+};
 
-impl super::Adapter for SemanticKernelAdapter {
-    fn framework(&self) -> Framework {
-        Framework::SemanticKernel
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        self.detect_with_python_probe(root, filter, None)
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::SemanticKernel,
-            "semantic-kernel-project",
-            |lang| lang == Language::Python,
-            Some(extract_semantic_kernel_tools_from_source),
-        )
-    }
-}
-
-impl SemanticKernelAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::SemanticKernel,
-            "semantic-kernel-project",
-            |lang| lang == Language::Python,
-            Some(extract_semantic_kernel_tools_from_source),
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(SemanticKernelAdapter, SPEC);
 
 pub(crate) fn extract_semantic_kernel_tools_from_source(
     path: &Path,

@@ -81,6 +81,53 @@ pub fn compute_fingerprints(findings: &[Finding], scan_root: &Path) -> Vec<Strin
         .collect()
 }
 
+/// Compute scheme-v2 fingerprints for `extra` findings promoted after `base`
+/// findings were already fingerprinted, without shifting any `base` finding's
+/// occurrence ordinal.
+///
+/// Each `extra` finding starts its occurrence rank after the number of `base`
+/// findings sharing the same [`IdentityKey`], preserving every golden v2
+/// fingerprint in `base` while preventing collisions with promoted findings.
+pub(crate) fn compute_fingerprints_extending(
+    base: &[Finding],
+    extra: &[Finding],
+    scan_root: &Path,
+) -> Vec<String> {
+    if extra.is_empty() {
+        return Vec::new();
+    }
+    let mut base_counts: HashMap<IdentityKey, usize> = HashMap::new();
+    for finding in base {
+        *base_counts
+            .entry(IdentityKey::of(finding, scan_root))
+            .or_insert(0) += 1;
+    }
+
+    let extra_keys: Vec<IdentityKey> = extra
+        .iter()
+        .map(|finding| IdentityKey::of(finding, scan_root))
+        .collect();
+    let mut groups: HashMap<&IdentityKey, Vec<usize>> = HashMap::new();
+    for (index, key) in extra_keys.iter().enumerate() {
+        groups.entry(key).or_default().push(index);
+    }
+
+    let mut occurrence = vec![0_usize; extra.len()];
+    for (key, members) in groups.iter_mut() {
+        let base_offset = base_counts.get(*key).copied().unwrap_or(0);
+        members.sort_by(|&a, &b| position_order(&extra[a], &extra[b]).then(a.cmp(&b)));
+        for (rank, &index) in members.iter().enumerate() {
+            occurrence[index] = base_offset + rank;
+        }
+    }
+
+    extra_keys
+        .iter()
+        .zip(occurrence)
+        .map(|(key, rank)| key.digest(rank))
+        .collect()
+}
+
 /// Return `path` relative to `scan_root`, with `/` separators.
 ///
 /// Handles findings whose paths are spelled relative to the working directory

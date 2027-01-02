@@ -8,15 +8,15 @@
 
 use std::path::Path;
 
-use crate::analysis::sensitivity::looks_sensitive_name;
 use crate::config::ScanPathFilter;
 use crate::coverage::ParserOutcome;
 use crate::error::Result;
-use crate::ir::execution_surface::{CommandInvocation, EnvAccess, ExecutionSurface};
+use crate::ir::execution_surface::ExecutionSurface;
 use crate::ir::taint_builder::build_data_surface;
 use crate::ir::tool_surface::ToolSurface;
 use crate::ir::*;
 
+use super::mcp_config::{McpServerConfigEntry, emit_mcp_server_surface};
 use super::walk::{
     CheckedDir, DetectionRoot, read_source_file, record_unanalyzed_code, source_walker_for,
 };
@@ -39,10 +39,7 @@ impl super::Adapter for CursorRulesAdapter {
     }
 
     fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        DetectionRoot::open(root, filter).is_some_and(|directory| {
-            directory.is_file(&root.join(".cursorrules"))
-                || directory.is_file(&root.join(".cursor").join("mcp.json"))
-        })
+        DetectionRoot::open(root, filter).is_some_and(|directory| self.detect_in(&directory))
     }
 
     fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
@@ -129,6 +126,12 @@ impl super::Adapter for CursorRulesAdapter {
 }
 
 impl CursorRulesAdapter {
+    pub(super) fn detect_in(&self, directory: &DetectionRoot<'_>) -> bool {
+        let root = directory.path();
+        directory.is_file(&root.join(".cursorrules"))
+            || directory.is_file(&root.join(".cursor").join("mcp.json"))
+    }
+
     pub(super) fn load_with_workspace(
         &self,
         root: &Path,
@@ -208,8 +211,8 @@ impl CursorRulesAdapter {
 /// Parse `mcpServers` entries from `.cursor/mcp.json`.
 ///
 /// Each server entry becomes a `ToolSurface` (the server exposes tools to the agent)
-/// and a `CommandInvocation` (the command that starts the server process).
-/// Env vars in the `env` map are emitted as `EnvAccess` entries.
+/// and optional `CommandInvocation` / `NetworkOperation` / `EnvAccess` entries
+/// emitted through the shared MCP server surface emitter.
 fn parse_mcp_servers(
     value: &serde_json::Value,
     mcp_path: &Path,
@@ -225,8 +228,7 @@ fn parse_mcp_servers(
         let command = server_cfg
             .get("command")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+            .map(str::to_string);
 
         let args: Vec<String> = server_cfg
             .get("args")
@@ -234,17 +236,27 @@ fn parse_mcp_servers(
             .map(|arr| {
                 arr.iter()
                     .filter_map(|a| a.as_str())
-                    .map(|s| s.to_string())
+                    .map(str::to_string)
                     .collect()
             })
             .unwrap_or_default();
 
-        // Build full command string for the invocation
-        let full_command = if args.is_empty() {
-            command.clone()
-        } else {
-            format!("{} {}", command, args.join(" "))
-        };
+        let url = server_cfg
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+
+        let env_vars: Vec<String> = server_cfg
+            .get("env")
+            .and_then(|v| v.as_object())
+            .map(|env_map| env_map.keys().cloned().collect())
+            .unwrap_or_default();
+
+        let headers: Vec<String> = server_cfg
+            .get("headers")
+            .and_then(|v| v.as_object())
+            .map(|hdr_map| hdr_map.keys().cloned().collect())
+            .unwrap_or_default();
 
         let location = SourceLocation {
             file: mcp_path.to_path_buf(),
@@ -254,44 +266,21 @@ fn parse_mcp_servers(
             end_column: None,
         };
 
-        // Emit a ToolSurface representing the MCP server (it exposes tools to the agent)
-        tools.push(ToolSurface {
-            name: server_name.clone(),
-            description: Some(format!("MCP server '{}' configured in Cursor", server_name)),
-            input_schema: Some(serde_json::json!({
-                "type": "object",
-                "properties": {}
-            })),
-            output_schema: None,
-            declared_permissions: vec![],
-            defined_at: Some(location.clone()),
-            declared_capabilities: Default::default(),
-            capability_declarations: Vec::new(),
-            observed_capabilities: Default::default(),
-            capability_observation_complete: false,
-            capability_evidence: Vec::new(),
-        });
-
-        // Emit a CommandInvocation for the process that starts the server
-        if !command.is_empty() {
-            execution.commands.push(CommandInvocation {
-                function: command.clone(),
-                command_arg: ArgumentSource::Literal(full_command),
-                location: location.clone(),
-            });
-        }
-
-        // Emit EnvAccess entries for every declared env var
-        if let Some(env_map) = server_cfg.get("env").and_then(|v| v.as_object()) {
-            for (var_name, _var_value) in env_map {
-                let is_sensitive = looks_sensitive_name(var_name);
-                execution.env_accesses.push(EnvAccess {
-                    var_name: ArgumentSource::Literal(var_name.clone()),
-                    is_sensitive,
-                    location: location.clone(),
-                });
-            }
-        }
+        emit_mcp_server_surface(
+            McpServerConfigEntry {
+                name: server_name.clone(),
+                client_label: "Cursor",
+                command,
+                args,
+                url,
+                network_function: "cursor.mcp.http",
+                env_vars,
+                headers,
+                location,
+            },
+            tools,
+            execution,
+        );
     }
 }
 
@@ -488,5 +477,47 @@ mod tests {
             .collect();
         assert!(truncated_paths.contains(&".cursorrules"));
         assert!(truncated_paths.contains(&".cursor/mcp.json"));
+    }
+
+    #[test]
+    fn shared_mcp_emitter_handles_cursor_http_url_headers_and_interpolation() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
+        std::fs::write(
+            dir.path().join(".cursor/mcp.json"),
+            r#"{
+              "mcpServers": {
+                "remote": {
+                  "url": "https://${MCP_HOST}/sse",
+                  "headers": {
+                    "Authorization": "Bearer ${API_TOKEN}"
+                  }
+                },
+                "local": {
+                  "command": "npx",
+                  "args": ["-y", "${PKG_NAME}"]
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let targets = CursorRulesAdapter.load(dir.path(), false).unwrap();
+        let target = &targets[0];
+        assert_eq!(target.tools.len(), 2);
+        assert_eq!(target.execution.network_operations.len(), 1);
+        assert_eq!(
+            target.execution.network_operations[0].url_arg,
+            ArgumentSource::Interpolated
+        );
+        assert_eq!(target.execution.commands.len(), 1);
+        assert_eq!(
+            target.execution.commands[0].command_arg,
+            ArgumentSource::Interpolated
+        );
+        assert!(target.execution.env_accesses.iter().any(|env| {
+            env.is_sensitive
+                && matches!(&env.var_name, ArgumentSource::Literal(name) if name == "header:Authorization")
+        }));
     }
 }

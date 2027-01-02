@@ -7,8 +7,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::pipeline::DetectPythonFramework;
-use super::python_probe::{AUTOGEN_IMPORTS, PythonImportProbe};
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
+use super::python_probe::AUTOGEN_IMPORTS;
 
 static AUTOGEN_REGISTER_FN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)(?:register_function|@user_proxy\.register_for_execution|@assistant\.register_for_llm)\s*\(\s*(?:(?:f=)?(\w+))?(?:[^\)]*?description\s*=\s*["'`]([^"'`]+)["'`])?"#)
@@ -27,77 +27,26 @@ static AUTOGEN_DEF_DOC_RE: Lazy<Regex> = Lazy::new(|| {
 /// - Python files importing `from autogen` or `import autogen`
 pub struct AutoGenAdapter;
 
-impl DetectPythonFramework for AutoGenAdapter {
-    fn detect_with_python_probe(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool {
-        super::pipeline::detect_python_framework(
-            root,
-            filter,
-            &["autogen", "pyautogen"],
-            |trimmed| {
-                trimmed.starts_with("autogen")
-                    || trimmed.starts_with("pyautogen")
-                    || trimmed.starts_with("autogen-agentchat")
-                    || trimmed.starts_with("autogen-ext")
-            },
-            AUTOGEN_IMPORTS,
-            probe,
-        )
-    }
-}
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::AutoGen,
+    default_name: "autogen-project",
+    keep_lang: |lang| lang == Language::Python,
+    extractor: Some(extract_autogen_tools_from_source),
+    detector: DetectorSpec::Python {
+        pyproject_needles: &["autogen", "pyautogen"],
+        req_matcher: |trimmed| {
+            trimmed.starts_with("autogen")
+                || trimmed.starts_with("pyautogen")
+                || trimmed.starts_with("autogen-agentchat")
+                || trimmed.starts_with("autogen-ext")
+        },
+        import_needles: AUTOGEN_IMPORTS,
+        extra_marker_files: &[],
+        package_json_needles: &[],
+    },
+};
 
-impl super::Adapter for AutoGenAdapter {
-    fn framework(&self) -> Framework {
-        Framework::AutoGen
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        self.detect_with_python_probe(root, filter, None)
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::AutoGen,
-            "autogen-project",
-            |lang| lang == Language::Python,
-            Some(extract_autogen_tools_from_source),
-        )
-    }
-}
-
-impl AutoGenAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::AutoGen,
-            "autogen-project",
-            |lang| lang == Language::Python,
-            Some(extract_autogen_tools_from_source),
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(AutoGenAdapter, SPEC);
 
 pub(crate) fn extract_autogen_tools_from_source(path: &Path, content: &str) -> Vec<ToolSurface> {
     let mut tools = Vec::new();

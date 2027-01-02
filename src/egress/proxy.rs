@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::policy::{EgressPolicy, normalize_host};
+use super::policy::{CompiledPolicy, EgressPolicy, normalize_host};
 use crate::http_transport::{
     BODY_TIMEOUT, CONNECT_TIMEOUT, HEADER_TIMEOUT, HeadReadError, HttpHead, MAX_HTTP_BODY_BYTES,
     REJECT_DRAIN_FALLBACK_BYTES, WRITE_TIMEOUT, connection_header_tokens, content_length,
@@ -144,7 +144,7 @@ struct RateWindow {
 ///
 /// Designed to be started before the child process and shut down after it exits.
 pub struct EgressProxy {
-    policy: EgressPolicy,
+    policy: CompiledPolicy,
     rate_tracker: Arc<Mutex<HashMap<String, RateWindow>>>,
     audit_writer: Option<Arc<Mutex<std::fs::File>>>,
     audit_degraded: Arc<AtomicBool>,
@@ -155,11 +155,12 @@ pub struct EgressProxy {
 impl EgressProxy {
     /// Create a new proxy from the given policy.
     ///
-    /// The policy is validated first (see [`EgressPolicy::validate`]).
-    /// If the policy has an audit log path configured, the file is opened
-    /// (append mode) eagerly so errors surface before the child is spawned.
+    /// The policy is validated and pre-compiled first (see
+    /// [`EgressPolicy::validate`]). If the policy has an audit log path
+    /// configured, the file is opened (append mode) eagerly so errors surface
+    /// before the child is spawned.
     pub fn new(policy: EgressPolicy) -> Result<Self, crate::error::ShieldError> {
-        policy.validate()?;
+        let compiled = policy.compile()?;
         let audit_writer = if let Some(ref log_path) = policy.audit.log_path {
             let file = std::fs::OpenOptions::new()
                 .create(true)
@@ -173,7 +174,7 @@ impl EgressProxy {
         let log_allowed = policy.audit.log_allowed;
 
         Ok(Self {
-            policy,
+            policy: compiled,
             rate_tracker: Arc::new(Mutex::new(HashMap::new())),
             audit_writer,
             audit_degraded: Arc::new(AtomicBool::new(false)),
@@ -472,13 +473,13 @@ impl EgressProxy {
             return ProxyDecision::BlockedByNetwork(host.to_string());
         }
 
-        // Check domain allow/deny
-        if !self.policy.is_domain_allowed(host) {
+        // Check domain allow/deny via pre-compiled patterns
+        if !self.policy.is_canonical_domain_allowed(host) {
             return ProxyDecision::BlockedByDomain(host.to_string());
         }
 
-        // Check rate limit
-        let limit = self.policy.rate_limit_for(host);
+        // Check rate limit via pre-normalized canonical table
+        let limit = self.policy.rate_limit_for_canonical(host);
         if limit > 0 {
             let mut tracker = self.rate_tracker.lock();
             let now = Instant::now();

@@ -4,6 +4,8 @@ use crate::error::Result;
 use crate::rules::policy::PolicyVerdict;
 use crate::rules::{Finding, Severity};
 
+use super::model::{ReportFinding, ReportModel};
+
 /// Render findings as a self-contained HTML report.
 ///
 /// `scan_root` is used to compute stable fingerprints shown in each finding's
@@ -25,20 +27,31 @@ pub(crate) fn render_fingerprinted(
     verdict: &PolicyVerdict,
     target_name: &str,
 ) -> Result<String> {
-    let mut sorted: Vec<(&Finding, &String)> = findings.iter().zip(fingerprints).collect();
-    sorted.sort_by(|(a, _), (b, _)| {
-        b.severity
-            .cmp(&a.severity)
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    let model = ReportModel::build(
+        findings,
+        fingerprints,
+        Some(verdict),
+        target_name,
+        Path::new(""),
+        &[],
+    );
+    let mut sorted: Vec<&ReportFinding<'_>> = model.entries.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.finding
+            .severity
+            .cmp(&a.finding.severity)
+            .then_with(|| a.finding.rule_id.cmp(&b.finding.rule_id))
     });
 
-    let severity_counts = SeverityCounts::from_findings(findings);
+    let severity_counts = model.summary;
     let status_class = if verdict.pass { "pass" } else { "fail" };
     let status_text = if verdict.pass { "PASS" } else { "FAIL" };
 
     let finding_rows: String = sorted
         .iter()
-        .map(|&(f, fingerprint)| {
+        .map(|entry| {
+            let f = entry.finding;
+            let fingerprint = entry.fingerprint;
             let sev_class = severity_class(f.severity);
             let location = f
                 .location
@@ -228,36 +241,6 @@ pub(crate) fn render_fingerprinted(
     );
 
     Ok(html)
-}
-
-struct SeverityCounts {
-    critical: usize,
-    high: usize,
-    medium: usize,
-    low: usize,
-    info: usize,
-}
-
-impl SeverityCounts {
-    fn from_findings(findings: &[Finding]) -> Self {
-        let mut counts = Self {
-            critical: 0,
-            high: 0,
-            medium: 0,
-            low: 0,
-            info: 0,
-        };
-        for f in findings {
-            match f.severity {
-                Severity::Critical => counts.critical += 1,
-                Severity::High => counts.high += 1,
-                Severity::Medium => counts.medium += 1,
-                Severity::Low => counts.low += 1,
-                Severity::Info => counts.info += 1,
-            }
-        }
-        counts
-    }
 }
 
 fn severity_class(s: Severity) -> &'static str {

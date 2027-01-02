@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::config::ScanPathFilter;
 use crate::ir::{Language, SourceFile};
@@ -59,7 +60,7 @@ pub(crate) struct InventoryStats {
 
 /// Cached source and manifest inventory rooted at a scan directory.
 pub(crate) struct FileInventory {
-    root: CheckedDir,
+    root: Arc<CheckedDir>,
     source_files: Vec<SourceFile>,
     by_path: HashMap<PathBuf, usize>,
     extra_texts: HashMap<PathBuf, Option<String>>,
@@ -68,9 +69,9 @@ pub(crate) struct FileInventory {
 
 impl FileInventory {
     /// Cache known metadata names without walking or reading the tree.
-    pub(super) fn for_metadata(root: CheckedDir) -> Self {
+    pub(super) fn for_metadata(root: impl Into<Arc<CheckedDir>>) -> Self {
         Self {
-            root,
+            root: root.into(),
             source_files: Vec::new(),
             by_path: HashMap::new(),
             extra_texts: HashMap::new(),
@@ -89,10 +90,11 @@ impl FileInventory {
     }
 
     pub(super) fn collect_checked(
-        root: CheckedDir,
+        root: impl Into<Arc<CheckedDir>>,
         filter: &ScanPathFilter,
         keep_language: fn(Language) -> bool,
     ) -> Self {
+        let root = root.into();
         let coverage = filter.coverage();
         let mut source_files = Vec::new();
         let mut by_path = HashMap::new();

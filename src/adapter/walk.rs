@@ -142,10 +142,12 @@ pub(crate) const PRUNED_DIRS: &[PrunedDir] = &[
     },
 ];
 
+use std::sync::Arc;
+
 /// A checked directory for speculative framework probes. A missing optional
 /// path is normal. Other failures can make a negative detection inconclusive.
 pub(super) struct DetectionRoot<'a> {
-    pub(super) checked: CheckedDir,
+    pub(super) checked: Arc<CheckedDir>,
     filter: &'a ScanPathFilter,
 }
 
@@ -161,6 +163,10 @@ impl<'a> DetectionRoot<'a> {
     }
 
     pub(super) fn from_checked(checked: CheckedDir, filter: &'a ScanPathFilter) -> Self {
+        Self::from_shared(Arc::new(checked), filter)
+    }
+
+    pub(super) fn from_shared(checked: Arc<CheckedDir>, filter: &'a ScanPathFilter) -> Self {
         Self { checked, filter }
     }
 

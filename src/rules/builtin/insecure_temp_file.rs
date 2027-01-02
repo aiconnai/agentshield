@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{SourceLang, full_line_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, SourceLang, full_line_location, scan_py_ts_line_rule};
 
 /// SHIELD-025: Insecure Temporary File Creation
 ///
@@ -47,6 +47,49 @@ static TS_INSECURE_TEMP_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex pattern is valid")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-025",
+        py_regex: &PY_INSECURE_TEMP_RE,
+        ts_regex: &TS_INSECURE_TEMP_RE,
+        build_finding: |source, lang, line_idx, line, _mat| {
+            let loc = full_line_location(source, line_idx, line);
+            let (description, remediation) = match lang {
+                SourceLang::Python => (
+                    "Predictable shared directory (/tmp) or insecure tempfile.mktemp() usage",
+                    "Use 'tempfile.NamedTemporaryFile()', 'tempfile.TemporaryDirectory()', or secure temp directories with strict mode (0600) instead of predictable /tmp paths or 'tempfile.mktemp()'.",
+                ),
+                SourceLang::TypeScriptOrJs => (
+                    "Predictable shared directory (/tmp) file write detected",
+                    "Use 'fs.mkdtempSync()' or unique cryptographic prefixes inside dedicated per-user temporary directories instead of static /tmp paths.",
+                ),
+            };
+
+            Some(Finding {
+                rule_id: "SHIELD-025".into(),
+                rule_name: "Insecure Temporary File Creation".into(),
+                severity: Severity::Medium,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::ArbitraryFileAccess,
+                message: format!(
+                    "Insecure temporary file creation detected in '{}' at line {}",
+                    source.path.display(),
+                    line_idx + 1
+                ),
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: description.into(),
+                    location: Some(loc),
+                    snippet: Some(line.trim().to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(remediation.into()),
+                cwe_id: Some("CWE-377".into()),
+            })
+        },
+    }
+}
+
 impl Detector for InsecureTempFileDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -62,50 +105,7 @@ impl Detector for InsecureTempFileDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_INSECURE_TEMP_RE,
-            &TS_INSECURE_TEMP_RE,
-            |source, lang, line_idx, line, _mat| {
-                let loc = full_line_location(source, line_idx, line);
-                let (description, remediation) = match lang {
-                    SourceLang::Python => (
-                        "Predictable shared directory (/tmp) or insecure tempfile.mktemp() usage",
-                        "Use 'tempfile.NamedTemporaryFile()', 'tempfile.TemporaryDirectory()', or secure temp directories with strict mode (0600) instead of predictable /tmp paths or 'tempfile.mktemp()'.",
-                    ),
-                    SourceLang::TypeScriptOrJs => (
-                        "Predictable shared directory (/tmp) file write detected",
-                        "Use 'fs.mkdtempSync()' or unique cryptographic prefixes inside dedicated per-user temporary directories instead of static /tmp paths.",
-                    ),
-                };
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-025".into(),
-                    rule_name: "Insecure Temporary File Creation".into(),
-                    severity: Severity::Medium,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::ArbitraryFileAccess,
-                    message: format!(
-                        "Insecure temporary file creation detected in '{}' at line {}",
-                        source.path.display(),
-                        line_idx + 1
-                    ),
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: description.into(),
-                        location: Some(loc),
-                        snippet: Some(line.trim().to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(remediation.into()),
-                    cwe_id: Some("CWE-377".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

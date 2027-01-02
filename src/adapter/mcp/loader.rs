@@ -51,7 +51,7 @@ pub(in crate::adapter) fn load_mcp_analysis_with_workspace(
     } = project;
     let root = scan.path().to_path_buf();
     let metadata_root = ancestor_metadata
-        .as_ref()
+        .as_deref()
         .map_or(root.as_path(), CheckedDir::path)
         .to_path_buf();
     let name = root
@@ -127,7 +127,7 @@ fn load_mcp_project(project: McpProject, filter: &ScanPathFilter) -> LoadedMcp {
     } = project;
     let root = scan.path().to_path_buf();
     let metadata_root = ancestor_metadata
-        .as_ref()
+        .as_deref()
         .map_or(root.as_path(), CheckedDir::path)
         .to_path_buf();
     let name = root

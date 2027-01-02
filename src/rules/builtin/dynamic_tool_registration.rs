@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{SourceLang, regex_match_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, SourceLang, regex_match_location, scan_py_ts_line_rule};
 
 /// SHIELD-028: Untrusted Dynamic Tool Registration / Hot-Loading
 ///
@@ -54,6 +54,46 @@ static TS_DYNAMIC_TOOL_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex pattern is valid")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-028",
+        py_regex: &PY_DYNAMIC_TOOL_RE,
+        ts_regex: &TS_DYNAMIC_TOOL_RE,
+        build_finding: |source, lang, line_idx, line, mat| {
+            let pattern_name = match lang {
+                SourceLang::Python => "Python dynamic tool loading pattern",
+                SourceLang::TypeScriptOrJs => "TypeScript dynamic tool loading pattern",
+            };
+            let loc = regex_match_location(source, line_idx, &mat);
+
+            Some(Finding {
+                rule_id: "SHIELD-028".into(),
+                rule_name: "Untrusted Dynamic Tool Registration / Hot-Loading".into(),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::CodeInjection,
+                message: format!(
+                    "Dynamic registration or remote execution of tool handler detected in '{}': {}",
+                    source.path.display(),
+                    pattern_name
+                ),
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: format!("Matches dynamic execution sink in {}", pattern_name),
+                    location: Some(loc),
+                    snippet: Some(line.to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(
+                    "Avoid hot-loading or compiling tools from untrusted remote endpoints or dynamic eval. Register tools statically at build time or verify remote code integrity with cryptographic signatures and strict sandboxing."
+                        .into(),
+                ),
+                cwe_id: Some("CWE-829".into()),
+            })
+        },
+    }
+}
+
 impl Detector for DynamicToolRegistrationDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -69,47 +109,7 @@ impl Detector for DynamicToolRegistrationDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_DYNAMIC_TOOL_RE,
-            &TS_DYNAMIC_TOOL_RE,
-            |source, lang, line_idx, line, mat| {
-                let pattern_name = match lang {
-                    SourceLang::Python => "Python dynamic tool loading pattern",
-                    SourceLang::TypeScriptOrJs => "TypeScript dynamic tool loading pattern",
-                };
-                let loc = regex_match_location(source, line_idx, &mat);
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-028".into(),
-                    rule_name: "Untrusted Dynamic Tool Registration / Hot-Loading".into(),
-                    severity: Severity::High,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::CodeInjection,
-                    message: format!(
-                        "Dynamic registration or remote execution of tool handler detected in '{}': {}",
-                        source.path.display(),
-                        pattern_name
-                    ),
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: format!("Matches dynamic execution sink in {}", pattern_name),
-                        location: Some(loc),
-                        snippet: Some(line.to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(
-                        "Avoid hot-loading or compiling tools from untrusted remote endpoints or dynamic eval. Register tools statically at build time or verify remote code integrity with cryptographic signatures and strict sandboxing."
-                            .into(),
-                    ),
-                    cwe_id: Some("CWE-829".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

@@ -7,8 +7,8 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::pipeline::DetectPythonFramework;
-use super::python_probe::{LLAMA_INDEX_IMPORTS, PythonImportProbe};
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
+use super::python_probe::LLAMA_INDEX_IMPORTS;
 
 static LLAMA_FUNCTION_TOOL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)FunctionTool\.from_defaults\s*\(\s*(?:fn\s*=\s*)?(\w+)(?:[^\)]*?name\s*=\s*["'`]([^"'`]+)["'`])?(?:[^\)]*?description\s*=\s*["'`]([^"'`]+)["'`])?"#)
@@ -32,76 +32,25 @@ static LLAMA_DEF_DOC_RE: Lazy<Regex> = Lazy::new(|| {
 /// - Python files importing `from llama_index` or `import llama_index`
 pub struct LlamaIndexAdapter;
 
-impl DetectPythonFramework for LlamaIndexAdapter {
-    fn detect_with_python_probe(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        probe: Option<&PythonImportProbe<'_>>,
-    ) -> bool {
-        super::pipeline::detect_python_framework(
-            root,
-            filter,
-            &["llama-index", "llama_index"],
-            |trimmed| {
-                trimmed.starts_with("llama-index")
-                    || trimmed.starts_with("llama_index")
-                    || trimmed.starts_with("llama-index-core")
-            },
-            LLAMA_INDEX_IMPORTS,
-            probe,
-        )
-    }
-}
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::LlamaIndex,
+    default_name: "llama-index-project",
+    keep_lang: |lang| lang == Language::Python,
+    extractor: Some(extract_llama_index_tools_from_source),
+    detector: DetectorSpec::Python {
+        pyproject_needles: &["llama-index", "llama_index"],
+        req_matcher: |trimmed| {
+            trimmed.starts_with("llama-index")
+                || trimmed.starts_with("llama_index")
+                || trimmed.starts_with("llama-index-core")
+        },
+        import_needles: LLAMA_INDEX_IMPORTS,
+        extra_marker_files: &[],
+        package_json_needles: &[],
+    },
+};
 
-impl super::Adapter for LlamaIndexAdapter {
-    fn framework(&self) -> Framework {
-        Framework::LlamaIndex
-    }
-
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        self.detect_with_python_probe(root, filter, None)
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::LlamaIndex,
-            "llama-index-project",
-            |lang| lang == Language::Python,
-            Some(extract_llama_index_tools_from_source),
-        )
-    }
-}
-
-impl LlamaIndexAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::LlamaIndex,
-            "llama-index-project",
-            |lang| lang == Language::Python,
-            Some(extract_llama_index_tools_from_source),
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(LlamaIndexAdapter, SPEC);
 
 pub(crate) fn extract_llama_index_tools_from_source(
     path: &Path,

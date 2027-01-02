@@ -142,7 +142,15 @@ pub fn is_rule_autofixable(rule_id: &str) -> bool {
 impl Finding {
     /// Checks file type and evidence. The patch engine also validates live source.
     pub fn is_autofixable(&self) -> bool {
-        crate::fix::supports_finding(self)
+        let (Some(loc), Some(evidence)) = (&self.location, self.evidence.first()) else {
+            return false;
+        };
+        crate::fix::support::supports_finding_spec(
+            &self.rule_id,
+            &loc.file,
+            loc.line,
+            &evidence.description,
+        )
     }
 
     /// Legacy (scheme v1) fingerprint, kept for backward compatibility.

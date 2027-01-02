@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use once_cell::sync::Lazy;
-use regex::{Match, Regex};
+use regex::{Match, Regex, RegexSet};
 
 use crate::ir::{Language, ScanTarget, SourceFile, SourceLocation};
 use crate::rules::Finding;
@@ -105,6 +106,110 @@ pub(super) fn regex_match_location(
         end_line: Some(line_idx + 1),
         end_column: Some(mat.end() + 1),
     }
+}
+
+/// Declarative descriptor for a line-level Python/TypeScript regex detector
+/// that can be evaluated together in a single pass over `target.source_files`.
+pub(super) struct PyTsLineRule {
+    pub(super) id: &'static str,
+    pub(super) py_regex: &'static Lazy<Regex>,
+    pub(super) ts_regex: &'static Lazy<Regex>,
+    pub(super) build_finding:
+        fn(&SourceFile, SourceLang, usize, &str, Match<'_>) -> Option<Finding>,
+}
+
+/// Evaluates a single [`PyTsLineRule`] against `target` (used by standalone
+/// `Detector::run` calls).
+pub(super) fn scan_py_ts_line_rule(target: &ScanTarget, rule: &PyTsLineRule) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    scan_py_ts_regex_matches(
+        target,
+        rule.py_regex,
+        rule.ts_regex,
+        |source, lang, line_idx, line, mat| {
+            if let Some(finding) = (rule.build_finding)(source, lang, line_idx, line, mat) {
+                findings.push(finding);
+            }
+        },
+    );
+    findings
+}
+
+/// Compiled `RegexSet` prefilter executing all registered [`PyTsLineRule`]s in
+/// a single pass over `target.source_files`, returning findings bucketed by
+/// rule id so `RuleEngine` preserves exact detector ordering.
+pub(in crate::rules) struct SinglePassPyTsScanner {
+    rules: Vec<PyTsLineRule>,
+    py_set: RegexSet,
+    ts_set: RegexSet,
+}
+
+impl SinglePassPyTsScanner {
+    pub(super) fn new(rules: Vec<PyTsLineRule>) -> Self {
+        let py_set = RegexSet::new(rules.iter().map(|rule| rule.py_regex.as_str()))
+            .expect("single-pass python regex set patterns are valid");
+        let ts_set = RegexSet::new(rules.iter().map(|rule| rule.ts_regex.as_str()))
+            .expect("single-pass typescript regex set patterns are valid");
+        Self {
+            rules,
+            py_set,
+            ts_set,
+        }
+    }
+
+    pub(in crate::rules) fn contains_rule(&self, id: &str) -> bool {
+        self.rules.iter().any(|rule| rule.id == id)
+    }
+
+    pub(in crate::rules) fn scan(
+        &self,
+        target: &ScanTarget,
+    ) -> HashMap<&'static str, Vec<Finding>> {
+        let mut buckets: Vec<Vec<Finding>> = (0..self.rules.len()).map(|_| Vec::new()).collect();
+
+        for source in &target.source_files {
+            let Some(lang) = classify_source_lang(source) else {
+                continue;
+            };
+            let set = match lang {
+                SourceLang::Python => &self.py_set,
+                SourceLang::TypeScriptOrJs => &self.ts_set,
+            };
+
+            for (line_idx, line) in source.content.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || is_comment_line(trimmed) {
+                    continue;
+                }
+                for rule_idx in set.matches(line).iter() {
+                    let rule = &self.rules[rule_idx];
+                    let regex = match lang {
+                        SourceLang::Python => rule.py_regex,
+                        SourceLang::TypeScriptOrJs => rule.ts_regex,
+                    };
+                    if let Some(mat) = regex.find(line)
+                        && let Some(finding) =
+                            (rule.build_finding)(source, lang, line_idx, line, mat)
+                    {
+                        buckets[rule_idx].push(finding);
+                    }
+                }
+            }
+        }
+
+        self.rules
+            .iter()
+            .zip(buckets)
+            .map(|(rule, findings)| (rule.id, findings))
+            .collect()
+    }
+}
+
+pub(super) fn single_pass_scanner(
+    init: fn() -> Vec<PyTsLineRule>,
+) -> &'static SinglePassPyTsScanner {
+    static SCANNER: OnceLock<SinglePassPyTsScanner> = OnceLock::new();
+    SCANNER.get_or_init(|| SinglePassPyTsScanner::new(init()))
 }
 
 /// Scans all Python and TypeScript/JavaScript source files in `target`, matching

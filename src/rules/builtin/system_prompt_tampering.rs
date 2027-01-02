@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{SourceLang, full_line_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, SourceLang, full_line_location, scan_py_ts_line_rule};
 
 /// SHIELD-023: System Prompt Injection Surface
 ///
@@ -58,6 +58,55 @@ static TS_SYSTEM_PROMPT_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex pattern is valid")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-023",
+        py_regex: &PY_SYSTEM_PROMPT_RE,
+        ts_regex: &TS_SYSTEM_PROMPT_RE,
+        build_finding: |source, lang, line_idx, line, _mat| {
+            let loc = full_line_location(source, line_idx, line);
+            let (message, description, remediation) = match lang {
+                SourceLang::Python => (
+                    format!(
+                        "Dynamic interpolation detected in system prompt in '{}' (line {})",
+                        source.path.display(),
+                        line_idx + 1
+                    ),
+                    "System instructions constructed via dynamic string formatting",
+                    "Keep system instructions static and immutable. Pass dynamic inputs strictly in user messages or wrap them in structural isolation delimiters (e.g. `<user_input>{param}</user_input>`).",
+                ),
+                SourceLang::TypeScriptOrJs => (
+                    format!(
+                        "Dynamic template interpolation detected in system prompt in '{}' (line {})",
+                        source.path.display(),
+                        line_idx + 1
+                    ),
+                    "System instructions constructed via template literal interpolation",
+                    "Keep system instructions static and immutable. Pass dynamic inputs strictly in user messages or wrap them in structural isolation delimiters (e.g. `<user_input>${param}</user_input>`).",
+                ),
+            };
+
+            Some(Finding {
+                rule_id: "SHIELD-023".into(),
+                rule_name: "System Prompt Injection Surface".into(),
+                severity: Severity::High,
+                confidence: Confidence::High,
+                attack_category: AttackCategory::PromptInjectionSurface,
+                message,
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: description.into(),
+                    location: Some(loc),
+                    snippet: Some(line.trim().to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(remediation.into()),
+                cwe_id: Some("CWE-74".into()),
+            })
+        },
+    }
+}
+
 impl Detector for SystemPromptTamperingDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -73,56 +122,7 @@ impl Detector for SystemPromptTamperingDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_SYSTEM_PROMPT_RE,
-            &TS_SYSTEM_PROMPT_RE,
-            |source, lang, line_idx, line, _mat| {
-                let loc = full_line_location(source, line_idx, line);
-                let (message, description, remediation) = match lang {
-                    SourceLang::Python => (
-                        format!(
-                            "Dynamic interpolation detected in system prompt in '{}' (line {})",
-                            source.path.display(),
-                            line_idx + 1
-                        ),
-                        "System instructions constructed via dynamic string formatting",
-                        "Keep system instructions static and immutable. Pass dynamic inputs strictly in user messages or wrap them in structural isolation delimiters (e.g. `<user_input>{param}</user_input>`).",
-                    ),
-                    SourceLang::TypeScriptOrJs => (
-                        format!(
-                            "Dynamic template interpolation detected in system prompt in '{}' (line {})",
-                            source.path.display(),
-                            line_idx + 1
-                        ),
-                        "System instructions constructed via template literal interpolation",
-                        "Keep system instructions static and immutable. Pass dynamic inputs strictly in user messages or wrap them in structural isolation delimiters (e.g. `<user_input>${param}</user_input>`).",
-                    ),
-                };
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-023".into(),
-                    rule_name: "System Prompt Injection Surface".into(),
-                    severity: Severity::High,
-                    confidence: Confidence::High,
-                    attack_category: AttackCategory::PromptInjectionSurface,
-                    message,
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: description.into(),
-                        location: Some(loc),
-                        snippet: Some(line.trim().to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(remediation.into()),
-                    cwe_id: Some("CWE-74".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

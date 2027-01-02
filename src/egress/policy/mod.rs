@@ -15,6 +15,8 @@ pub use domain::DomainPolicy;
 pub(crate) use host::normalize_host;
 pub use merge::{AuditPolicy, RateLimitPolicy};
 pub use network::NetworkPolicy;
+#[cfg(feature = "runtime")]
+pub(crate) use types::CompiledPolicy;
 pub use types::EgressPolicy;
 
 #[cfg(test)]

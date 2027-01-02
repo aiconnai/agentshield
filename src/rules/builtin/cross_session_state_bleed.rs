@@ -6,7 +6,7 @@ use crate::rules::{
     AttackCategory, Confidence, Detector, Evidence, Finding, OwaspMcp, RuleMetadata, Severity,
 };
 
-use super::source_scan::{regex_match_location, scan_py_ts_regex_matches};
+use super::source_scan::{PyTsLineRule, regex_match_location, scan_py_ts_line_rule};
 
 /// SHIELD-029: Cross-Session State Bleed in Multi-Tenant Agents
 ///
@@ -48,6 +48,42 @@ static TS_GLOBAL_STATE_RE: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex pattern is valid")
 });
 
+pub(super) fn line_rule() -> PyTsLineRule {
+    PyTsLineRule {
+        id: "SHIELD-029",
+        py_regex: &PY_GLOBAL_STATE_RE,
+        ts_regex: &TS_GLOBAL_STATE_RE,
+        build_finding: |source, lang, line_idx, line, mat| {
+            let loc = regex_match_location(source, line_idx, &mat);
+
+            Some(Finding {
+                rule_id: "SHIELD-029".into(),
+                rule_name: "Cross-Session State Bleed in Multi-Tenant Agents".into(),
+                severity: Severity::Medium,
+                confidence: Confidence::Medium,
+                attack_category: AttackCategory::DataExfiltration,
+                message: format!(
+                    "Unbounded global mutable session accumulator detected in '{}' ({})",
+                    source.path.display(),
+                    lang.label()
+                ),
+                location: Some(loc.clone()),
+                evidence: vec![Evidence {
+                    description: "Global mutable session collection pattern match".into(),
+                    location: Some(loc),
+                    snippet: Some(line.to_string()),
+                }],
+                taint_path: None,
+                remediation: Some(
+                    "Avoid module-level global accumulators for user or session data. Pass session state explicitly via request contexts, ContextVar, AsyncLocalStorage, or external isolated cache stores with TTLs."
+                        .into(),
+                ),
+                cwe_id: Some("CWE-488".into()),
+            })
+        },
+    }
+}
+
 impl Detector for CrossSessionStateBleedDetector {
     fn metadata(&self) -> RuleMetadata {
         RuleMetadata {
@@ -63,43 +99,7 @@ impl Detector for CrossSessionStateBleedDetector {
     }
 
     fn run(&self, target: &ScanTarget) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        scan_py_ts_regex_matches(
-            target,
-            &PY_GLOBAL_STATE_RE,
-            &TS_GLOBAL_STATE_RE,
-            |source, lang, line_idx, line, mat| {
-                let loc = regex_match_location(source, line_idx, &mat);
-
-                findings.push(Finding {
-                    rule_id: "SHIELD-029".into(),
-                    rule_name: "Cross-Session State Bleed in Multi-Tenant Agents".into(),
-                    severity: Severity::Medium,
-                    confidence: Confidence::Medium,
-                    attack_category: AttackCategory::DataExfiltration,
-                    message: format!(
-                        "Unbounded global mutable session accumulator detected in '{}' ({})",
-                        source.path.display(),
-                        lang.label()
-                    ),
-                    location: Some(loc.clone()),
-                    evidence: vec![Evidence {
-                        description: "Global mutable session collection pattern match".into(),
-                        location: Some(loc),
-                        snippet: Some(line.to_string()),
-                    }],
-                    taint_path: None,
-                    remediation: Some(
-                        "Avoid module-level global accumulators for user or session data. Pass session state explicitly via request contexts, ContextVar, AsyncLocalStorage, or external isolated cache stores with TTLs."
-                            .into(),
-                    ),
-                    cwe_id: Some("CWE-488".into()),
-                });
-            },
-        );
-
-        findings
+        scan_py_ts_line_rule(target, &line_rule())
     }
 }
 

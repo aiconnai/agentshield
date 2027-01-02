@@ -8,6 +8,7 @@ pub(crate) mod inventory;
 pub mod langchain;
 pub mod llama_index;
 pub mod mcp;
+mod mcp_config;
 pub(super) mod mcp_metadata;
 pub mod openclaw;
 mod pipeline;
@@ -25,9 +26,9 @@ use crate::error::{Result, ShieldError};
 use crate::ir::{Framework, ScanTarget};
 use crate::parser::syntax_cache::SyntaxTreeCache;
 
-use pipeline::DetectPythonFramework;
 use python_probe::PythonImportProbe;
-use workspace::WorkspaceSnapshot;
+use walk::DetectionRoot;
+use workspace::{ScanContext, WorkspaceSnapshot};
 
 pub(crate) fn validate_scan_root(root: &Path) -> Result<()> {
     checked_scan_root(root).map(drop)
@@ -57,6 +58,7 @@ trait AnalysisAdapter: Send + Sync {
         &self,
         root: &Path,
         filter: &ScanPathFilter,
+        directory: &DetectionRoot<'_>,
         python: &PythonImportProbe<'_>,
         workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>>;
@@ -123,42 +125,52 @@ impl AdapterSpec {
             Self::Mcp => Box::new(mcp::McpAnalysisAdapter),
             Self::OpenClaw => Box::new(workspace_analysis_adapter(
                 openclaw::OpenClawAdapter,
+                |adapter, directory, _, _| adapter.detect_in(directory),
                 openclaw::OpenClawAdapter::load_with_workspace,
             )),
             Self::Hermes => Box::new(workspace_analysis_adapter(
                 hermes::HermesAgentAdapter,
+                |adapter, directory, _, _| adapter.detect_in(directory),
                 hermes::HermesAgentAdapter::load_with_workspace,
             )),
-            Self::CrewAi => Box::new(workspace_python_analysis_adapter(
+            Self::CrewAi => Box::new(workspace_analysis_adapter(
                 crewai::CrewAiAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 crewai::CrewAiAdapter::load_with_workspace,
             )),
-            Self::LangChain => Box::new(workspace_python_analysis_adapter(
+            Self::LangChain => Box::new(workspace_analysis_adapter(
                 langchain::LangChainAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 langchain::LangChainAdapter::load_with_workspace,
             )),
             Self::GptActions => Box::new(workspace_analysis_adapter(
                 gpt_actions::GptActionsAdapter,
+                |adapter, directory, filter, _| adapter.detect_in(directory, filter),
                 gpt_actions::GptActionsAdapter::load_with_workspace,
             )),
             Self::CursorRules => Box::new(workspace_analysis_adapter(
                 cursor_rules::CursorRulesAdapter,
+                |adapter, directory, _, _| adapter.detect_in(directory),
                 cursor_rules::CursorRulesAdapter::load_with_workspace,
             )),
             Self::VercelAi => Box::new(workspace_analysis_adapter(
                 vercel_ai::VercelAiAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 vercel_ai::VercelAiAdapter::load_with_workspace,
             )),
-            Self::AutoGen => Box::new(workspace_python_analysis_adapter(
+            Self::AutoGen => Box::new(workspace_analysis_adapter(
                 autogen::AutoGenAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 autogen::AutoGenAdapter::load_with_workspace,
             )),
-            Self::LlamaIndex => Box::new(workspace_python_analysis_adapter(
+            Self::LlamaIndex => Box::new(workspace_analysis_adapter(
                 llama_index::LlamaIndexAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 llama_index::LlamaIndexAdapter::load_with_workspace,
             )),
-            Self::SemanticKernel => Box::new(workspace_python_analysis_adapter(
+            Self::SemanticKernel => Box::new(workspace_analysis_adapter(
                 semantic_kernel::SemanticKernelAdapter,
+                |adapter, directory, _, python| adapter.detect_in(directory, Some(python)),
                 semantic_kernel::SemanticKernelAdapter::load_with_workspace,
             )),
         }
@@ -186,7 +198,8 @@ fn analysis_adapters() -> &'static [AdapterSpec] {
     })
 }
 
-type DetectFramework<A> = fn(&A, &Path, &ScanPathFilter, &PythonImportProbe<'_>) -> bool;
+type DetectFramework<A> =
+    fn(&A, &DetectionRoot<'_>, &ScanPathFilter, &PythonImportProbe<'_>) -> bool;
 type LoadWithWorkspace<A> =
     fn(&A, &Path, &ScanPathFilter, &mut WorkspaceSnapshot) -> Result<Vec<ScanTarget>>;
 
@@ -205,10 +218,11 @@ impl<A: Adapter> AnalysisAdapter for WorkspaceAnalysisAdapter<A> {
         &self,
         root: &Path,
         filter: &ScanPathFilter,
+        directory: &DetectionRoot<'_>,
         python: &PythonImportProbe<'_>,
         workspace: &mut WorkspaceSnapshot,
     ) -> Option<Result<Vec<AnalysisBundle>>> {
-        (self.detect)(&self.adapter, root, filter, python).then(|| {
+        (self.detect)(&self.adapter, directory, filter, python).then(|| {
             let targets = (self.load)(&self.adapter, root, filter, workspace)?;
             Ok(targets
                 .into_iter()
@@ -236,26 +250,17 @@ impl<A: Adapter> AnalysisAdapter for WorkspaceAnalysisAdapter<A> {
     }
 }
 
-fn workspace_analysis_adapter<A>(adapter: A, load: LoadWithWorkspace<A>) -> impl AnalysisAdapter
+fn workspace_analysis_adapter<A>(
+    adapter: A,
+    detect: DetectFramework<A>,
+    load: LoadWithWorkspace<A>,
+) -> impl AnalysisAdapter
 where
     A: Adapter + 'static + Send + Sync,
 {
     WorkspaceAnalysisAdapter {
         adapter,
-        detect: |adapter, root, filter, _| adapter.detect_with_filter(root, filter),
-        load,
-    }
-}
-
-fn workspace_python_analysis_adapter<A: DetectPythonFramework + 'static>(
-    adapter: A,
-    load: LoadWithWorkspace<A>,
-) -> impl AnalysisAdapter {
-    WorkspaceAnalysisAdapter {
-        adapter,
-        detect: |adapter, root, filter, python| {
-            adapter.detect_with_python_probe(root, filter, Some(python))
-        },
+        detect,
         load,
     }
 }
@@ -319,19 +324,21 @@ pub(crate) fn auto_detect_analysis_with_filter(
     root: &Path,
     filter: &ScanPathFilter,
 ) -> Result<(Vec<AnalysisBundle>, SyntaxTreeCache)> {
-    let checked = checked_scan_root(root)?;
-    let workspace_root = checked_scan_root(root)?;
-    let directory = walk::DetectionRoot::from_checked(checked, filter);
+    let mut context = ScanContext::open(root)?;
+    let directory = context.detection_root(filter);
     let python = PythonImportProbe::new(&directory);
-    let mut workspace = WorkspaceSnapshot::new(workspace_root);
     let adapters = all_analysis_adapters();
     let mut all_bundles = Vec::new();
     let mut first_error = None;
 
     for adapter in &adapters {
-        if let Some(analysis) =
-            adapter.detect_and_load_analysis(root, filter, &python, &mut workspace)
-        {
+        if let Some(analysis) = adapter.detect_and_load_analysis(
+            root,
+            filter,
+            &directory,
+            &python,
+            context.workspace_mut(),
+        ) {
             match analysis {
                 Ok(bundles) => all_bundles.extend(bundles),
                 Err(e) => {
@@ -355,7 +362,7 @@ pub(crate) fn auto_detect_analysis_with_filter(
         return Err(first_error.unwrap_or_else(|| detection_error(root, filter)));
     }
 
-    Ok((all_bundles, workspace.into_syntax_cache()))
+    Ok((all_bundles, context.into_syntax_cache()))
 }
 
 fn detection_error(root: &Path, filter: &ScanPathFilter) -> ShieldError {

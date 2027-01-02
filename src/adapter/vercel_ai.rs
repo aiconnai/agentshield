@@ -7,7 +7,7 @@ use crate::config::ScanPathFilter;
 use crate::error::Result;
 use crate::ir::*;
 
-use super::walk::DetectionRoot;
+use super::pipeline::{DetectorSpec, FrameworkSpec, impl_framework_adapter};
 
 static VERCEL_TOOL_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(?s)(?:const|let|var|export\s+const|export\s+let)\s+(\w+)\s*=\s*tool\s*\(\s*\{(?:\s*description\s*:\s*["'`]([^"'`]+)["'`])?"#)
@@ -27,92 +27,24 @@ static VERCEL_PROPERTY_DESC_RE: Lazy<Regex> = Lazy::new(|| {
 /// - TypeScript / JavaScript files importing `from "ai"` or `from "@ai-sdk/"`
 pub struct VercelAiAdapter;
 
-impl super::Adapter for VercelAiAdapter {
-    fn framework(&self) -> Framework {
-        Framework::VercelAi
-    }
+const SPEC: FrameworkSpec = FrameworkSpec {
+    framework: Framework::VercelAi,
+    default_name: "vercel-ai-project",
+    keep_lang: |lang| matches!(lang, Language::TypeScript | Language::JavaScript),
+    extractor: Some(extract_vercel_ai_tools_from_source),
+    detector: DetectorSpec::JsTs {
+        marker_files: &["ai.config.ts", "ai.config.js"],
+        package_json_matcher: declares_ai_sdk_dependency,
+        import_needles: &[
+            "from 'ai'",
+            "from \"ai\"",
+            "from '@ai-sdk/",
+            "from \"@ai-sdk/",
+        ],
+    },
+};
 
-    fn detect(&self, root: &Path) -> bool {
-        self.detect_with_filter(root, &ScanPathFilter::for_ignore_tests(false))
-    }
-
-    fn detect_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> bool {
-        let Some(directory) = DetectionRoot::open(root, filter) else {
-            return false;
-        };
-        let package_json = root.join("package.json");
-        if let Some(content) = directory.read(&package_json) {
-            if declares_ai_sdk_dependency(&content) {
-                return true;
-            }
-        }
-
-        if directory.is_file(&root.join("ai.config.ts"))
-            || directory.is_file(&root.join("ai.config.js"))
-        {
-            return true;
-        }
-
-        for entry in directory.walk() {
-            let path = entry.path();
-
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default();
-            if !matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs") {
-                continue;
-            }
-
-            if let Some(content) = directory.read(path) {
-                if content.contains("from 'ai'")
-                    || content.contains("from \"ai\"")
-                    || content.contains("from '@ai-sdk/")
-                    || content.contains("from \"@ai-sdk/")
-                {
-                    return true;
-                }
-            }
-        }
-
-        false
-    }
-
-    fn load(&self, root: &Path, ignore_tests: bool) -> Result<Vec<ScanTarget>> {
-        let filter = ScanPathFilter::for_ignore_tests(ignore_tests);
-        self.load_with_filter(root, &filter)
-    }
-
-    fn load_with_filter(&self, root: &Path, filter: &ScanPathFilter) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target(
-            root,
-            filter,
-            Framework::VercelAi,
-            "vercel-ai-project",
-            |lang| matches!(lang, Language::TypeScript | Language::JavaScript),
-            Some(extract_vercel_ai_tools_from_source),
-        )
-    }
-}
-
-impl VercelAiAdapter {
-    pub(super) fn load_with_workspace(
-        &self,
-        root: &Path,
-        filter: &ScanPathFilter,
-        workspace: &mut super::workspace::WorkspaceSnapshot,
-    ) -> Result<Vec<ScanTarget>> {
-        super::pipeline::load_framework_target_with_workspace(
-            root,
-            filter,
-            Framework::VercelAi,
-            "vercel-ai-project",
-            |lang| matches!(lang, Language::TypeScript | Language::JavaScript),
-            Some(extract_vercel_ai_tools_from_source),
-            workspace,
-        )
-    }
-}
+impl_framework_adapter!(VercelAiAdapter, SPEC);
 
 /// Dependency sections of `package.json` that name a package this project uses.
 const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "devDependencies", "peerDependencies"];
