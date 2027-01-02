@@ -31,7 +31,7 @@ Use this checklist for public AgentShield releases.
 - [ ] Run `agentshield list-rules` and check the rule list for release drift.
 - [ ] If `runtime` is part of the release, build with `--features full` and smoke test `agentshield wrap`.
 - [ ] Confirm release workflow builds with `--features full`.
-- [ ] Confirm the release workflow `Check release invariants` job passed before any build matrix started.
+- [ ] Confirm the reusable quality gate (`.github/workflows/quality-gate.yml`, including `Check release invariants`, Rust fmt/clippy/tests/SemVer, Action helper tests, OMG BPMN 2.0.2 XSD + 19-mutant validation, and Python/VS Code conformance parity) passed before any tag publication job started across `release.yml`, `docker.yml`, `python.yml`, and `vscode.yml`.
 - [ ] Confirm release workflow fails when the pushed tag does not match `Cargo.toml`.
 - [ ] Confirm the Docker workflow publishes `ghcr.io/aiconnai/agentshield:<version>` without the leading `v` from the Git tag.
 - [ ] Confirm native release jobs smoke-check `agentshield --help` for the `wrap` command.
@@ -66,10 +66,18 @@ Use this checklist for public AgentShield releases.
 
 ## Post-release
 
+- [ ] Verify the 5 automated release channels (GitHub Release assets, GHCR amd64+arm64 manifests, PyPI, VS Code Marketplace, and GitHub Pages `install.sh`):
+  ```bash
+  .github/scripts/verify-release-channels.sh --mode automated "v${version:?set the release version}"
+  ```
 - [ ] Announce the release in the appropriate project channels.
 - [ ] Open follow-up issues for any known gaps deferred from the release.
 - [ ] Verify documentation links and badges after publication.
 - [ ] Update the published installer fallbacks and installation examples once
   the tagged Action, binary archives, and container image are available.
 - [ ] Update the repository formula and public Homebrew tap from the four
-  official Unix archive checksums. Verify installation from the tap.
+  official Unix archive checksums, publish to `crates.io` (`cargo publish`),
+  and verify the 2 manual release channels (`crates.io` and `aiconnai/homebrew-tap`):
+  ```bash
+  .github/scripts/verify-release-channels.sh --mode manual "v${version:?set the release version}"
+  ```

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentshield.dev/schemas/scan-status-v1.schema.json",
+  "title": "AgentShield ScanStatus (scan-status-v1)",
+  "description": "Canonical sidecar status artifact emitted by `agentshield scan --status-file <path>` to distinguish passed, failed_policy, no_adapter, and scan_error fail-closed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "outcome", "exit_code", "finding_count"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "scan-status-v1"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["passed", "failed_policy", "no_adapter", "scan_error"]
+    },
+    "exit_code": {
+      "type": "integer",
+      "enum": [0, 1, 2]
+    },
+    "finding_count": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "outcome": { "const": "passed" } }
+      },
+      "then": {
+        "properties": { "exit_code": { "const": 0 } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "outcome": { "const": "failed_policy" } }
+      },
+      "then": {
+        "properties": { "exit_code": { "const": 1 } }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": { "enum": ["no_adapter", "scan_error"] }
+        }
+      },
+      "then": {
+        "properties": {
+          "exit_code": { "const": 2 },
+          "finding_count": { "const": 0 }
+        }
+      }
+    }
+  ]
+}

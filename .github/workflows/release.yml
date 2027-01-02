@@ -12,20 +12,17 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  version-check:
-    name: Check release invariants
-    runs-on: ubuntu-latest
+  quality-gate:
+    name: Quality gate
+    uses: ./.github/workflows/quality-gate.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Ensure release invariants
-        run: .github/scripts/check-release-invariants.sh "$GITHUB_REF_NAME"
+    with:
+      tag: ${{ github.ref_name }}
 
   build:
     name: Build (${{ matrix.target }})
-    needs: version-check
+    needs: quality-gate
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

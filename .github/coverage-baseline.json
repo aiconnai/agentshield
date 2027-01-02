@@ -5,10 +5,13 @@
     ".github/scripts/check-docs.py",
     ".github/scripts/check-release-invariants.sh",
     ".github/scripts/check_coverage.py",
+    ".github/scripts/verify-release-channels.sh",
     "examples/claude-mcp/fixture/server.py",
     "examples/fastmcp-server/fixture/server.py",
     "examples/openai-agents-sdk/fixture/src/tools.ts",
     "examples/playwright-mcp/fixture/src/server.ts",
+    "scripts/action/classify_scan.py",
+    "scripts/action/pr_comment.py",
     "scripts/benchmark.py",
     "scripts/check.sh",
     "scripts/rtk-check.sh"

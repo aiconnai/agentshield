@@ -16,26 +16,18 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  version-check:
-    name: Check release invariants
-    runs-on: ubuntu-24.04
+  quality-gate:
+    name: Quality gate
+    uses: ./.github/workflows/quality-gate.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A manual run must build the requested tag, not the branch it was
-          # dispatched from.
-          ref: ${{ inputs.tag || github.ref }}
-
-      - name: Ensure release invariants
-        env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: .github/scripts/check-release-invariants.sh "$RELEASE_TAG"
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      ref: ${{ inputs.tag || github.ref }}
 
   metadata:
     name: Docker metadata
-    needs: version-check
+    needs: quality-gate
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -78,7 +70,7 @@ jobs:
   build:
     name: Build (${{ matrix.platform }})
     needs:
-      - version-check
+      - quality-gate
       - metadata
     runs-on: ${{ matrix.runner }}
     strategy:

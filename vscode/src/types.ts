@@ -8,10 +8,41 @@
  *   - column: 0-based (use directly for VS Code Position)
  */
 
+export interface ScanSummary {
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+}
+
+export interface CoverageEntry {
+  path: string;
+  reason: string;
+  detail?: string | null;
+}
+
+export interface ScanCoverage {
+  skipped_total: number;
+  skipped_truncated?: boolean;
+  skipped: CoverageEntry[];
+  parser?: Record<string, unknown>;
+  artifacts_read?: number;
+  lockfiles_detected?: number;
+  load_work?: Record<string, unknown>;
+}
+
 export interface AgentShieldReport {
+  schema_version?: string;
   tool_version?: string;
+  target?: string;
+  scan_root?: string;
+  generated_at?: string;
+  summary?: ScanSummary;
   findings: Finding[];
   verdict: PolicyVerdict;
+  coverage?: ScanCoverage;
 }
 
 export interface ScanStatus {
@@ -40,6 +71,8 @@ export interface Finding {
   cwe_id: string | null;
   /** Stable 64-char SHA-256 hex fingerprint; present in JSON output only. */
   fingerprint: string | null;
+  /** OWASP MCP Top 10 identifier when mapped (e.g. "MCP05"). */
+  owasp_mcp?: string;
   /** Whether AgentShield has a deterministic autofix for this finding. */
   autofixable?: boolean;
 }
@@ -77,6 +110,7 @@ export type AttackCategory =
   | "prompt_injection_surface"
   | "excessive_permissions"
   | "data_exfiltration"
-  | "capability_mismatch";
+  | "capability_mismatch"
+  | "sql_injection";
 
 export type Severity = "info" | "low" | "medium" | "high" | "critical";

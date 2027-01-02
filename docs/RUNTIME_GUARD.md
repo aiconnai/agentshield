@@ -363,6 +363,10 @@ are outside the pilot. For a selected tool, an unsupported or unreadable
 result is withheld and the client receives JSON-RPC error `-32003`. The tool
 may already have run, so treat this as a delivery failure before deciding to
 retry. Batches containing a selected tool are rejected before forwarding.
+See [ADR-001: Structured MCP Tool Result Redaction Contract](decisions/ADR-001-structured-mcp-results.md)
+for the formal `v1.x` contract decision, response-shape matrix, and regression
+test coverage (`tests/guard_structured_results.rs`, `tests/guard_http_chaining.rs`,
+and `tests/guard_session_isolation.rs`).
 
 #### Live pilot compatibility matrix
 

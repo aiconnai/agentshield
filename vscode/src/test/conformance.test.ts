@@ -102,3 +102,75 @@ test("VS Code parses shared report_contract_vectors.json and maps diagnostics ac
   assert.equal(d3.severity, vscodeMock.DiagnosticSeverity.Warning);
   assert.equal(outputLines.length, 0);
 });
+
+test("vscode/src/types.ts stays in parity with canonical scan-report and scan-status JSON Schemas", () => {
+  const repoRoot = path.resolve(__dirname, "..", "..", "..");
+  const reportSchema = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "schemas", "scan-report.schema.json"), "utf8")
+  );
+  const statusSchema = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "schemas", "scan-status-v1.schema.json"), "utf8")
+  );
+  const typesSource = fs.readFileSync(
+    path.join(repoRoot, "vscode", "src", "types.ts"),
+    "utf8"
+  );
+
+  // Every required top-level property of ScanReport must exist on AgentShieldReport
+  const reportBlock = /export interface AgentShieldReport\s*\{([\s\S]*?)\}/.exec(typesSource)?.[1];
+  assert.ok(reportBlock, "AgentShieldReport interface must exist in vscode/src/types.ts");
+  for (const field of reportSchema.required as string[]) {
+    assert.match(
+      reportBlock,
+      new RegExp(`\\b${field}\\??\\s*:`),
+      `AgentShieldReport is missing canonical schema property '${field}'`
+    );
+  }
+
+  // Every required Finding property must exist on Finding
+  const findingBlock = /export interface Finding\s*\{([\s\S]*?)\}/.exec(typesSource)?.[1];
+  assert.ok(findingBlock, "Finding interface must exist in vscode/src/types.ts");
+  for (const field of reportSchema.$defs.Finding.required as string[]) {
+    assert.match(
+      findingBlock,
+      new RegExp(`\\b${field}\\??\\s*:`),
+      `Finding is missing canonical schema property '${field}'`
+    );
+  }
+
+  // Every Severity and AttackCategory enum value must exist in types.ts
+  const severityBlock = /export type Severity\s*=([\s\S]*?);/.exec(typesSource)?.[1];
+  assert.ok(severityBlock, "Severity union must exist in vscode/src/types.ts");
+  for (const sev of reportSchema.$defs.Severity.enum as string[]) {
+    assert.ok(
+      severityBlock.includes(`"${sev}"`),
+      `Severity union is missing canonical value '${sev}'`
+    );
+  }
+
+  const categoryBlock = /export type AttackCategory\s*=([\s\S]*?);/.exec(typesSource)?.[1];
+  assert.ok(categoryBlock, "AttackCategory union must exist in vscode/src/types.ts");
+  for (const cat of reportSchema.$defs.AttackCategory.enum as string[]) {
+    assert.ok(
+      categoryBlock.includes(`"${cat}"`),
+      `AttackCategory union is missing canonical value '${cat}'`
+    );
+  }
+
+  // Every ScanStatus required field and outcome enum value must exist in types.ts
+  const statusBlock = /export interface ScanStatus\s*\{([\s\S]*?)\}/.exec(typesSource)?.[1];
+  assert.ok(statusBlock, "ScanStatus interface must exist in vscode/src/types.ts");
+  for (const field of statusSchema.required as string[]) {
+    assert.match(
+      statusBlock,
+      new RegExp(`\\b${field}\\??\\s*:`),
+      `ScanStatus is missing canonical schema property '${field}'`
+    );
+  }
+  for (const outcome of statusSchema.properties.outcome.enum as string[]) {
+    assert.ok(
+      statusBlock.includes(`"${outcome}"`),
+      `ScanStatus.outcome is missing canonical value '${outcome}'`
+    );
+  }
+});

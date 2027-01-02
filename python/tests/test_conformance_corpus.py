@@ -92,3 +92,82 @@ def test_python_scan_report_matches_shared_report_contract_corpus():
     # Fail-closed contract when `verdict.pass` is omitted
     missing_pass = agentshield.ScanReport.from_dict(doc["missing_pass_verdict_report"])
     assert missing_pass.passed is False
+
+
+def test_canonical_json_schemas_exist_and_align_with_python_scan(monkeypatch, tmp_path):
+    repo_root = CORPUS_DIR.parent.parent.parent
+    report_schema = json.loads(
+        (repo_root / "schemas/scan-report.schema.json").read_text(encoding="utf-8")
+    )
+    status_schema = json.loads(
+        (repo_root / "schemas/scan-status-v1.schema.json").read_text(encoding="utf-8")
+    )
+    assert report_schema["properties"]["schema_version"]["const"] == "1.0.0"
+    assert status_schema["properties"]["schema_version"]["const"] == "scan-status-v1"
+    assert set(status_schema["properties"]["outcome"]["enum"]) == {
+        "passed",
+        "failed_policy",
+        "no_adapter",
+        "scan_error",
+    }
+
+    # Verify fail-closed rejection when CLI exit code disagrees with verdict.pass
+    def _fake_cli(script_body: str) -> Path:
+        exe = tmp_path / "fake_agentshield.py"
+        exe.write_text(f"#!/usr/bin/env python3\n{script_body}\n", encoding="utf-8")
+        exe.chmod(0o755)
+        return exe
+
+    bad_pass_cli = _fake_cli(
+        'import json, sys\n'
+        'for i, a in enumerate(sys.argv):\n'
+        '    if a == "--status-file":\n'
+        '        open(sys.argv[i+1], "w").write(json.dumps({"schema_version": "scan-status-v1", "outcome": "passed", "exit_code": 0, "finding_count": 0}))\n'
+        'print(json.dumps({"schema_version": "1.0.0", "verdict": {"pass": False, "effective_findings": 0}, "findings": []}))\n'
+        'sys.exit(0)\n'
+    )
+    monkeypatch.setenv("AGENTSHIELD_BIN", str(bad_pass_cli))
+    agentshield.clear_binary_cache()
+    try:
+        with pytest.raises(agentshield.AgentShieldExecutionError, match="disagrees with exit code"):
+            agentshield.scan(tmp_path)
+
+        # Missing verdict.pass must fail closed inside scan()
+        missing_pass_cli = _fake_cli(
+            'import json, sys\n'
+            'print(json.dumps({"schema_version": "1.0.0", "verdict": {"effective_findings": 0}, "findings": []}))\n'
+            'sys.exit(0)\n'
+        )
+        monkeypatch.setenv("AGENTSHIELD_BIN", str(missing_pass_cli))
+        agentshield.clear_binary_cache()
+        with pytest.raises(agentshield.AgentShieldExecutionError, match="verdict.pass"):
+            agentshield.scan(tmp_path)
+
+        # Status-file finding_count disagreeing with report effective_findings must fail closed
+        count_mismatch_cli = _fake_cli(
+            'import json, sys\n'
+            'for i, a in enumerate(sys.argv):\n'
+            '    if a == "--status-file":\n'
+            '        open(sys.argv[i+1], "w").write(json.dumps({"schema_version": "scan-status-v1", "outcome": "passed", "exit_code": 0, "finding_count": 3}))\n'
+            'print(json.dumps({"schema_version": "1.0.0", "verdict": {"pass": True, "effective_findings": 0}, "findings": []}))\n'
+            'sys.exit(0)\n'
+        )
+        monkeypatch.setenv("AGENTSHIELD_BIN", str(count_mismatch_cli))
+        agentshield.clear_binary_cache()
+        with pytest.raises(agentshield.AgentShieldExecutionError, match="finding_count"):
+            agentshield.scan(tmp_path)
+
+        # Malformed scan-status-v1 artifact must fail closed
+        malformed_status_cli = _fake_cli(
+            'import sys\n'
+            'for i, a in enumerate(sys.argv):\n'
+            '    if a == "--status-file":\n'
+            '        open(sys.argv[i+1], "w").write("{not-json")\n'
+            'sys.exit(2)\n'
+        )
+        monkeypatch.setenv("AGENTSHIELD_BIN", str(malformed_status_cli))
+        agentshield.clear_binary_cache()
+        with pytest.raises(agentshield.AgentShieldExecutionError, match="scan-status-v1"):
+            agentshield.scan(tmp_path)
+    finally:
+        agentshield.clear_binary_cache()

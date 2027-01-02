@@ -542,7 +542,7 @@ def test_scan_subprocess_uses_explicit_utf8_encoding(monkeypatch, tmp_path):
     captured = {}
 
     class FakeProc:
-        returncode = 0
+        returncode = 1
         stdout = (
             '{"schema_version":"1.0.0","tool_version":"1.3.2","target":"demo",'
             '"scan_root":".","generated_at":"2026-12-29T00:00:00Z",'

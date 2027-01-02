@@ -4,6 +4,40 @@
 
 ## Recently shipped
 
+### Wave C contract schemas, quality gate, and BPMN 2.0.2 CI (`#132`)
+
+Shipped on `main` ahead of `v1.4.0`: canonical JSON Schemas
+(`schemas/scan-report.schema.json` and `schemas/scan-status-v1.schema.json`)
+enforced fail-closed in `agentshield.scan()` and cross-checked in Rust, Python,
+and VS Code conformance tests; multi-root VS Code workspace scanning with
+explicit coverage-gap reporting; a single reusable
+`.github/workflows/quality-gate.yml` invoked before tag publication across
+GitHub Release, GHCR, PyPI, and VS Code workflows; testable Action Python
+helpers under `scripts/action/`; automated (5-channel) vs manual (2-channel)
+release verification in `.github/scripts/verify-release-channels.sh`; OMG
+BPMN 2.0.2 XSD + 19-mutant validation in CI; and
+[ADR-001](decisions/ADR-001-structured-mcp-results.md) resolving the structured
+MCP result contract (retaining the fail-closed text-only boundary default in
+`v1.x`, backed by `tests/guard_structured_results.rs`).
+
+### Wave B architectural consolidation (`#131`)
+
+Shipped on `main` ahead of `v1.4.0`: shared `ScanContext` with a single
+`Arc<CheckedDir>`, declarative `FrameworkSpec` across the 6 framework adapters,
+unified `emit_mcp_server_surface` config handling, `AnalysisIndex` with
+tri-state `SymbolResolution`, single-pass `RegexSet` text rules,
+non-destructive overlap dominance compatible with fingerprint scheme v2,
+Tokio-free `BoundedAuditWriter`, pre-compiled egress `CompiledPolicy`,
+unified `ReportModel`, zero file-level production SCCs, and SemVer-safe
+`#[non_exhaustive] PolicyBinding`.
+
+### Wave A.2 conformance corpus & new detectors (`#130`)
+
+Shipped on `main` ahead of `v1.4.0`: shared cross-language conformance corpus
+under `tests/fixtures/conformance/` verified in lockstep across Rust, Python,
+and VS Code, plus three new detectors (`SHIELD-038` SQL injection, `SHIELD-039`
+insecure agent checkpoint, and `SHIELD-040` cross-session state bleed).
+
 ### Wave A security hardening (`v1.3.2`)
 
 Shipped in [v1.3.2](releases/1.3.2.md) after the 2027-01-01 multi-model
@@ -31,14 +65,8 @@ Check [open issues](https://github.com/aiconnai/agentshield/issues) before start
 ### P1 · Verify Copilot Chat compatibility
 
 The [live matrix](RUNTIME_GUARD.md#live-pilot-compatibility-matrix) lacks a
-Copilot Chat result. Record a row only after both opt-in and default modes
-complete two calls in the same session with exact result reuse. Document
-client versions and keep incomplete runs out of the verified matrix.
-
-### P2 · Decide the structured result contract
-
-The text-only boundary leaves clients that depend on structured values
-without a documented migration path. Use the [previous design work](https://github.com/aiconnai/agentshield/issues/108)
-to review compatibility with representative clients. Done when a decision
-record states which result shapes are supported and regression tests cover
-unchanged, unsupported and mixed results. Keep the default unchanged until then.
+Copilot Chat result. This requires an interactive live client session and
+cannot be automated or backfilled in CI. Record a row only after both opt-in
+and default modes complete two calls in the same session with exact result
+reuse. Document client versions and keep incomplete runs out of the verified
+matrix.

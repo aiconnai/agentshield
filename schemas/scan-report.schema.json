@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentshield.dev/schemas/scan-report.schema.json",
+  "title": "AgentShield ScanReport (v1.0.0)",
+  "description": "Canonical JSON output contract produced by `agentshield scan --format json` and consumed by the Python SDK, VS Code extension, and CI tooling.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool_version",
+    "target",
+    "scan_root",
+    "generated_at",
+    "summary",
+    "verdict",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string"
+    },
+    "scan_root": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "$ref": "#/$defs/ScanSummary"
+    },
+    "verdict": {
+      "$ref": "#/$defs/PolicyVerdict"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "coverage": {
+      "$ref": "#/$defs/ScanCoverage"
+    }
+  },
+  "$defs": {
+    "Severity": {
+      "type": "string",
+      "enum": ["info", "low", "medium", "high", "critical"]
+    },
+    "Confidence": {
+      "type": "string",
+      "enum": ["low", "medium", "high"]
+    },
+    "AttackCategory": {
+      "type": "string",
+      "enum": [
+        "command_injection",
+        "code_injection",
+        "credential_exfiltration",
+        "ssrf",
+        "arbitrary_file_access",
+        "supply_chain",
+        "self_modification",
+        "prompt_injection_surface",
+        "excessive_permissions",
+        "data_exfiltration",
+        "capability_mismatch",
+        "sql_injection"
+      ]
+    },
+    "OwaspMcp": {
+      "type": "string",
+      "enum": [
+        "MCP01",
+        "MCP02",
+        "MCP03",
+        "MCP04",
+        "MCP05",
+        "MCP06",
+        "MCP07",
+        "MCP08",
+        "MCP09",
+        "MCP10"
+      ]
+    },
+    "SourceLocation": {
+      "type": "object",
+      "required": ["file", "line", "column"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "column": { "type": "integer", "minimum": 0 },
+        "end_line": { "type": ["integer", "null"], "minimum": 0 },
+        "end_column": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "Evidence": {
+      "type": "object",
+      "required": ["description"],
+      "properties": {
+        "description": { "type": "string" },
+        "location": {
+          "oneOf": [{ "$ref": "#/$defs/SourceLocation" }, { "type": "null" }]
+        },
+        "snippet": { "type": ["string", "null"] }
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "rule_name",
+        "severity",
+        "confidence",
+        "attack_category",
+        "message",
+        "evidence",
+        "fingerprint",
+        "autofixable"
+      ],
+      "properties": {
+        "rule_id": { "type": "string", "minLength": 1 },
+        "rule_name": { "type": "string" },
+        "severity": { "$ref": "#/$defs/Severity" },
+        "confidence": { "$ref": "#/$defs/Confidence" },
+        "attack_category": { "$ref": "#/$defs/AttackCategory" },
+        "message": { "type": "string" },
+        "location": {
+          "oneOf": [{ "$ref": "#/$defs/SourceLocation" }, { "type": "null" }]
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Evidence" }
+        },
+        "taint_path": {},
+        "remediation": { "type": ["string", "null"] },
+        "cwe_id": { "type": ["string", "null"] },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "owasp_mcp": { "$ref": "#/$defs/OwaspMcp" },
+        "autofixable": { "type": "boolean" }
+      }
+    },
+    "ScanSummary": {
+      "type": "object",
+      "required": ["total", "critical", "high", "medium", "low", "info"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "medium": { "type": "integer", "minimum": 0 },
+        "low": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "PolicyVerdict": {
+      "type": "object",
+      "required": [
+        "pass",
+        "total_findings",
+        "effective_findings",
+        "fail_threshold"
+      ],
+      "properties": {
+        "pass": { "type": "boolean" },
+        "total_findings": { "type": "integer", "minimum": 0 },
+        "effective_findings": { "type": "integer", "minimum": 0 },
+        "highest_severity": {
+          "oneOf": [{ "$ref": "#/$defs/Severity" }, { "type": "null" }]
+        },
+        "fail_threshold": { "$ref": "#/$defs/Severity" }
+      }
+    },
+    "CoverageEntry": {
+      "type": "object",
+      "required": ["path", "reason"],
+      "properties": {
+        "path": { "type": "string" },
+        "reason": { "type": "string", "minLength": 1 },
+        "detail": { "type": ["string", "null"] }
+      }
+    },
+    "ScanCoverage": {
+      "type": "object",
+      "required": ["skipped_total", "skipped"],
+      "properties": {
+        "skipped_total": { "type": "integer", "minimum": 0 },
+        "skipped_truncated": { "type": "boolean" },
+        "skipped": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CoverageEntry" }
+        },
+        "parser": { "type": "object" },
+        "artifacts_read": { "type": "integer", "minimum": 0 },
+        "lockfiles_detected": { "type": "integer", "minimum": 0 },
+        "load_work": { "type": "object" }
+      }
+    }
+  }
+}

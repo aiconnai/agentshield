@@ -6,22 +6,26 @@ on:
     tags: ["v*"]
     paths:
       - "python/**"
+      - "schemas/**"
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "pyproject.toml"
       - ".github/workflows/python.yml"
+      - ".github/workflows/quality-gate.yml"
   pull_request:
     branches: [main]
     paths:
       - "python/**"
+      - "schemas/**"
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "pyproject.toml"
       - ".github/workflows/python.yml"
+      - ".github/workflows/quality-gate.yml"
   workflow_dispatch:
     inputs:
       publish:
@@ -54,6 +58,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: .github/scripts/check-release-invariants.sh "$GITHUB_REF_NAME"
 
+  quality-gate:
+    name: Quality gate
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    needs: verify-release-ref
+    uses: ./.github/workflows/quality-gate.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+
   test:
     name: Test Python Package
     runs-on: ubuntu-latest
@@ -83,8 +97,9 @@ jobs:
       !cancelled() &&
       needs.test.result == 'success' &&
       (needs.verify-release-ref.result == 'success' || needs.verify-release-ref.result == 'skipped') &&
+      (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
-    needs: [test, verify-release-ref]
+    needs: [test, verify-release-ref, quality-gate]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -193,9 +208,10 @@ jobs:
       !cancelled() &&
       needs.test.result == 'success' &&
       (needs.verify-release-ref.result == 'success' || needs.verify-release-ref.result == 'skipped') &&
+      (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
       inputs.macos_universal2 != true
-    needs: [test, verify-release-ref]
+    needs: [test, verify-release-ref, quality-gate]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -299,9 +315,10 @@ jobs:
       !cancelled() &&
       needs.test.result == 'success' &&
       (needs.verify-release-ref.result == 'success' || needs.verify-release-ref.result == 'skipped') &&
+      (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') &&
       github.event_name == 'workflow_dispatch' &&
       inputs.macos_universal2 == true
-    needs: [test, verify-release-ref]
+    needs: [test, verify-release-ref, quality-gate]
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -402,8 +419,9 @@ jobs:
       !cancelled() &&
       needs.test.result == 'success' &&
       (needs.verify-release-ref.result == 'success' || needs.verify-release-ref.result == 'skipped') &&
+      (needs.quality-gate.result == 'success' || needs.quality-gate.result == 'skipped') &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
-    needs: [test, verify-release-ref]
+    needs: [test, verify-release-ref, quality-gate]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -427,6 +445,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.verify-release-ref.result == 'success' &&
+      needs.quality-gate.result == 'success' &&
       needs.build-wheels.result == 'success' &&
       needs.build-sdist.result == 'success' &&
       ((inputs.macos_universal2 != true && needs.build-macos-split.result == 'success') ||
@@ -435,7 +454,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.publish == true) ||
         (github.event_name == 'push' && vars.PYPI_PUBLISH == 'true')
       )
-    needs: [verify-release-ref, build-wheels, build-macos-split, build-macos-universal2, build-sdist]
+    needs: [verify-release-ref, quality-gate, build-wheels, build-macos-split, build-macos-universal2, build-sdist]
     runs-on: ubuntu-latest
     permissions:
       contents: read

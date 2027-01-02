@@ -2,7 +2,8 @@
 """Fail-closed OMG BPMN 2.0.2 XSD + Table 9.1 + Semantic + Geometric + Security-Guard Validator + 19-Mutant Suite.
 
 Portable for CI: resolves target directory relative to script/CWD or `--dir`/`BPMN_AUDIT_DIR` and
-resolves OMG `BPMN20.xsd` strictly via `--xsd`/`BPMN_XSD_PATH` (zero personal workstation paths).
+resolves OMG `BPMN20.xsd` via `--xsd`, `BPMN_XSD_PATH`, or the repository-vendored `xsd/BPMN20.xsd`
+(zero personal workstation paths).
 """
 
 from __future__ import annotations
@@ -50,7 +51,12 @@ def resolve_default_dir() -> pathlib.Path:
 
 def resolve_default_xsd() -> pathlib.Path | None:
     env = os.environ.get("BPMN_XSD_PATH")
-    return pathlib.Path(env) if env else None
+    if env:
+        return pathlib.Path(env)
+    vendored = pathlib.Path(__file__).resolve().parent / "xsd" / "BPMN20.xsd"
+    if vendored.is_file():
+        return vendored
+    return None
 
 
 def validate_xsd(path: pathlib.Path, xsd_path: pathlib.Path | None) -> list[str]:

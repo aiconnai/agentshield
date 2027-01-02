@@ -133,9 +133,12 @@ export function updateDiagnostics(
   collection: vscode.DiagnosticCollection,
   workspacePath: string,
   scannedVersions: ReadonlyMap<vscode.TextDocument, number>,
-  invalidatedPaths: ReadonlySet<string>
+  invalidatedPaths: ReadonlySet<string>,
+  clearExisting = true
 ): DiagnosticsUpdateSummary {
-  collection.clear();
+  if (clearExisting) {
+    collection.clear();
+  }
 
   // Group findings by absolute file path
   const byFile = new Map<string, vscode.Diagnostic[]>();

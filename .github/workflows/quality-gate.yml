@@ -1,0 +1,140 @@
+name: Quality Gate
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to validate (e.g. v1.4.0); defaults to Cargo.toml version"
+        required: false
+        type: string
+        default: ""
+      ref:
+        description: "Git ref to check out; defaults to the caller workflow ref"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  release-invariants:
+    name: Check release invariants
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Ensure release invariants and channel verifier syntax
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            tag="v${version}"
+          fi
+          .github/scripts/check-release-invariants.sh "$tag"
+          bash -n .github/scripts/verify-release-channels.sh
+
+  rust-gate:
+    name: Rust format, clippy, tests & SemVer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "build"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check formatting
+        run: bash scripts/check.sh fmt
+
+      - name: Run clippy
+        run: bash scripts/check.sh lint
+
+      - name: Run full Rust test suite
+        run: bash scripts/check.sh test
+
+      - uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
+        with:
+          tool: cargo-semver-checks@0.52.0
+
+      - name: Verify Rust API SemVer compatibility
+        run: |
+          cargo semver-checks --baseline-rev v1.2.4 --all-features
+          cargo semver-checks --baseline-rev v1.3.0 --all-features
+          cargo semver-checks --baseline-rev v1.3.1 --all-features
+          cargo semver-checks --baseline-rev v1.3.2 --all-features
+
+  surface-and-bpmn-gate:
+    name: Action helpers, BPMN 2.0.2 XSD, Python & VS Code parity
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "build"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install xmllint for OMG BPMN 2.0.2 XSD validation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
+
+      - name: Run Action helper, traceability, BPMN 2.0.2, coverage & doc checks
+        run: |
+          python3 -B scripts/action/test_action_helpers.py
+          python3 -B .github/scripts/test_coverage.py
+          python3 -B .github/scripts/test_bpmn_traceability.py
+          python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json --check-guide docs/architecture/agentshield-v1.2.4-bpmn-guide.md
+          python3 docs/architecture/audit-2027-01-01/validate_bpmn_202.py --test-mutants --xsd docs/architecture/audit-2027-01-01/xsd/BPMN20.xsd
+          python3 .github/scripts/check-docs.py
+          python3 scripts/benchmark.py --check
+
+      - name: Run Python SDK & conformance tests
+        run: uv run --with pytest pytest python/tests
+
+      - name: Run VS Code extension & conformance tests
+        working-directory: vscode
+        run: |
+          npm ci
+          npm test

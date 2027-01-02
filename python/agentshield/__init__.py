@@ -260,6 +260,122 @@ def clear_binary_cache() -> None:
     _find_agentshield_bin_cached.cache_clear()
 
 
+_VALID_SEVERITIES = frozenset({"info", "low", "medium", "high", "critical"})
+_VALID_CONFIDENCES = frozenset({"low", "medium", "high"})
+_VALID_STATUS_OUTCOMES = {
+    0: frozenset({"passed"}),
+    1: frozenset({"failed_policy"}),
+    2: frozenset({"no_adapter", "scan_error"}),
+}
+
+
+def _is_non_negative_int(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _validate_scan_status(status: Any, exit_code: int) -> Tuple[str, int]:
+    """Fail-closed validation of `scan-status-v1` against CLI exit code."""
+    if not isinstance(status, dict):
+        raise AgentShieldExecutionError("Invalid scan-status-v1 artifact: expected JSON object")
+    if status.get("schema_version") != "scan-status-v1":
+        raise AgentShieldExecutionError(
+            f"Unsupported scan status schema_version: {status.get('schema_version')!r}"
+        )
+    status_code = status.get("exit_code")
+    if type(status_code) is not int or status_code != exit_code:
+        raise AgentShieldExecutionError(
+            f"Scan status exit_code {status_code!r} disagrees with process exit code {exit_code}"
+        )
+    outcome = status.get("outcome")
+    allowed = _VALID_STATUS_OUTCOMES.get(exit_code, frozenset())
+    if outcome not in allowed:
+        raise AgentShieldExecutionError(
+            f"Scan status outcome {outcome!r} is inconsistent with exit code {exit_code}"
+        )
+    finding_count = status.get("finding_count")
+    if not _is_non_negative_int(finding_count) or (exit_code == 2 and finding_count != 0):
+        raise AgentShieldExecutionError(
+            f"Invalid scan status finding_count {finding_count!r} for exit code {exit_code}"
+        )
+    return str(outcome), int(finding_count)
+
+
+def _validate_scan_report_payload(
+    data: Any,
+    exit_code: int,
+    status_finding_count: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Fail-closed validation of `ScanReport` JSON output and exit-code parity."""
+    if not isinstance(data, dict):
+        raise AgentShieldExecutionError("Invalid AgentShield JSON report: expected JSON object")
+    if not isinstance(data.get("schema_version"), str) or not data["schema_version"]:
+        raise AgentShieldExecutionError("Invalid AgentShield JSON report: missing schema_version")
+    verdict = data.get("verdict")
+    if not isinstance(verdict, dict):
+        raise AgentShieldExecutionError("Invalid AgentShield JSON report: missing verdict object")
+    verdict_pass = verdict.get("pass")
+    if type(verdict_pass) is not bool:
+        raise AgentShieldExecutionError(
+            "Invalid AgentShield JSON report: verdict.pass must be a boolean"
+        )
+    expected_pass = exit_code == 0
+    if verdict_pass is not expected_pass:
+        raise AgentShieldExecutionError(
+            f"Inconsistent AgentShield scan output: verdict.pass={verdict_pass} disagrees with exit code {exit_code}"
+        )
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        raise AgentShieldExecutionError("Invalid AgentShield JSON report: findings must be a list")
+    for idx, finding in enumerate(findings):
+        if not isinstance(finding, dict):
+            raise AgentShieldExecutionError(
+                f"Invalid AgentShield JSON report: findings[{idx}] must be an object"
+            )
+        if not isinstance(finding.get("rule_id"), str) or not finding["rule_id"]:
+            raise AgentShieldExecutionError(
+                f"Invalid AgentShield JSON report: findings[{idx}].rule_id must be a non-empty string"
+            )
+        sev = finding.get("severity")
+        if not isinstance(sev, str) or sev.lower() not in _VALID_SEVERITIES:
+            raise AgentShieldExecutionError(
+                f"Invalid AgentShield JSON report: findings[{idx}].severity {sev!r} is invalid"
+            )
+        conf = finding.get("confidence")
+        if not isinstance(conf, str) or conf.lower() not in _VALID_CONFIDENCES:
+            raise AgentShieldExecutionError(
+                f"Invalid AgentShield JSON report: findings[{idx}].confidence {conf!r} is invalid"
+            )
+        if not isinstance(finding.get("message"), str):
+            raise AgentShieldExecutionError(
+                f"Invalid AgentShield JSON report: findings[{idx}].message must be a string"
+            )
+
+    effective_findings = verdict.get("effective_findings")
+    if not _is_non_negative_int(effective_findings):
+        raise AgentShieldExecutionError(
+            "Invalid AgentShield JSON report: verdict.effective_findings must be a non-negative integer"
+        )
+    if effective_findings != len(findings):
+        raise AgentShieldExecutionError(
+            f"Inconsistent AgentShield JSON report: verdict.effective_findings={effective_findings} != len(findings)={len(findings)}"
+        )
+    summary = data.get("summary")
+    if summary is not None:
+        if not isinstance(summary, dict) or not _is_non_negative_int(summary.get("total")):
+            raise AgentShieldExecutionError(
+                "Invalid AgentShield JSON report: summary.total must be a non-negative integer"
+            )
+        if summary["total"] != len(findings):
+            raise AgentShieldExecutionError(
+                f"Inconsistent AgentShield JSON report: summary.total={summary['total']} != len(findings)={len(findings)}"
+            )
+    if status_finding_count is not None and status_finding_count != effective_findings:
+        raise AgentShieldExecutionError(
+            f"Inconsistent scan status: finding_count={status_finding_count} != report effective_findings={effective_findings}"
+        )
+    return data
+
+
 def scan(
     path: str | Path = ".",
     fail_on: Optional[str] = None,
@@ -314,16 +430,21 @@ def scan(
             check=False,
         )
 
+        status_outcome: Optional[str] = None
+        status_finding_count: Optional[int] = None
+        if not caller_set_status and status_path.is_file():
+            try:
+                raw_status = json.loads(status_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as err:
+                raise AgentShieldExecutionError(
+                    f"Failed to parse scan-status-v1 artifact: {err}"
+                ) from err
+            status_outcome, status_finding_count = _validate_scan_status(
+                raw_status, proc.returncode
+            )
+
         if proc.returncode not in (0, 1):
             stderr = proc.stderr.strip() or "Unknown execution error"
-            status_outcome: Optional[str] = None
-            if not caller_set_status and status_path.is_file():
-                try:
-                    status_outcome = json.loads(status_path.read_text(encoding="utf-8")).get(
-                        "outcome"
-                    )
-                except (OSError, ValueError):
-                    status_outcome = None
             if status_outcome == "no_adapter" or (
                 status_outcome is None and "No suitable adapter found" in stderr
             ):
@@ -336,11 +457,12 @@ def scan(
 
     try:
         data = json.loads(proc.stdout)
-        return ScanReport.from_dict(data)
     except json.JSONDecodeError as err:
         raise AgentShieldExecutionError(
             f"Failed to parse AgentShield JSON output: {err}. Output was: {proc.stdout[:200]}"
         ) from err
+    validated = _validate_scan_report_payload(data, proc.returncode, status_finding_count)
+    return ScanReport.from_dict(validated)
 
 
 # Cloud metadata IP and hostnames (aligned with src/net_policy.rs)

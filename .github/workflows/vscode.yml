@@ -52,9 +52,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  quality-gate:
+    name: Quality gate
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/quality-gate.yml
+    with:
+      tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
   publish-vscode:
     name: Publish to Visual Studio Marketplace
-    needs: test-and-package
+    needs: [test-and-package, quality-gate]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true)
     runs-on: ubuntu-latest
     permissions:
@@ -81,7 +90,7 @@ jobs:
 
   publish-openvsx:
     name: Publish to Open VSX Registry
-    needs: test-and-package
+    needs: [test-and-package, quality-gate]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true)
     runs-on: ubuntu-latest
     permissions:

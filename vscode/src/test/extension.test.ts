@@ -91,7 +91,7 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
   if (request === "./scanner") return scannerMock;
   return originalLoad.call(this, request, parent, isMain);
 };
-const { activate } = require("../extension") as typeof import("../extension");
+const { activate, countCoverageGaps } = require("../extension") as typeof import("../extension");
 const { diagnosticContext } = require("../diagnostics") as typeof import("../diagnostics");
 
 function scanReport(): AgentShieldReport {
@@ -260,4 +260,64 @@ test("keeps activation passive, validates editor revisions, and drains queued sc
   assert.match(statusBar.text, /2 findings/);
   assert.equal(published.get("/workspace")?.length, 1);
   assert.equal(published.get(uri.fsPath)?.length, 1);
+
+  // Multi-root workspaces scan every folder and surface non-pruned coverage gaps clearly
+  const secondUri = { scheme: "file", fsPath: "/workspace-b/server.py" };
+  const originalFolders = vscodeMock.workspace.workspaceFolders;
+  vscodeMock.workspace.workspaceFolders = [
+    { uri: { fsPath: "/workspace" }, name: "root-a" } as never,
+    { uri: { fsPath: "/workspace-b" }, name: "root-b" } as never,
+  ];
+  try {
+    const multiScan = scan();
+    assert.equal(finishScans.length, 1);
+    finishScans.shift()!({
+      tool_version: "1.3.2",
+      verdict: { pass: true, total_findings: 0, effective_findings: 0, highest_severity: null, fail_threshold: "high" },
+      findings: [],
+      coverage: {
+        skipped_total: 2,
+        skipped: [
+          { path: "node_modules", reason: "pruned" },
+          { path: "big.py", reason: "truncated" },
+        ],
+      },
+    });
+    await Promise.resolve();
+    assert.equal(finishScans.length, 1);
+    finishScans.shift()!({
+      tool_version: "1.3.2",
+      verdict: { pass: false, total_findings: 1, effective_findings: 1, highest_severity: "high", fail_threshold: "high" },
+      findings: [{
+        rule_id: "SHIELD-001", rule_name: "Command Injection", severity: "high", confidence: "high",
+        attack_category: "command_injection", message: "cmd inject",
+        location: { file: secondUri.fsPath, line: 5, column: 0, end_line: null, end_column: null },
+        evidence: [], taint_path: null, remediation: null, cwe_id: "CWE-78", fingerprint: "c".repeat(64),
+      }],
+      coverage: {
+        skipped_total: 1,
+        skipped: [{ path: "generated.bin", reason: "parser_unsupported" }],
+      },
+    });
+    await multiScan;
+
+    assert.match(statusBar.text, /1 finding \(2 coverage gaps\)/);
+    assert.match(statusBar.tooltip, /root-a: 0 finding\(s\), 1 gap\(s\)/);
+    assert.match(statusBar.tooltip, /root-b: 1 finding\(s\), 1 gap\(s\)/);
+    assert.equal(published.get(secondUri.fsPath)?.length, 1);
+    assert.ok(output.some((line) => line.includes("Coverage gaps in root-a: 1 path(s)")));
+    assert.ok(output.some((line) => line.includes("Coverage gaps in root-b: 1 path(s)")));
+
+    // Deliberately pruned directories alone do not count as coverage gaps.
+    assert.equal(
+      countCoverageGaps({ skipped_total: 1, skipped: [{ path: ".venv", reason: "pruned" }] }),
+      0
+    );
+    assert.equal(
+      countCoverageGaps({ skipped_total: 5, skipped: [{ path: ".venv", reason: "pruned" }] }),
+      4
+    );
+  } finally {
+    vscodeMock.workspace.workspaceFolders = originalFolders;
+  }
 });

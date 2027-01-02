@@ -188,3 +188,155 @@ fn rust_redaction_matches_shared_redaction_conformance_corpus() {
         }
     }
 }
+
+fn load_schema(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("schemas")
+        .join(name);
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("failed to read schema {}: {err}", path.display()));
+    serde_json::from_str(&raw).expect("canonical JSON Schema must be valid JSON")
+}
+
+fn assert_required_keys(obj: &Value, schema_node: &Value, label: &str) {
+    let map = obj
+        .as_object()
+        .unwrap_or_else(|| panic!("{label} must be a JSON object"));
+    if let Some(required) = schema_node["required"].as_array() {
+        for key in required {
+            let name = key.as_str().unwrap();
+            assert!(
+                map.contains_key(name),
+                "{label} is missing required schema property {name:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn canonical_json_schemas_match_live_cli_report_and_status_artifacts() {
+    use std::process::Command;
+
+    let report_schema = load_schema("scan-report.schema.json");
+    let status_schema = load_schema("scan-status-v1.schema.json");
+
+    assert_eq!(
+        report_schema["properties"]["schema_version"]["const"],
+        "1.0.0"
+    );
+    assert_eq!(
+        status_schema["properties"]["schema_version"]["const"],
+        "scan-status-v1"
+    );
+
+    let severities: Vec<&str> = report_schema["$defs"]["Severity"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let confidences: Vec<&str> = report_schema["$defs"]["Confidence"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let categories: Vec<&str> = report_schema["$defs"]["AttackCategory"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let outcomes: Vec<&str> = status_schema["properties"]["outcome"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+
+    let tmp = tempfile::tempdir().unwrap();
+    for (fixture, expected_code, expected_outcome) in [
+        ("tests/fixtures/mcp_servers/safe_calculator", 0, "passed"),
+        (
+            "tests/fixtures/mcp_servers/vuln_cmd_inject",
+            1,
+            "failed_policy",
+        ),
+    ] {
+        let status_file = tmp.path().join(format!("{expected_outcome}.status.json"));
+        let out = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+            .args([
+                "scan",
+                fixture,
+                "--format",
+                "json",
+                "--status-file",
+                status_file.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run agentshield scan");
+        assert_eq!(out.status.code(), Some(expected_code));
+
+        let status: Value =
+            serde_json::from_str(&std::fs::read_to_string(&status_file).unwrap()).unwrap();
+        assert_required_keys(&status, &status_schema, "scan-status-v1");
+        assert_eq!(status["schema_version"], "scan-status-v1");
+        assert_eq!(status["exit_code"], expected_code);
+        assert_eq!(status["outcome"], expected_outcome);
+        assert!(outcomes.contains(&status["outcome"].as_str().unwrap()));
+
+        let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON report");
+        assert_required_keys(&report, &report_schema, "ScanReport");
+        assert_required_keys(
+            &report["summary"],
+            &report_schema["$defs"]["ScanSummary"],
+            "summary",
+        );
+        assert_required_keys(
+            &report["verdict"],
+            &report_schema["$defs"]["PolicyVerdict"],
+            "verdict",
+        );
+        assert_eq!(
+            report["verdict"]["pass"].as_bool(),
+            Some(expected_code == 0)
+        );
+        assert_eq!(
+            report["verdict"]["effective_findings"].as_u64(),
+            status["finding_count"].as_u64()
+        );
+        for finding in report["findings"].as_array().unwrap() {
+            assert_required_keys(finding, &report_schema["$defs"]["Finding"], "finding");
+            assert!(severities.contains(&finding["severity"].as_str().unwrap()));
+            assert!(confidences.contains(&finding["confidence"].as_str().unwrap()));
+            assert!(categories.contains(&finding["attack_category"].as_str().unwrap()));
+            let fp = finding["fingerprint"].as_str().unwrap();
+            assert_eq!(fp.len(), 64);
+            assert!(fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+            assert!(finding["autofixable"].is_boolean());
+        }
+    }
+
+    // Verify `no_adapter` scan-status-v1 contract as well.
+    let empty_dir = tmp.path().join("empty");
+    std::fs::create_dir(&empty_dir).unwrap();
+    let no_adapter_status = tmp.path().join("no-adapter.status.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentshield"))
+        .args([
+            "scan",
+            empty_dir.to_str().unwrap(),
+            "--format",
+            "json",
+            "--status-file",
+            no_adapter_status.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run agentshield on empty dir");
+    assert_eq!(out.status.code(), Some(2));
+    let status: Value =
+        serde_json::from_str(&std::fs::read_to_string(&no_adapter_status).unwrap()).unwrap();
+    assert_required_keys(&status, &status_schema, "no_adapter scan-status-v1");
+    assert_eq!(status["outcome"], "no_adapter");
+    assert_eq!(status["exit_code"], 2);
+    assert_eq!(status["finding_count"], 0);
+}

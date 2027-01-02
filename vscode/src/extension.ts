@@ -3,11 +3,39 @@ import * as vscode from "vscode";
 import { readCliVersion, runScan, runScanDetailed, runFix, runSuppress } from "./scanner";
 import { diagnosticContext, updateDiagnostics } from "./diagnostics";
 import { AgentShieldCodeActionProvider } from "./codeActions";
-import type { ScanResult } from "./types";
+import type { ScanCoverage, ScanResult } from "./types";
 
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 let activeScanChanges: Set<string> | undefined;
 let rescanPending = false;
+
+/**
+ * Count real coverage gaps (excluding deliberately `pruned` directories).
+ * When the skipped list was truncated by the CLI cap, preserves the lower
+ * bound of unreported gaps from `skipped_total`.
+ */
+export function countCoverageGaps(coverage?: ScanCoverage): number {
+  if (!coverage || coverage.skipped_total <= 0) {
+    return 0;
+  }
+  const skipped = Array.isArray(coverage.skipped) ? coverage.skipped : [];
+  const visibleGaps = skipped.filter((entry) => entry.reason !== "pruned").length;
+  const hiddenEntries = Math.max(0, coverage.skipped_total - skipped.length);
+  return visibleGaps + hiddenEntries;
+}
+
+function resolveWorkspaceRoot(
+  uri: vscode.Uri | undefined,
+  workspaceFolders: readonly vscode.WorkspaceFolder[]
+): string {
+  if (uri && typeof vscode.workspace.getWorkspaceFolder === "function") {
+    const matched = vscode.workspace.getWorkspaceFolder(uri);
+    if (matched) {
+      return matched.uri.fsPath;
+    }
+  }
+  return workspaceFolders[0].uri.fsPath;
+}
 
 export function activate(context: vscode.ExtensionContext): void {
   const diagnostics = vscode.languages.createDiagnosticCollection("agentshield");
@@ -97,7 +125,10 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
 
-        const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? dirname(filePath);
+        const workspaceFolders = vscode.workspace.workspaceFolders;
+        const workspacePath = workspaceFolders && workspaceFolders.length > 0
+          ? resolveWorkspaceRoot(document?.uri, workspaceFolders)
+          : dirname(filePath);
         const { rule_id: ruleId, fingerprint, location: { line } } = entry.finding;
         const result = await runFix(workspacePath, output, { filePath, ruleId, fingerprint, line });
         if (result.success) {
@@ -146,7 +177,8 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!workspaceFolders || workspaceFolders.length === 0) {
           return;
         }
-        const workspacePath = workspaceFolders[0].uri.fsPath;
+        const activeUri = vscode.window.activeTextEditor?.document.uri;
+        const workspacePath = resolveWorkspaceRoot(activeUri, workspaceFolders);
 
         let fingerprint = "";
         let rule = ruleId || "finding";
@@ -223,27 +255,74 @@ async function scan(
     .map((document) => document.uri.fsPath));
   activeScanChanges = changedFiles;
 
-  const workspacePath = workspaceFolders[0].uri.fsPath;
-
   statusBar.text = "$(sync~spin) AgentShield...";
-  statusBar.tooltip = "Scanning for security issues...";
+  statusBar.tooltip = workspaceFolders.length > 1
+    ? `Scanning ${workspaceFolders.length} workspace folders for security issues...`
+    : "Scanning for security issues...";
 
   try {
-    const scanResult: ScanResult = typeof runScanDetailed === "function"
-      ? await runScanDetailed(workspacePath, output)
-      : await runScan(workspacePath, output).then((report) =>
-          report
-            ? { kind: "report" as const, report }
-            : { kind: "error" as const, message: "Scan failed — check Output panel" }
+    let version: string | undefined;
+    let totalFindings = 0;
+    let totalLocationless = 0;
+    let totalCoverageGaps = 0;
+    let allPassed = true;
+    let reportCount = 0;
+    let noAdapterCount = 0;
+    let errorCount = 0;
+    const folderNotes: string[] = [];
+    const reports: Array<{ workspacePath: string; folderName: string; report: NonNullable<Extract<ScanResult, { kind: "report" }>["report"]> }> = [];
+
+    for (const folder of workspaceFolders) {
+      const workspacePath = folder.uri.fsPath;
+      const folderName = folder.name || workspacePath;
+      const scanResult: ScanResult = typeof runScanDetailed === "function"
+        ? await runScanDetailed(workspacePath, output)
+        : await runScan(workspacePath, output).then((report) =>
+            report
+              ? { kind: "report" as const, report }
+              : { kind: "error" as const, message: "Scan failed — check Output panel" }
+          );
+
+      if (scanResult.kind === "no_adapter") {
+        noAdapterCount++;
+        folderNotes.push(`${folderName}: no target`);
+        continue;
+      }
+      if (scanResult.kind === "error") {
+        errorCount++;
+        folderNotes.push(`${folderName}: scan error`);
+        continue;
+      }
+
+      const { report } = scanResult;
+      reportCount++;
+      if (!version && report.tool_version) {
+        version = report.tool_version;
+        output.appendLine(`AgentShield CLI: ${report.tool_version}`);
+      }
+      reports.push({ workspacePath, folderName, report });
+      const folderGaps = countCoverageGaps(report.coverage);
+      totalCoverageGaps += folderGaps;
+      if (folderGaps > 0) {
+        output.appendLine(
+          `Coverage gaps in ${folderName}: ${folderGaps} path(s) were not fully scanned`
         );
-    const report = scanResult.kind === "report" ? scanResult.report : null;
-    const version = report?.tool_version || (await readCliVersion(workspacePath, output));
-    const label = version ? `AgentShield ${version}` : "AgentShield";
-    if (report?.tool_version) {
-      output.appendLine(`AgentShield CLI: ${report.tool_version}`);
+      }
+      if (!report.verdict.pass) {
+        allPassed = false;
+      }
+      totalFindings += report.verdict.effective_findings;
+      folderNotes.push(
+        `${folderName}: ${report.verdict.effective_findings} finding(s)${folderGaps > 0 ? `, ${folderGaps} gap(s)` : ""}`
+      );
     }
 
-    if (scanResult.kind === "no_adapter") {
+    if (!version) {
+      version = await readCliVersion(workspaceFolders[0].uri.fsPath, output);
+    }
+    const label = version ? `AgentShield ${version}` : "AgentShield";
+
+    if (reportCount === 0 && errorCount === 0 && noAdapterCount > 0) {
       statusBar.text = `$(info) ${label}: No target`;
       statusBar.tooltip = "No supported AI agent framework detected in this workspace — click to rescan";
       statusBar.color = undefined;
@@ -251,15 +330,26 @@ async function scan(
       return;
     }
 
-    if (!report) {
+    if (reportCount === 0) {
       statusBar.text = `$(error) ${label}`;
       statusBar.tooltip = "Scan failed — previous findings preserved; check Output panel";
       return;
     }
 
-    const summary = updateDiagnostics(report, diagnostics, workspacePath, scannedVersions, changedFiles);
-    for (const finding of summary.locationlessFindings) {
-      output.appendLine(`Workspace finding [${finding.rule_id}]: ${finding.message}`);
+    diagnostics.clear();
+    for (const { workspacePath, report } of reports) {
+      const summary = updateDiagnostics(
+        report,
+        diagnostics,
+        workspacePath,
+        scannedVersions,
+        changedFiles,
+        false
+      );
+      totalLocationless += summary.locationlessCount;
+      for (const finding of summary.locationlessFindings) {
+        output.appendLine(`Workspace finding [${finding.rule_id}]: ${finding.message}`);
+      }
     }
 
     // Revalidate clean documents that were opened while this scan was in flight
@@ -281,26 +371,38 @@ async function scan(
       rescanPending = true;
     }
 
-    const count = report.verdict.effective_findings;
-    if (count === 0) {
+    const gapBadge = totalCoverageGaps > 0
+      ? ` (${totalCoverageGaps} coverage gap${totalCoverageGaps !== 1 ? "s" : ""})`
+      : "";
+    const multiRootNote = workspaceFolders.length > 1
+      ? ` [${folderNotes.join("; ")}]`
+      : "";
+
+    if (totalFindings === 0 && totalCoverageGaps === 0 && errorCount === 0) {
       statusBar.text = `$(check) ${label}`;
-      statusBar.tooltip = "No security findings";
+      statusBar.tooltip = workspaceFolders.length > 1
+        ? `No security findings across ${workspaceFolders.length} folders${multiRootNote}`
+        : "No security findings";
       statusBar.color = undefined;
+    } else if (totalFindings === 0) {
+      statusBar.text = `$(warning) ${label}: 0 findings${gapBadge}`;
+      statusBar.tooltip = `0 security findings${gapBadge}${errorCount > 0 ? ` (${errorCount} folder scan error(s))` : ""}${multiRootNote} — click to rescan`;
+      statusBar.color = new vscode.ThemeColor("statusBarItem.warningForeground");
     } else {
-      const workspaceNote = summary.locationlessCount > 0
-        ? ` (${summary.locationlessCount} workspace-level)`
+      const workspaceNote = totalLocationless > 0
+        ? ` (${totalLocationless} workspace-level)`
         : "";
-      statusBar.text = `$(warning) ${label}: ${count} finding${count !== 1 ? "s" : ""}`;
-      statusBar.tooltip = `${count} security finding${count !== 1 ? "s" : ""}${workspaceNote} — click to rescan`;
+      statusBar.text = `$(warning) ${label}: ${totalFindings} finding${totalFindings !== 1 ? "s" : ""}${gapBadge}`;
+      statusBar.tooltip = `${totalFindings} security finding${totalFindings !== 1 ? "s" : ""}${workspaceNote}${gapBadge}${multiRootNote} — click to rescan`;
       statusBar.color = new vscode.ThemeColor(
-        report.verdict.pass
+        allPassed
           ? "statusBarItem.warningForeground"
           : "statusBarItem.errorForeground"
       );
     }
 
     output.appendLine(
-      `Scan complete: ${count} finding(s), verdict: ${report.verdict.pass ? "PASS" : "FAIL"}`
+      `Scan complete: ${totalFindings} finding(s), ${totalCoverageGaps} coverage gap(s), verdict: ${allPassed ? "PASS" : "FAIL"}`
     );
   } finally {
     activeScanChanges = undefined;

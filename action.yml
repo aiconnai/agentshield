@@ -214,6 +214,7 @@ runs:
         INPUT_REQUIRE_COMPLETE_COVERAGE: ${{ inputs.require-complete-coverage }}
         INPUT_TRUST_TARGET_CONFIG: ${{ inputs.trust-target-config }}
         RUNNER_TEMP_DIR: ${{ runner.temp }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         SCAN_DIR=$(mktemp -d "${RUNNER_TEMP_DIR}/agentshield-scan.XXXXXXXX")
         ARGS=(scan "--fail-on=$INPUT_FAIL_ON" "--format=$INPUT_FORMAT")
@@ -273,141 +274,41 @@ runs:
         fi
         "$PYTHON" -I - "$SCAN_DIR" "$INPUT_PATH" "$INPUT_FORMAT" "$INPUT_STRICT" \
           "$HAS_STATUS" "$EXIT_CODE" "$GITHUB_OUTPUT" <<'PY'
-        import json
-        import re
+        import os
         import sys
         from pathlib import Path
 
+        sys.path.insert(0, str(Path(os.environ["ACTION_PATH"]) / "scripts" / "action"))
+        import classify_scan
+
         directory, path, output_format, strict, has_status, code, github_output = sys.argv[1:]
-        directory = Path(directory)
+        directory_path = Path(directory)
         exit_code = int(code)
-        stdout = directory / "stdout"
-        stderr = directory / "stderr"
-        sarif = directory / "results.sarif"
-
-        def read_object(file):
-            if not file.is_file() or file.is_symlink():
-                raise ValueError(f"expected a new regular file at {file}")
-            with file.open(encoding="utf-8") as handle:
-                data = json.load(handle)
-            if not isinstance(data, dict):
-                raise ValueError(f"expected a JSON object in {file}")
-            return data
-
-        def is_count(value):
-            return type(value) is int and value >= 0
-
-        def as_object(value):
-            return value if isinstance(value, dict) else {}
+        sarif = directory_path / "results.sarif"
 
         def read_status():
-            status = read_object(directory / "status.json")
-            valid_outcomes = {
-                0: ("passed",),
-                1: ("failed_policy",),
-                2: ("no_adapter", "scan_error"),
-            }
-            count = status.get("finding_count")
-            if (
-                status.get("schema_version") != "scan-status-v1"
-                or type(status.get("exit_code")) is not int
-                or status["exit_code"] != exit_code
-                or status.get("outcome") not in valid_outcomes[exit_code]
-                or not is_count(count)
-                or (exit_code == 2 and count != 0)
-            ):
-                raise ValueError("unexpected AgentShield scan status")
-            return status["outcome"], count
+            return classify_scan.read_status(directory_path, exit_code)
 
         def read_sarif(status_count):
-            report = read_object(sarif)
-            runs = report.get("runs")
-            if report.get("version") != "2.1.0" or not isinstance(runs, list) or not runs:
-                raise ValueError("missing SARIF 2.1.0 runs")
-            results = []
-            effective_count = 0
-            for run in runs:
-                if not isinstance(run, dict) or not isinstance(run.get("results"), list):
-                    raise ValueError("invalid SARIF run results")
-                driver = as_object(as_object(run.get("tool")).get("driver"))
-                if driver.get("name") != "AgentShield":
-                    raise ValueError("missing AgentShield SARIF driver")
-                findings = run["results"]
-                if any(not as_object(as_object(finding).get("message")) for finding in findings):
-                    raise ValueError("invalid SARIF result")
-                results.extend(findings)
-                properties = as_object(run.get("properties"))
-                count = properties.get("effective_findings")
-                valid_count = is_count(count) and count >= len(findings)
-                if status_count is not None:
-                    if not valid_count:
-                        raise ValueError("SARIF is missing a valid effective_findings count")
-                    if properties.get("pass") is not (exit_code == 0):
-                        raise ValueError("SARIF pass disagrees with the scan status and exit code")
-                effective_count += count if valid_count else len(findings)
-            if status_count is not None and effective_count != status_count:
-                raise ValueError("SARIF effective_findings disagrees with the scan status")
-            return results, effective_count
+            return classify_scan.read_sarif(sarif, exit_code, status_count)
 
-        def legacy_count():
-            if output_format == "json":
-                findings = read_object(stdout).get("findings")
-                if not isinstance(findings, list):
-                    raise ValueError("missing JSON findings list")
-                return len(findings)
-            if output_format == "console":
-                with stdout.open(encoding="utf-8") as handle:
-                    first_line = next((line for line in handle if line.strip()), "")
-                match = re.fullmatch(r"  ([0-9]+) finding\(s\) detected:\n", first_line)
-                if match:
-                    return int(match[1])
-            return 0
-
-        def legacy_no_adapter():
-            if "\n" in path or "\r" in path or stdout.stat().st_size != 0:
-                return False
-            expected = f"Error: No suitable adapter found for directory: {path}\n"
-            with stderr.open(encoding="utf-8") as handle:
-                return handle.read(len(expected) + 1) == expected
-
-        outcome = "scan_error"
-        finding_count = 0
-        sarif_file = ""
-        results = []
-        try:
-            status_outcome, count = None, None
-            if has_status == "true" and exit_code in (0, 1, 2):
-                status_outcome, count = read_status()
-            if exit_code in (0, 1):
-                if output_format == "sarif":
-                    results, count = read_sarif(count)
-                    sarif_file = str(sarif)
-                finding_count = legacy_count() if count is None else count
-                outcome = status_outcome or ("passed" if exit_code == 0 else "failed_policy")
-            elif exit_code == 2:
-                no_adapter = (
-                    status_outcome == "no_adapter" if has_status == "true" else legacy_no_adapter()
-                )
-                if no_adapter:
-                    outcome = "no_adapter_allowed" if strict == "false" else "no_adapter_error"
-        except (OSError, ValueError) as error:
-            print(f"Could not verify AgentShield scan output: {error}", file=sys.stderr)
+        outcome, finding_count, sarif_file, results, error_message = classify_scan.classify_scan(
+            directory_path,
+            path,
+            output_format,
+            strict=(strict != "false"),
+            has_status=(has_status == "true"),
+            exit_code=exit_code,
+            status_reader=read_status,
+            sarif_reader=read_sarif,
+        )
+        if error_message:
+            print(error_message, file=sys.stderr)
 
         if sarif_file and outcome == "failed_policy":
             print("::group::AgentShield findings")
-            for result in results:
-                locations = result.get("locations")
-                first_location = as_object(locations[0]) if isinstance(locations, list) and locations else {}
-                location = as_object(first_location.get("physicalLocation"))
-                fields = {
-                    "rule": result.get("ruleId", "unknown"),
-                    "level": result.get("level", "unknown"),
-                    "file": as_object(location.get("artifactLocation")).get("uri", "unknown"),
-                    "line": as_object(location.get("region")).get("startLine", "unknown"),
-                    "message": as_object(result.get("message")).get("text", ""),
-                }
-                rendered = " ".join(f"{key}={json.dumps(value)}" for key, value in fields.items())
-                print(f"AgentShield finding: {rendered}")
+            for line in classify_scan.format_findings_lines(results):
+                print(line)
             print("::endgroup::")
 
         with open(github_output, "a", encoding="utf-8") as handle:
@@ -437,124 +338,53 @@ runs:
         VERSION: ${{ steps.version.outputs.version }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         REPO_NAME: ${{ github.repository }}
+        ACTION_PATH: ${{ github.action_path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
       run: |
-        python3 -I - <<'PY'
+        if [ -z "$PR_NUMBER" ] || [ -z "$GH_TOKEN" ] || [ -z "$REPO_NAME" ]; then
+          echo "Missing PR context or GitHub token; skipping PR comment."
+          exit 0
+        fi
+        COMMENT_FILE="$(mktemp "${RUNNER_TEMP_DIR}/agentshield-pr-comment.XXXXXXXX.md")"
+        trap 'rm -f "$COMMENT_FILE"' EXIT
+        python3 -I - "$COMMENT_FILE" <<'PY'
         import json
         import os
-        import subprocess
         import sys
+        from pathlib import Path
 
+        sys.path.insert(0, str(Path(os.environ["ACTION_PATH"]) / "scripts" / "action"))
+        import pr_comment
+
+        comment_file = Path(sys.argv[1])
         sarif_path = os.environ.get("SARIF_FILE", "")
         finding_count = int(os.environ.get("FINDING_COUNT", "0") or "0")
         exit_code = os.environ.get("EXIT_CODE", "")
         scan_outcome = os.environ.get("SCAN_OUTCOME") or "scan_error"
         version = os.environ.get("VERSION", "").strip()
-        pr_number = os.environ.get("PR_NUMBER", "")
-        repo_name = os.environ.get("REPO_NAME", "")
-        gh_token = os.environ.get("GH_TOKEN", "")
 
-        if not pr_number or not gh_token or not repo_name:
-            print("Missing PR context or GitHub token; skipping PR comment.")
-            sys.exit(0)
+        sarif_data = None
+        if sarif_path:
+            sarif_file = Path(sarif_path)
+            if sarif_file.is_file() and not sarif_file.is_symlink():
+                try:
+                    with sarif_file.open(encoding="utf-8") as handle:
+                        loaded = json.load(handle)
+                    if isinstance(loaded, dict):
+                        sarif_data = loaded
+                except Exception as err:
+                    print(f"Could not read AgentShield findings for PR comment: {err}")
 
         footer_version = f" {version}" if version else ""
         footer = f"<sub>Scanned with [AgentShield](https://github.com/aiconnai/agentshield){footer_version}</sub>"
-        header = "### 🛡️ AgentShield Security Report\n\n"
-
-        if scan_outcome == "passed":
-            body = (
-                f"{header}"
-                f"✅ **Security gate passed.** {finding_count} finding(s) remained below the policy threshold.\n\n"
-                f"{footer}"
-            )
-        elif scan_outcome == "no_adapter_allowed":
-            body = (
-                f"{header}"
-                "ℹ️ **No supported AgentShield adapter found (`strict=false`).** "
-                "No security analysis was performed; step permitted to continue.\n\n"
-                f"{footer}"
-            )
-        elif scan_outcome in ("no_adapter_error", "scan_error"):
-            reason = (
-                "no supported adapter found for scanned path"
-                if scan_outcome == "no_adapter_error"
-                else f"scanner exit code `{exit_code or 'unknown'}`"
-            )
-            body = (
-                f"{header}"
-                f"❌ **AgentShield scan did not complete cleanly ({reason}).** "
-                "Check workflow logs for details.\n\n"
-                f"{footer}"
-            )
-        elif finding_count > 0:
-            findings_table = ""
-            has_fixable = False
-            if sarif_path and os.path.exists(sarif_path):
-                try:
-                    with open(sarif_path, encoding="utf-8") as f:
-                        data = json.load(f)
-                    rows = []
-                    for run in data.get("runs", []):
-                        results = run.get("results", [])
-                        for r in results:
-                            props = r.get("properties") or {}
-                            if "autofixable" in props:
-                                if props["autofixable"] is True:
-                                    has_fixable = True
-                            elif r.get("ruleId") in ("SHIELD-009", "SHIELD-016"):
-                                has_fixable = True
-                        for r in results[:15]:
-                            rule_id = r.get("ruleId", "SHIELD")
-                            level = r.get("level", "error").upper()
-                            sev_icon = "🔴" if level == "ERROR" else "🟡"
-                            loc = (r.get("locations") or [{}])[0].get("physicalLocation", {})
-                            file_uri = loc.get("artifactLocation", {}).get("uri", "")
-                            line = loc.get("region", {}).get("startLine", 1)
-                            msg = r.get("message", {}).get("text", "").replace("|", "\\|")
-                            rows.append(f"| `{rule_id}` | {sev_icon} {level} | `{file_uri}:{line}` | {msg} |\n")
-                    if rows:
-                        findings_table = "| Rule | Severity | Location | Message |\n|---|---|---|---|\n" + "".join(rows) + "\n"
-                except Exception as e:
-                    print(f"Could not read AgentShield findings for PR comment: {e}")
-
-            quick_fix = (
-                "#### 💡 Quick Fix\n"
-                "Run `agentshield fix .` locally to automatically remediate unpinned dependencies (`SHIELD-009`) and unsafe deserializers (`SHIELD-016`).\n\n"
-                if has_fixable
-                else ""
-            )
-            body = (
-                f"{header}"
-                f"⚠️ **Security policy gate failed (`exit=1`).** {finding_count} finding(s) reported.\n\n"
-                f"{findings_table}"
-                f"{quick_fix}"
-                f"{footer}"
-            )
-        else:
-            body = (
-                f"{header}"
-                "❌ **Security policy gate failed (`exit=1`).** Check workflow logs for details.\n\n"
-                f"{footer}"
-            )
-
-        import tempfile
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as f:
-            f.write(body)
-            comment_file = f.name
-
-        cmd = ["gh", "pr", "comment", pr_number, "--repo", repo_name, "--body-file", comment_file]
-        try:
-            subprocess.run(cmd, check=True)
-            print("Successfully posted AgentShield PR comment.")
-        except Exception as err:
-            print(f"Notice: Could not post PR comment (e.g. fork without write permissions or missing pull-requests: write permission: {err}); continuing.")
-        finally:
-            if os.path.exists(comment_file):
-                try:
-                    os.remove(comment_file)
-                except OSError:
-                    pass
+        body = pr_comment.build_pr_comment(scan_outcome, finding_count, exit_code, footer, sarif_data)
+        comment_file.write_text(body, encoding="utf-8")
         PY
+        if gh pr comment "$PR_NUMBER" --repo "$REPO_NAME" --body-file "$COMMENT_FILE"; then
+          echo "Successfully posted AgentShield PR comment."
+        else
+          echo "Notice: Could not post PR comment (e.g. fork without write permissions or missing pull-requests: write permission); continuing."
+        fi
       continue-on-error: true
 
     - name: Check result

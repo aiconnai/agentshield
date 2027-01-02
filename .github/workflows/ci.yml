@@ -23,6 +23,14 @@ jobs:
         run: python3 -B .github/scripts/test_bpmn_traceability.py
       - name: Verify BPMN traceability references
         run: python3 .github/scripts/check-bpmn-traceability.py docs/architecture/agentshield-v1.2.4-source-map.json --check-guide docs/architecture/agentshield-v1.2.4-bpmn-guide.md
+      - name: Install xmllint for OMG BPMN 2.0.2 XSD validation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
+      - name: Validate BPMN 2.0.2 suite against OMG XSD and 19-mutant guards
+        run: python3 docs/architecture/audit-2027-01-01/validate_bpmn_202.py --test-mutants --xsd docs/architecture/audit-2027-01-01/xsd/BPMN20.xsd
+      - name: Test Action Python helpers and channel verifier syntax
+        run: |
+          python3 -B scripts/action/test_action_helpers.py
+          bash -n .github/scripts/verify-release-channels.sh
       - name: Check documented paths and counts
         run: |
           python3 .github/scripts/check-docs.py
