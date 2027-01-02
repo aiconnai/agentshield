@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with this repositor
 
 ## Project Overview
 
-**AgentShield** (v1.3.2 candidate; v1.3.1 published on GitHub Releases/GHCR/PyPI/crates.io/VS Code; v1.2.4 on Homebrew/install.sh) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
+**AgentShield** (v1.3.2 published across GitHub Releases, GHCR, PyPI, crates.io, VS Code Marketplace, Homebrew, and installers) is a Rust-based, offline-first security scanner and runtime guard for AI agent extensions
 (MCP servers, OpenClaw skills, CrewAI tools, LangChain tools, GPT Actions, Cursor Rules,
 Hermes Agent projects, Vercel AI SDK, AutoGen, LlamaIndex, and Semantic Kernel).
 Official Website: https://aiconnai.github.io/agentshield/
@@ -215,7 +215,7 @@ agentshield/
 │       ├── fuzz_py_parser.rs     # Python parser fuzzing
 │       ├── fuzz_mcp_tools.rs     # MCP tools extractor fuzzing
 │       └── fuzz_composite_flow.rs # Composite flow engine fuzzing
-├── vscode/                       # VS Code extension (v1.3.2 candidate)
+├── vscode/                       # VS Code extension (v1.3.2)
 │   ├── package.json              # Extension manifest
 │   ├── tsconfig.json             # TypeScript config
 │   └── src/                      # Extension source (TypeScript)

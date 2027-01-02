@@ -1,11 +1,13 @@
 # AgentShield roadmap
 
-[v1.3.1](releases/1.3.1.md) was tagged and published to GitHub Releases, GHCR, PyPI, `crates.io`, and the VS Code Marketplace. [v1.3.2](releases/1.3.2.md) is prepared on `main` to ship the Wave A security hardening fixes uniformly across all channels. Installer fallbacks, Action tags, and Homebrew checksums remain pinned to [v1.2.4](releases/1.2.4.md) until `v1.3.2` artifacts are published and verified. See the [changelog](../CHANGELOG.md) for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
+[v1.3.2](releases/1.3.2.md) is published and verified across GitHub Releases, GHCR (`ghcr.io/aiconnai/agentshield:1.3.2`), PyPI (`aiconnai-agentshield==1.3.2`), `crates.io` (`agent-shield 1.3.2`), VS Code Marketplace (`aiconnai-vs.agentshield 1.3.2`), Homebrew (`aiconnai/tap`), universal installers, and GitHub Action pins. See the [changelog](../CHANGELOG.md) for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
 
-## v1.3.2 release candidate
+## Recently shipped
 
-The [1.3.2 release notes](releases/1.3.2.md) deliver all Wave A security and
-analysis hardening fixes verified across five rounds of independent review:
+### Wave A security hardening (`v1.3.2`)
+
+Shipped in [v1.3.2](releases/1.3.2.md) after the 2027-01-01 multi-model
+architecture audit and five rounds of independent read-only review:
 raw-before-redact Runtime Guard & full-`arguments` SSRF inspection, Rust
 `net_policy` / Python `@shield` SSRF alignment (legacy IPv4, WHATWG whitespace/
 scheme, and UTS #46 dot/ignorable normalization), `SHIELD-033` multi-family
@@ -13,11 +15,7 @@ all-secrets redaction, symlink-safe atomic `init`/`quickstart`/`ci install`,
 VS Code `binaryPath` `scope: "machine"`, PEP 701 f/t-string & Python sanitizer
 hardening, Tree-sitter AST function-scoped `SHIELD-020` & production-only
 `cross_file` homonymy guards, HTTP `408`/`400` transport rejection audit events,
-and decoupled Open VSX publishing. Keep installer fallbacks, Action tags, and
-Homebrew checksums on `v1.2.4` until `v1.3.2` artifacts are published and
-verified.
-
-## Recently shipped
+and decoupled Open VSX publishing.
 
 ### Verify attestations from the CLI
 

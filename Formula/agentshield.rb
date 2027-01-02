@@ -8,21 +8,21 @@ class Agentshield < Formula
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/aiconnai/agentshield/releases/download/v1.2.4/agentshield-v1.2.4-aarch64-apple-darwin.tar.gz"
-      sha256 "3eb74cd8be99c94a46e9842b4a7d3071e4472619cc1981a2005e96acb0622404"
+      url "https://github.com/aiconnai/agentshield/releases/download/v1.3.2/agentshield-v1.3.2-aarch64-apple-darwin.tar.gz"
+      sha256 "1c6091ed54761005feeda8a5ab1e58e34c65d9c6c9f1313cdf4a4100de9eea3a"
     else
-      url "https://github.com/aiconnai/agentshield/releases/download/v1.2.4/agentshield-v1.2.4-x86_64-apple-darwin.tar.gz"
-      sha256 "f26797398a775ffd6e2521c2331009ce0e49cee118086cfbca912850d9f1e66d"
+      url "https://github.com/aiconnai/agentshield/releases/download/v1.3.2/agentshield-v1.3.2-x86_64-apple-darwin.tar.gz"
+      sha256 "406c8c3b752f9e74967b1067b29e4df8963c9472e2408d18142e05643c1351b3"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://github.com/aiconnai/agentshield/releases/download/v1.2.4/agentshield-v1.2.4-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "70f577366b71810d60696b5185737329269e43024878744253ff70dd5a27b0e7"
+      url "https://github.com/aiconnai/agentshield/releases/download/v1.3.2/agentshield-v1.3.2-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "cc5752372f3cfc68876c171a4b652390d2c080969f21196ccdee9a6b736cbdb7"
     else
-      url "https://github.com/aiconnai/agentshield/releases/download/v1.2.4/agentshield-v1.2.4-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "bb0b146fc95a8514fdf429a40c51fba979129a68cec8515d7616f1b36f93ede4"
+      url "https://github.com/aiconnai/agentshield/releases/download/v1.3.2/agentshield-v1.3.2-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "298ce437181b07117ddc3170fbf6665ff719a314a93240a1956d4eb6a7e8398b"
     end
   end
 
@@ -31,6 +31,6 @@ class Agentshield < Formula
   end
 
   test do
-    assert_match "agentshield 1.2.4", shell_output("#{bin}/agentshield --version")
+    assert_match "agentshield 1.3.2", shell_output("#{bin}/agentshield --version")
   end
 end

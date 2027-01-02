@@ -44,14 +44,14 @@ brew install agentshield
 # Verify installation:
 agentshield --version`,
   pypi: `# Install the CLI and SDK in an active virtual environment
-python -m pip install aiconnai-agentshield==1.2.4
+python -m pip install aiconnai-agentshield==1.3.2
 python -m agentshield --version`,
   cli: `# 1. Build and install the CLI with Guard and wrap from crates.io
-cargo install agent-shield --version 1.2.4 --features full --locked
+cargo install agent-shield --version 1.3.2 --features full --locked
 
 # Alternatively, build from GitHub with all features
 # cargo install --git https://github.com/aiconnai/agentshield \\
-#   --tag v1.2.4 --features full --force
+#   --tag v1.3.2 --features full --force
 
 # Verify installation
 agentshield --version`,
@@ -74,15 +74,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: aiconnai/agentshield@v1.2.4
+      - uses: aiconnai/agentshield@v1.3.2
         with:
           fail-on: 'high'
           upload-sarif: true`,
   docker: `# Pull the pre-built GHCR image (full features)
-docker pull ghcr.io/aiconnai/agentshield:1.2.4
+docker pull ghcr.io/aiconnai/agentshield:1.3.2
 
 # Run a scan against the current repository
-docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.4 scan .`
+docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.3.2 scan .`
 };
 
 const menu = document.querySelector(".menu-toggle");

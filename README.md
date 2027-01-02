@@ -132,7 +132,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: aiconnai/agentshield@v1.2.4
+      - uses: aiconnai/agentshield@v1.3.2
         with:
           path: '.'
           fail-on: 'high'
@@ -165,13 +165,13 @@ curl -fsSL https://aiconnai.github.io/agentshield/install.sh | sh
 brew tap aiconnai/tap && brew install agentshield
 
 # Or install the CLI and Python SDK from PyPI in an active virtual environment
-python -m pip install aiconnai-agentshield==1.2.4
+python -m pip install aiconnai-agentshield==1.3.2
 
 # 🦀 Or install via crates.io
-cargo install agent-shield --version 1.2.4 --features full --locked
+cargo install agent-shield --version 1.3.2 --features full --locked
 
 # Or install from source with Cargo
-cargo install --git https://github.com/aiconnai/agentshield --tag v1.2.4 --features full --force
+cargo install --git https://github.com/aiconnai/agentshield --tag v1.3.2 --features full --force
 
 # First-run setup: config + explained first scan
 agentshield quickstart
@@ -216,19 +216,19 @@ Add AgentShield to `.pre-commit-config.yaml` to block vulnerable tools before ea
 ```yaml
 repos:
   - repo: https://github.com/aiconnai/agentshield
-    rev: v1.2.4
+    rev: v1.3.2
     hooks:
       - id: agentshield
 ```
 
 ### Python SDK
 
-The [`aiconnai-agentshield` 1.2.4 distribution on PyPI](https://pypi.org/project/aiconnai-agentshield/1.2.4/)
+The [`aiconnai-agentshield` 1.3.2 distribution on PyPI](https://pypi.org/project/aiconnai-agentshield/1.3.2/)
 includes the `agentshield` Python module and CLI. In an active virtual environment
 with Python 3.8 or newer, install and verify this release:
 
 ```bash
-python -m pip install aiconnai-agentshield==1.2.4
+python -m pip install aiconnai-agentshield==1.3.2
 python -c "import agentshield; print(agentshield.__version__)"
 python -m agentshield --version
 agentshield --version
@@ -269,7 +269,7 @@ Download from the [latest release](https://github.com/aiconnai/agentshield/relea
 For container consumers, the release image tag is:
 
 ```text
-ghcr.io/aiconnai/agentshield:1.2.4
+ghcr.io/aiconnai/agentshield:1.3.2
 ```
 
 ### Docker
@@ -277,9 +277,9 @@ ghcr.io/aiconnai/agentshield:1.2.4
 The GHCR image is built with the `full` feature set, including runtime `wrap` support and experimental runtime guard commands. The image is published for `linux/amd64` and `linux/arm64`.
 
 ```bash
-docker pull ghcr.io/aiconnai/agentshield:1.2.4
-docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.2.4 scan .
-docker run --rm ghcr.io/aiconnai/agentshield:1.2.4 --version
+docker pull ghcr.io/aiconnai/agentshield:1.3.2
+docker run --rm -v "$PWD:/scan" ghcr.io/aiconnai/agentshield:1.3.2 scan .
+docker run --rm ghcr.io/aiconnai/agentshield:1.3.2 --version
 ```
 
 If the GHCR package is private in your organization, authenticate first:

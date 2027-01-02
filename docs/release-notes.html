@@ -28,7 +28,7 @@
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <span>AgentShield</span>
-        <span class="badge-version">v1.2.4 GA</span>
+        <span class="badge-version">v1.3.2 GA</span>
       </a>
       <nav aria-label="Main">
         <button class="menu-toggle btn btn-secondary" aria-expanded="false" aria-controls="navigation">Menu</button>
@@ -58,8 +58,45 @@
 
     <div class="rel-card">
       <h2>
-        v1.2.4 — Trusted-key DSSE verification and parser accuracy
+        v1.3.2 — Runtime SSRF, SHIELD-033, and parser/AST security hardening
         <span class="badge-version">Latest</span>
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released January 1, 2027</p>
+      <ul>
+        <li>Runtime Guard now inspects raw <code>url</code>, <code>command</code>, and nested MCP <code>arguments</code> for cloud metadata SSRF before redaction while emitting only redacted evidence, aligned across Rust <code>net_policy</code> and Python <code>@shield</code> (legacy IPv4, WHATWG whitespace/schemes, and UTS #46 normalization).</li>
+        <li><code>SHIELD-033</code> detects and redacts all matched secrets across expanded word-bounded token families, setup commands (<code>init</code>, <code>quickstart</code>, <code>ci install</code>) write atomically without following symlinks, and VS Code <code>agentshield.binaryPath</code> is locked to <code>machine</code> scope.</li>
+        <li>Python PEP 701 f/t-string &amp; sanitizer parsing, Tree-sitter AST function-scoped <code>SHIELD-020</code> guards, production-only <code>cross_file</code> homonymy checks, and HTTP Guard <code>408</code>/<code>400</code> rejection audit logging hardened across 1,384 passing tests.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.3.2">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.3.1 — Trusted-key precedence, audit redaction, and multi-OpenAPI coverage
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released January 1, 2027 (superseded by v1.3.2)</p>
+      <ul>
+        <li>Inline 64-hex <code>verify --trusted-key</code> precedence prevents working-directory file shadowing; MCP proxy audit logs redact secrets across <code>tool_name</code>, <code>session_id</code>, <code>method</code>, and decoded HTTP <code>path</code> segments with bounded async disk I/O.</li>
+        <li>GPT Actions multi-OpenAPI structural coverage, symlink-aware <code>--coverage-report</code>/<code>--status-file</code> collision checks, <code>fix --baseline --scan-root</code>, JSON <code>owasp_mcp</code> &amp; SARIF <code>autofixable</code> parity, and Python <code>@shield</code> structured JSON redaction.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.3.1">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.3.0 — CLI attestation verification, Runtime Guard subcommands, and bounded caches
+      </h2>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 29, 2026</p>
+      <ul>
+        <li>Added <code>agentshield verify</code> for offline DSSE attestation checks, explicit <code>guard eval|stdio|http</code> subcommands, uniform <code>--format json</code> outputs, <code>init --egress</code>, and <code>scan --coverage-report</code>.</li>
+        <li>Introduced shared <code>WorkspaceSnapshot</code> / <code>SyntaxTreeCache</code> caching, single-pass <code>RegexSet</code>/<code>Cow</code> redaction, unified <code>net_policy</code> SSRF classification, and 36-control BPMN CI traceability.</li>
+      </ul>
+      <a href="https://github.com/aiconnai/agentshield/releases/tag/v1.3.0">Download binaries and SHA-256 checksums</a>
+    </div>
+
+    <div class="rel-card">
+      <h2>
+        v1.2.4 — Trusted-key DSSE verification and parser accuracy
       </h2>
       <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 16px;">Released December 13, 2026</p>
       <ul>
