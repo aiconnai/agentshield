@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.2] - 2027-01-01
+
+### Security
+
+- Restrict `agentshield.binaryPath` to `"scope": "machine"` so untrusted or shared workspace settings cannot override the scanner binary path.
+
+### Changed
+
+- Decouple Open VSX publishing from the Visual Studio Marketplace release job and update CLI compatibility notes to recommend `v1.3.2+`.
+
 ## [1.3.1] - 2026-12-29
 
 ### Fixed

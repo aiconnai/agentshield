@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import unquote
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 
 class AgentShieldError(Exception):

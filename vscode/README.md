@@ -66,7 +66,7 @@ The extension shells out to the local AgentShield CLI instead of reimplementing 
 agentshield scan <workspace> --format json
 ```
 
-Scanning requires AgentShield CLI v1.2.4+ (`scan --status-file`). Suppression (`suppress --scan-root`) and workspace fixes (`fix` policy flags without `--fingerprint`) require AgentShield CLI **v1.3.0+** (v1.3.1+ recommended; available from GitHub Releases and `cargo install agent-shield`). The extension reports an upgrade requirement when an older CLI is detected and never retries a write with fewer policy flags.
+Scanning requires AgentShield CLI v1.2.4+ (`scan --status-file`). Suppression (`suppress --scan-root`) and workspace fixes (`fix` policy flags without `--fingerprint`) require AgentShield CLI **v1.3.0+** (v1.3.2+ recommended; available from GitHub Releases and `cargo install agent-shield`). The extension reports an upgrade requirement when an older CLI is detected and never retries a write with fewer policy flags.
 
 When `agentshield.ignoreTests` is enabled, the extension also passes `--ignore-tests`.
 

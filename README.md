@@ -667,6 +667,7 @@ cargo run -- scan tests/fixtures/mcp_servers/vuln_cmd_inject
 cargo run -- list-rules
 ```
 
+The [1.3.2 release notes](docs/releases/1.3.2.md) cover Runtime Guard raw-before-redact SSRF inspection, Rust/Python SSRF parity (`net_policy` / `@shield`), `SHIELD-033` multi-secret schema redaction, symlink-safe atomic setup (`init`/`quickstart`/`ci install`), VS Code `binaryPath` machine scope, Python/PEP 701 & Tree-sitter AST sanitizer hardening, HTTP `408`/`400` audit logging, and decoupled Open VSX publishing.
 The [1.3.1 release notes](docs/releases/1.3.1.md) cover `--trusted-key` inline hex precedence, MCP audit log redaction, Python `@shield` redaction/SSRF parity, GPT Actions multi-OpenAPI coverage, JSON `owasp_mcp` / SARIF `autofixable` parity, bounded HTTP audit writes, and PyPI tag-provenance hardening.
 The [1.3.0 release notes](docs/releases/1.3.0.md) cover `agentshield verify`, `guard eval|stdio|http`, uniform `--format json`, `init --egress`, shared bounded workspace/AST caching, unified `net_policy` SSRF hardening, and VS Code / Python SDK upgrades.
 The [1.2.4 release notes](docs/releases/1.2.4.md) cover trusted-key DSSE verification, Python parser and adapter coverage fixes, HTTP Guard audit logging, and SARIF rule defaults.
