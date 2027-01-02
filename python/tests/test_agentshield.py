@@ -10,7 +10,7 @@ from agentshield import SecurityBlockError, shield
 
 
 def test_version():
-    assert agentshield.__version__ == "1.3.2"
+    assert agentshield.__version__ == "1.4.0"
 
 
 def test_find_binary():
@@ -544,7 +544,7 @@ def test_scan_subprocess_uses_explicit_utf8_encoding(monkeypatch, tmp_path):
     class FakeProc:
         returncode = 1
         stdout = (
-            '{"schema_version":"1.0.0","tool_version":"1.3.2","target":"demo",'
+            '{"schema_version":"1.0.0","tool_version":"1.4.0","target":"demo",'
             '"scan_root":".","generated_at":"2026-12-29T00:00:00Z",'
             '"summary":{"total":1,"critical":0,"high":1,"medium":0,"low":0,"info":0},'
             '"verdict":{"pass":false,"total_findings":1,"effective_findings":1,'

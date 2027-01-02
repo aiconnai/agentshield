@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0] - 2027-01-02
+
+### Added
+
+- Multi-root workspace scanning across all open workspace folders with per-folder coverage-gap surfacing in the Output channel and status bar tooltip.
+- Canonical JSON Schema parity checks in `vscode/src/test/conformance.test.ts` validating `vscode/src/types.ts` against `schemas/scan-report.schema.json` and `schemas/scan-status-v1.schema.json` (adding `sql_injection`, `owasp_mcp`, `summary`, and `coverage` types).
+
+### Fixed
+
+- Preserve prior workspace diagnostics on transient scanner or parse errors instead of clearing visible findings.
+- Update CLI compatibility guidance to recommend `v1.4.0+`.
+
 ## [1.3.2] - 2027-01-01
 
 ### Security

@@ -1,12 +1,12 @@
 # AgentShield roadmap
 
-[v1.3.2](releases/1.3.2.md) is published and verified across GitHub Releases, GHCR (`ghcr.io/aiconnai/agentshield:1.3.2`), PyPI (`aiconnai-agentshield==1.3.2`), `crates.io` (`agent-shield 1.3.2`), VS Code Marketplace (`aiconnai-vs.agentshield 1.3.2`), Homebrew (`aiconnai/tap`), universal installers, and GitHub Action pins. See the [changelog](../CHANGELOG.md) for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
+[v1.4.0](releases/1.4.0.md) is prepared on `main` for release tagging (completing Waves A.2, B, and C from the 2027-01-01 architecture audit). [v1.3.2](releases/1.3.2.md) remains the latest published fallback across GitHub Releases, GHCR (`ghcr.io/aiconnai/agentshield:1.3.2`), PyPI (`aiconnai-agentshield==1.3.2`), `crates.io` (`agent-shield 1.3.2`), VS Code Marketplace (`aiconnai-vs.agentshield 1.3.2`), Homebrew (`aiconnai/tap`), universal installers, and GitHub Action pins until `v1.4.0` publication finishes. See the [changelog](../CHANGELOG.md) for shipped work and the [release checklist](RELEASE_CHECKLIST.md) for distribution steps.
 
 ## Recently shipped
 
 ### Wave C contract schemas, quality gate, and BPMN 2.0.2 CI (`#132`)
 
-Shipped on `main` ahead of `v1.4.0`: canonical JSON Schemas
+Prepared for [v1.4.0](releases/1.4.0.md): canonical JSON Schemas
 (`schemas/scan-report.schema.json` and `schemas/scan-status-v1.schema.json`)
 enforced fail-closed in `agentshield.scan()` and cross-checked in Rust, Python,
 and VS Code conformance tests; multi-root VS Code workspace scanning with
@@ -22,21 +22,29 @@ MCP result contract (retaining the fail-closed text-only boundary default in
 
 ### Wave B architectural consolidation (`#131`)
 
-Shipped on `main` ahead of `v1.4.0`: shared `ScanContext` with a single
+Prepared for [v1.4.0](releases/1.4.0.md): shared `ScanContext` with a single
 `Arc<CheckedDir>`, declarative `FrameworkSpec` across the 6 framework adapters,
 unified `emit_mcp_server_surface` config handling, `AnalysisIndex` with
-tri-state `SymbolResolution`, single-pass `RegexSet` text rules,
-non-destructive overlap dominance compatible with fingerprint scheme v2,
-Tokio-free `BoundedAuditWriter`, pre-compiled egress `CompiledPolicy`,
-unified `ReportModel`, zero file-level production SCCs, and SemVer-safe
-`#[non_exhaustive] PolicyBinding`.
+tri-state `SymbolResolution`, `os.path.realpath` confinement tightening,
+single-pass `RegexSet` text rules, non-destructive overlap dominance compatible
+with fingerprint scheme v2, Tokio-free `BoundedAuditWriter`, pre-compiled
+egress `CompiledPolicy`, unified `ReportModel`, zero file-level production
+SCCs, and SemVer-safe `#[non_exhaustive] PolicyBinding`.
 
-### Wave A.2 conformance corpus & new detectors (`#130`)
+### Wave A.2 conformance corpus & P1 hardening (`#129`)
 
-Shipped on `main` ahead of `v1.4.0`: shared cross-language conformance corpus
-under `tests/fixtures/conformance/` verified in lockstep across Rust, Python,
-and VS Code, plus three new detectors (`SHIELD-038` SQL injection, `SHIELD-039`
-insecure agent checkpoint, and `SHIELD-040` cross-session state bleed).
+Prepared for [v1.4.0](releases/1.4.0.md): shared cross-language conformance
+corpus under `tests/fixtures/conformance/` verified in lockstep across Rust,
+Python, and VS Code (`ssrf_vectors.json`, `redaction_vectors.json`,
+`report_contract_vectors.json`, plus GCP `metadata.goog`), stdio 1 MiB line
+cap, unconditional duplicate JSON key rejection, nested transport redaction,
+HTTP Guard `/metrics` audit counters, egress `merge_override`/wildcard/userinfo
+hardening, Hermes YAML and Python/Shell `Partial` coverage (including POSIX
+command substitution and heredoc truncation tracking), `quickstart
+--trust-target-config`, `discover` User-scope priority, `O(n)` `fix` diff
+trimming, fail-closed `PolicyVerdict.from_dict`, `@shield` exception redaction,
+VS Code transient-error diagnostic preservation, and `action.yml`
+`trust-target-config` + `RUNNER_TEMP` downloads.
 
 ### Wave A security hardening (`v1.3.2`)
 

@@ -5,6 +5,36 @@ All notable changes to AgentShield will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-02
+
+### Added
+
+- Canonical Draft 2020-12 JSON Schemas (`schemas/scan-report.schema.json` and `schemas/scan-status-v1.schema.json`), enforced fail-closed in `agentshield.scan()` (validating `scan-status-v1`, `verdict.pass == (exit_code == 0)`, `effective_findings`, `summary.total`, and `finding_count` consistency) and parity-tested across Rust (`tests/conformance_corpus.rs`), Python (`python/tests/test_conformance_corpus.py`), and VS Code (`vscode/src/test/conformance.test.ts` + `vscode/src/types.ts`).
+- Shared cross-language conformance corpus under `tests/fixtures/conformance/` (`ssrf_vectors.json`, `redaction_vectors.json`, `report_contract_vectors.json`) plus GCP `metadata.goog` SSRF parity across Rust `net_policy` and Python `@shield`.
+- Reusable `.github/workflows/quality-gate.yml` (`workflow_call`) invoked ahead of tag publication in `release.yml`, `docker.yml`, `python.yml`, and `vscode.yml`, testable Action Python helpers under `scripts/action/`, `.github/scripts/verify-release-channels.sh` separating automated (5) vs manual (2: `crates.io`, Homebrew) release channels, and `trust-target-config` input in `action.yml`.
+- Official OMG BPMN 2.0.2 XSD validation + 19-mutant negative guard suite (`docs/architecture/audit-2027-01-01/validate_bpmn_202.py --test-mutants` with vendored `xsd/BPMN20.xsd`) running in CI.
+- Multi-root VS Code workspace scanning with per-folder coverage-gap surfacing in the Output channel and status bar tooltip.
+- SemVer-safe `#[non_exhaustive] PolicyBinding` with `DsseEnvelope::new_with_policy_binding` / `decode_policy_binding`, `quickstart --trust-target-config`, HTTP Guard `/metrics` `audit_degraded` / `audit_write_failures` counters, and [ADR-001](docs/decisions/ADR-001-structured-mcp-results.md) formalizing the `v1.x` fail-closed text-only HTTP result redaction contract.
+
+### Changed
+
+- Consolidated adapter scanning onto shared `ScanContext` (single `Arc<CheckedDir>`), declarative `FrameworkSpec` across 6 framework adapters, and unified `emit_mcp_server_surface` (`src/adapter/mcp_config.rs`).
+- Added `AnalysisIndex` with tri-state `SymbolResolution` (`src/analysis/index.rs`), compiled line-scanning text rules onto `RegexSet` (`src/rules/builtin/source_scan.rs`), and switched overlap dominance to non-destructive evaluation (promoting shadowed findings on explicit `ignore_rules` while leaving fingerprint suppression, baseline filtering, and scheme-v2 fingerprints unchanged).
+- Tightened `os.path.realpath` / `realpath` from unconditional sanitizers to `UNCONFINED_CANONICALIZER_NAMES` requiring a path confinement check.
+- Consolidated the Tokio-free 256-entry / 1 MiB `BoundedAuditWriter` in `src/runtime/audit_sink.rs` for both stdio and HTTP MCP proxies, pre-compiled egress `CompiledPolicy` at `EgressProxy` startup, unified JSON/SARIF/HTML/Console rendering through `ReportModel` (`src/output/model.rs`), and eliminated the `fix` ↔ `rules::finding` cycle via `src/fix/support.rs` (`0` production module SCCs).
+- Replaced `fix` unified diff tail loop with `O(n)` prefix/suffix trimming, delegated `action.yml` scan classification and PR summary rendering to `scripts/action/`, scoped `contents: write` to `Create Release` in `release.yml`, and pinned `ovsx@1.5.1` in `vscode.yml`.
+
+### Security
+
+- Enforced a fail-closed 1 MiB per-line cap on stdio MCP `pump_server_output` and unconditional duplicate JSON object key rejection across MCP stdio, HTTP proxy, and `guard eval`.
+- Propagated secret-key context through nested arrays/objects in transport redaction (preserving JSON Schema property objects and `null`/`bool` scalars, adding `DB_PASSWORD`/`_PASSWORD` prefixes), redacted secrets in exceptions raised through Python `@shield`, made `PolicyVerdict.from_dict` fail-closed when `pass` is omitted, and moved `action.yml` binary archive downloads into `RUNNER_TEMP`.
+- Hardened egress policies: preserve base `[audit]` config under `merge_override`, emit `deny = ["*"]` on empty inference, reject inert wildcards in `domains`/`per_domain`, and strip URL userinfo/query/fragment in `extract_domain`.
+
+### Fixed
+
+- Recorded `Parsed`/`Failed` coverage for Hermes YAML (including flow-style) and `Partial` coverage on Python/Shell parser limits, tracking POSIX command substitutions and heredocs in the shell truncation check.
+- Deduplicated `suppress --scan-root` in target TOML, prioritized User-scope entries and pre-validated explicit `--root` paths in `discover`, rejected partial npm semver ranges as non-autofixable, narrowed `SHIELD-033` Bearer RFC/OAuth prose false positives, handled `{{` nested dict literals in Python `:format_spec`, removed temporary `Vec<char>` allocation in `calls.rs::code_parens`, and preserved prior VS Code diagnostics on transient scan/parse errors.
+
 ## [1.3.2] - 2027-01-01
 
 ### Security
@@ -660,6 +690,7 @@ records the linked tests. Structured rewriting was not enabled.
   - Typosquat detection via Levenshtein distance against popular packages
   - Unpinned dependency version detection
 
+[1.4.0]: https://github.com/aiconnai/agentshield/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/aiconnai/agentshield/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/aiconnai/agentshield/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/aiconnai/agentshield/compare/v1.2.4...v1.3.0
