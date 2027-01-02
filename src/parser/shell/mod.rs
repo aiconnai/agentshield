@@ -156,50 +156,215 @@ impl LanguageParser for ShellParser {
     }
 }
 
-/// Detect genuine shell truncation (unclosed quote at EOF or trailing unescaped
-/// backslash continuation at EOF) without falsely marking normal multi-line
-/// scripts as partial.
+/// Detect genuine shell truncation (unclosed quote, unclosed `$(...)`, unclosed
+/// heredoc, or trailing unescaped backslash continuation at EOF) using a
+/// stack-aware POSIX/Bash quote & command-substitution scanner so valid
+/// `"$(sed '...' "$x")"`, `${#var}`, and heredocs stay `Complete`.
 fn shell_has_truncation(content: &str) -> bool {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut in_comment = false;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Frame {
+        Top,
+        DoubleQuote,
+        CmdSubst { parens: usize },
+    }
 
-    for ch in content.chars() {
-        if in_comment {
-            if ch == '\n' {
-                in_comment = false;
+    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+    let mut stack: Vec<Frame> = vec![Frame::Top];
+    let mut in_single = false;
+    let mut ansi_c_single = false;
+    let mut escaped = false;
+    let mut pending_heredocs: Vec<(String, bool)> = Vec::new();
+    let mut active_heredoc: Option<(String, bool)> = None;
+
+    for raw_line in lines {
+        if let Some((ref delim, strip_tabs)) = active_heredoc {
+            let trimmed = raw_line.trim_end_matches(['\r', '\n']);
+            let candidate = if strip_tabs {
+                trimmed.trim_start_matches('\t')
+            } else {
+                trimmed
+            };
+            if candidate == delim {
+                active_heredoc = None;
             }
             continue;
         }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
+
+        let bytes = raw_line.as_bytes();
+        let mut i = 0usize;
+        let mut at_word_start = true;
+        let mut prev_was_dollar = false;
+
+        while i < bytes.len() {
+            let b = bytes[i];
+            if escaped {
+                escaped = false;
+                at_word_start = false;
+                prev_was_dollar = false;
+                i += 1;
+                continue;
             }
-            continue;
-        }
-        if in_double {
-            match ch {
-                '\\' => escaped = true,
-                '"' => in_double = false,
-                _ => {}
+            if in_single {
+                if ansi_c_single && b == b'\\' {
+                    escaped = true;
+                } else if b == b'\'' {
+                    in_single = false;
+                    ansi_c_single = false;
+                }
+                i += 1;
+                continue;
             }
-            continue;
+
+            let top = *stack.last().unwrap_or(&Frame::Top);
+            match top {
+                Frame::DoubleQuote => {
+                    if b == b'\\' {
+                        escaped = true;
+                        i += 1;
+                    } else if b == b'"' {
+                        stack.pop();
+                        at_word_start = false;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else if b == b'$' && bytes.get(i + 1) == Some(&b'(') {
+                        if bytes.get(i + 2) != Some(&b'(') && stack.len() < 64 {
+                            stack.push(Frame::CmdSubst { parens: 1 });
+                            at_word_start = true;
+                            prev_was_dollar = false;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                Frame::Top | Frame::CmdSubst { .. } => {
+                    if b == b'#' && at_word_start {
+                        break;
+                    }
+                    if b == b'\\' {
+                        escaped = true;
+                        at_word_start = false;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else if b == b'\'' {
+                        in_single = true;
+                        ansi_c_single = prev_was_dollar;
+                        at_word_start = false;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else if b == b'"' {
+                        if stack.len() < 64 {
+                            stack.push(Frame::DoubleQuote);
+                        }
+                        at_word_start = false;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else if b == b'$' && bytes.get(i + 1) == Some(&b'(') {
+                        if bytes.get(i + 2) != Some(&b'(') && stack.len() < 64 {
+                            stack.push(Frame::CmdSubst { parens: 1 });
+                            at_word_start = true;
+                            prev_was_dollar = false;
+                            i += 2;
+                        } else {
+                            at_word_start = false;
+                            prev_was_dollar = false;
+                            i += 1;
+                        }
+                    } else if b == b'<'
+                        && bytes.get(i + 1) == Some(&b'<')
+                        && bytes.get(i + 2) != Some(&b'<')
+                    {
+                        let mut k = i + 2;
+                        let strip_tabs = bytes.get(k) == Some(&b'-');
+                        if strip_tabs {
+                            k += 1;
+                        }
+                        while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+                            k += 1;
+                        }
+                        if let Some((delim, next_idx)) = parse_heredoc_delim(raw_line, k) {
+                            pending_heredocs.push((delim, strip_tabs));
+                            i = next_idx;
+                            at_word_start = false;
+                            prev_was_dollar = false;
+                        } else {
+                            i += 2;
+                            at_word_start = false;
+                            prev_was_dollar = false;
+                        }
+                    } else if b == b'(' {
+                        if let Some(Frame::CmdSubst { parens }) = stack.last_mut() {
+                            *parens = parens.saturating_add(1);
+                        }
+                        at_word_start = true;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else if b == b')' {
+                        if let Some(Frame::CmdSubst { parens }) = stack.last_mut() {
+                            *parens = parens.saturating_sub(1);
+                            if *parens == 0 {
+                                stack.pop();
+                            }
+                        }
+                        at_word_start = true;
+                        prev_was_dollar = false;
+                        i += 1;
+                    } else {
+                        prev_was_dollar = b == b'$';
+                        at_word_start = matches!(
+                            b,
+                            b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'(' | b')'
+                        );
+                        i += 1;
+                    }
+                }
+            }
         }
-        match ch {
-            '\\' => escaped = true,
-            '\'' => in_single = true,
-            '"' => in_double = true,
-            '#' => in_comment = true,
-            _ => {}
+
+        if !pending_heredocs.is_empty() && !in_single && !escaped && stack.len() == 1 {
+            active_heredoc = Some(pending_heredocs.remove(0));
         }
     }
 
-    in_single || in_double || escaped
+    in_single || escaped || stack.len() > 1 || active_heredoc.is_some()
+}
+
+fn parse_heredoc_delim(line: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = line.as_bytes();
+    if start >= bytes.len() {
+        return None;
+    }
+    let mut i = start;
+    let mut delim = String::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(
+            b,
+            b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'<' | b'>' | b')'
+        ) {
+            break;
+        }
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            i += 1;
+            while i < bytes.len() && bytes[i] != q {
+                delim.push(bytes[i] as char);
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == q {
+                i += 1;
+            }
+        } else if b == b'\\' && i + 1 < bytes.len() {
+            delim.push(bytes[i + 1] as char);
+            i += 2;
+        } else {
+            delim.push(b as char);
+            i += 1;
+        }
+    }
+    (!delim.is_empty()).then_some((delim, i))
 }
 
 #[cfg(test)]
@@ -292,6 +457,21 @@ curl "$safe_path"
             .parse_file_with_status(Path::new("cont.sh"), "curl https://example.com \\")
             .unwrap();
         assert!(matches!(status2, ParseStatus::Partial(_)));
+
+        // Valid bash scripts with nested quotes inside `"$(...)"`, `${#var}`,
+        // and heredocs containing apostrophes must stay Complete.
+        let valid_bash = concat!(
+            "formula_desc=\"$(sed -nE 's/^  desc \"([^\"]+)\"$/\\1/p' \"$formula\")\"\n",
+            "if [[ -z \"$formula_desc\" || ${#formula_desc} -ge 80 ]]; then\n",
+            "  cat <<'EOF'\n",
+            "  don't flag apostrophes inside heredoc\n",
+            "EOF\n",
+            "fi\n",
+        );
+        let (_, status3) = ShellParser
+            .parse_file_with_status(Path::new("valid.sh"), valid_bash)
+            .unwrap();
+        assert_eq!(status3, ParseStatus::Complete);
     }
 
     #[test]
